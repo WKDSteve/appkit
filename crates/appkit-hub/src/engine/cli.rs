@@ -89,6 +89,8 @@ struct Inner {
     pending: AtomicUsize,
     /// The persistent process, when one is wanted and the engine has one.
     host: Option<Host>,
+    /// Calls that may take longer than `cfg.timeout` (`CliEngine::with_call_timeout`).
+    call_timeouts: Vec<(Method, Duration)>,
 }
 
 /// A place in the queue. It is given back when the work is finished, not
@@ -131,6 +133,14 @@ pub fn is_unprintable(c: char) -> bool {
 }
 
 impl Inner {
+    /// The time limit of one call: its own (`with_call_timeout`) or the engine's.
+    fn timeout_of(&self, method: Method) -> Duration {
+        self.call_timeouts
+            .iter()
+            .find(|(m, _)| *m == method)
+            .map_or(self.cfg.timeout, |(_, t)| *t)
+    }
+
     fn args(&self, method: Method, with_params: bool) -> Vec<OsString> {
         // `-u NONE`: no configuration, no plugins. `-i NONE`: no shada file.
         // `-n`: no swap file. The vault comes through the environment, not
@@ -214,7 +224,10 @@ impl Inner {
         };
         if let Some(host) = self.host.as_ref().filter(|_| !aside) {
             let params = stdin.as_deref().unwrap_or("");
-            match host.ask(method.as_str(), params, self.cfg.timeout).await {
+            match host
+                .ask(method.as_str(), params, self.timeout_of(method))
+                .await
+            {
                 Ok(text) => {
                     let out = proc::Output {
                         code: Some(0),
@@ -262,7 +275,7 @@ impl Inner {
             timeout: if aside {
                 self.cfg.timeout * CHECK_TIMEOUT_FACTOR
             } else {
-                self.cfg.timeout
+                self.timeout_of(method)
             },
             max_stdout: self.cfg.max_reply_bytes,
             max_stderr: 64 * 1024,
@@ -387,8 +400,26 @@ impl CliEngine {
                 gate: Mutex::new(()),
                 pending: AtomicUsize::new(0),
                 host,
+                call_timeouts: Vec::new(),
             }),
         }
+    }
+
+    /// Give `method` its own time limit in place of `CliEngineConfig::timeout`: a call that reads every file of the
+    /// vault (the snapshot) can take far longer the first time (files never read before, a virus scanner, a busy
+    /// machine) than a question takes, and a call past its limit ends the persistent host with what it has read so far.
+    /// The others keep the short limit: a call that hangs blocks every other one behind it.
+    ///
+    /// # Panics
+    ///
+    /// When the engine was shared already (called after the engine was cloned into the hub).
+    #[must_use]
+    pub fn with_call_timeout(mut self, method: Method, timeout: Duration) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("a call timeout is set before the engine is shared");
+        inner.call_timeouts.retain(|(m, _)| *m != method);
+        inner.call_timeouts.push((method, timeout));
+        self
     }
 
     /// Whether a persistent host process is running right now.

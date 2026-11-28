@@ -43,7 +43,11 @@ fn engine(vault: &Path, env: Env) -> CliEngine {
 }
 
 fn engine_of(dialect: EngineDialect, vault: &Path, env: Env) -> CliEngine {
-    CliEngine::new(CliEngineConfig {
+    CliEngine::new(config(dialect, vault, env))
+}
+
+fn config(dialect: EngineDialect, vault: &Path, env: Env) -> CliEngineConfig {
+    CliEngineConfig {
         dialect,
         nvim: PathBuf::from(env!("CARGO_BIN_EXE_fake-engine")),
         script: vault.join("scripts").join("rules.lua"),
@@ -54,7 +58,7 @@ fn engine_of(dialect: EngineDialect, vault: &Path, env: Env) -> CliEngine {
         timeout: Duration::from_secs(10),
         max_queue: 8,
         max_reply_bytes: 64 * 1024,
-    })
+    }
 }
 
 fn fake(value: Value) -> Value {
@@ -201,4 +205,29 @@ async fn a_dialect_with_a_schema_tag_takes_the_text_and_refuses_the_number() {
         .await
         .expect_err("protocol");
     assert!(matches!(err, EngineError::Protocol(_)), "{err}");
+}
+
+/// A call can have a time limit of its own (the snapshot of a large vault, read for the first time): it may take
+/// longer than the engine's limit, which still ends every other call.
+#[tokio::test]
+async fn a_call_with_a_time_limit_of_its_own_may_take_longer_than_the_others() {
+    let vault = Scratch::new("second-dialect");
+    let short = |vault: &Path| {
+        CliEngine::new(CliEngineConfig {
+            timeout: Duration::from_millis(400),
+            ..config(DIALECT, vault, Env::from_process())
+        })
+    };
+    let slow = fake(json!({ "sleep_ms": 1500 }));
+    let plain = short(&vault).call(LIST, Some(&slow)).await;
+    assert!(matches!(plain, Err(EngineError::Timeout)), "{plain:?}");
+    let longer = short(&vault).with_call_timeout(LIST, Duration::from_secs(20));
+    longer
+        .call(LIST, Some(&slow))
+        .await
+        .expect("the call of its own limit is answered");
+    // The others keep the short one.
+    let other = short(&vault).with_call_timeout(SNAPSHOT, Duration::from_secs(20));
+    let still = other.call(LIST, Some(&slow)).await;
+    assert!(matches!(still, Err(EngineError::Timeout)), "{still:?}");
 }
