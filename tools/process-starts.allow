@@ -14,4 +14,4 @@ crates/appkit-hub/src/editor.rs 3 named exception: Neovim in a visible console (
 crates/appkit-hub/src/background.rs 2 named exception: the hub in the background
 
 # A test program (it plays a child that starts a process of its own).
-crates/appkit-testkit/src/bin/child-probe.rs 3 the probe of the child tests (a grandchild, the control start of a hub without a console, a start without standard handles)
+crates/appkit-testkit/src/bin/child-probe.rs 4 the probe of the child tests (a grandchild, a start without standard handles, and the hidden console control start through CreateProcessW: its import and its call)
