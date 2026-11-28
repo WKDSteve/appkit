@@ -393,8 +393,8 @@ async fn a_child_has_no_console_window() {
         .unwrap();
     assert_eq!(
         lines(&control.stdout),
-        ["window"],
-        "the control start has no console window, so the test proves nothing"
+        ["window hidden"],
+        "the control start must have a console window that shows nowhere (none: the test proves nothing; shown: it took the focus)"
     );
     let out = child::run(call(probe(&["console"]))).await.unwrap();
     assert_eq!(lines(&out.stdout), ["none"]);
@@ -426,8 +426,8 @@ async fn a_child_of_a_hub_without_a_console_opens_no_console_window() {
     };
     assert_eq!(
         ask("plain"),
-        ["window"],
-        "a start by hand opened no console window, so the test proves nothing"
+        ["window hidden"],
+        "a start by hand must get a console window that shows nowhere (none: the test proves nothing; shown: it took the focus)"
     );
     assert_eq!(ask("helper"), ["none"]);
 }

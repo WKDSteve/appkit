@@ -13,7 +13,8 @@
 //!   nowhere.
 //! - `sleep`: does nothing for a minute.
 //! - `console [<out>]`: prints `window` when its console has a window, else `none` (Windows;
-//!   elsewhere `none`); with `<out>` it writes the answer there instead.
+//!   elsewhere `none`); with `<out>` it writes the answer there instead, a window followed by
+//!   whether it shows on the desktop (`window shown`, `window hidden`).
 //! - `hidden-console <out>`: starts `console <out>` with a console of its own, hidden, and prints
 //!   its answer: the control start of the tests, a console window that shows nowhere.
 //! - `beat <file>`: appends a byte to `<file>` every 50 ms, for half a minute at most or until
@@ -75,9 +76,17 @@ fn main() {
         "hold" => hold(rest[0].parse().unwrap_or(0)),
         "console" => {
             let answer = if console_window() { "window" } else { "none" };
-            // with a file: the answer goes there (a hidden console of its own has no pipe to a reader)
+            // with a file: the answer goes there (a hidden console of its own has no pipe to a
+            // reader), with whether the window shows: a control start must have one that does not
             match rest.first() {
-                Some(out) => std::fs::write(out, answer).expect("write the answer"),
+                Some(out) => {
+                    let seen = match console_window_shown() {
+                        Some(true) => " shown",
+                        Some(false) => " hidden",
+                        None => "",
+                    };
+                    std::fs::write(out, format!("{answer}{seen}")).expect("write the answer");
+                }
                 None => println!("{answer}"),
             }
         }
@@ -323,6 +332,25 @@ fn console_window() -> bool {
 #[cfg(not(windows))]
 fn console_window() -> bool {
     false
+}
+
+/// Whether the window of this process's console shows on the desktop; None without one. Also
+/// right when Windows Terminal holds the console: a console started hidden says `false` there
+/// too, a plain new console `true` (measured on 2026-11-29).
+#[cfg(windows)]
+fn console_window_shown() -> Option<bool> {
+    // SAFETY: no arguments.
+    let window = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
+    if window.is_null() {
+        return None;
+    }
+    // SAFETY: `window` is the handle the system gave for this process's console.
+    Some(unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(window) } != 0)
+}
+
+#[cfg(not(windows))]
+fn console_window_shown() -> Option<bool> {
+    None
 }
 
 /// Take `mb` megabytes, touch every page and say so: the child of the memory-limit test. Past a
