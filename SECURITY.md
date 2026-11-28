@@ -31,6 +31,8 @@ defaults.
 
 A route an app names with `GuardRules::with_upload_path` takes a file as it is: no limit in row 2, no `application/json` in row 8, and no time limit for the request. Everything else is asked as for any route, a session and the origin first. Such a route has to stream the body to disk and end a transfer that stalls.
 
+A GET route an app names with `GuardRules::with_long_path` keeps every check and gets its own time limit in place of `Limits::request_timeout` (30 s): a read that waits for the scan of a whole vault, whose first scan can take minutes. Only that path and only a GET; every other request is ended at the usual limit.
+
 Around that: the hub binds loopback only and refuses any other address; the number of connections
 is limited; a client has a few seconds to send its request head; the request line and headers
 together are at most 8 KiB.

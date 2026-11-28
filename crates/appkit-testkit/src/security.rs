@@ -1414,6 +1414,21 @@ pub async fn a_token_is_never_echoed(s: &dyn Subject) {
     }
 }
 
+/// A read the app named (`GuardRules::with_long_path`, here `long`) may take longer than `Limits::request_timeout`;
+/// every other one (`other`) is still ended at it. Both routes take longer than the short limit of this check.
+pub async fn a_long_path_may_take_longer_than_a_request(s: &dyn Subject, long: &str, other: &str) {
+    let limits = Limits {
+        request_timeout: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let h = Harness::with(s, limits).await;
+    let auth = bearer(&session(&h).await);
+    let r = get(&h, &h.route(long), &[("Authorization", &auth)]).await;
+    assert_eq!(r.status, 200, "the long read is answered: {r:?}");
+    let r = get(&h, &h.route(other), &[("Authorization", &auth)]).await;
+    assert_eq!(r.status, 408, "any other read is ended: {r:?}");
+}
+
 pub async fn exchange_attempts_are_rate_limited(s: &dyn Subject) {
     let limits = Limits {
         exchange_max: 3,

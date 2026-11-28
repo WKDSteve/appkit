@@ -80,6 +80,9 @@ fn routes(_core: &Arc<Core<DemoRuntime>>) -> Router<Arc<Core<DemoRuntime>>> {
             }),
         )
         .route(&IDENTITY.route("pc-only"), get(|| async { "{}" }))
+        // Two reads that take their time (`SLOW`): `DemoLong` lets the first take longer than a request may.
+        .route(&IDENTITY.route("slow"), get(slow))
+        .route(&IDENTITY.route("slow-too"), get(slow))
         // An event stream: one event, then it stays open until the session of the request ends.
         .route(
             &IDENTITY.route("stream"),
@@ -103,8 +106,22 @@ fn routes(_core: &Arc<Core<DemoRuntime>>) -> Router<Arc<Core<DemoRuntime>>> {
         )
 }
 
+/// How long the reads `slow` and `slow-too` take.
+pub const SLOW: std::time::Duration = std::time::Duration::from_millis(800);
+
+async fn slow() -> &'static str {
+    tokio::time::sleep(SLOW).await;
+    "{}"
+}
+
 /// The hub of the second app, with no engine and no page.
 pub struct Demo;
+
+/// The same hub, whose read `slow` may take up to `LONG_LIMIT` (`GuardRules::with_long_path`); `slow-too` may not.
+pub struct DemoLong;
+
+/// The limit of `slow` in `DemoLong`.
+pub const LONG_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The same hub, whose page may also fetch from one other `https` host (`GuardRules::with_connect_src`).
 pub struct DemoWide;
@@ -226,6 +243,23 @@ impl Subject for Demo {
 
     fn has_stream(&self) -> bool {
         true
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        vec!["items", "item", "ops"]
+    }
+}
+
+impl Subject for DemoLong {
+    fn identity(&self) -> &'static AppIdentity {
+        &IDENTITY
+    }
+
+    fn start(&self, cfg: StartConfig) -> BoxFuture<'_, std::io::Result<RunningServer>> {
+        start_with(
+            cfg,
+            rules().with_long_path(IDENTITY.route("slow"), LONG_LIMIT),
+        )
     }
 
     fn data_routes(&self) -> Vec<&'static str> {

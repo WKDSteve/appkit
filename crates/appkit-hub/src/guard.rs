@@ -50,6 +50,8 @@ pub struct GuardRules {
     /// POST paths that take a file as it is: any size, any type, and as long as it takes. A session and the origin are
     /// asked as for any other route; the route itself has to stream the body and give up on one that stalls.
     upload_paths: Vec<String>,
+    /// GET paths that may take longer than `Limits::request_timeout`, each with its own limit (`with_long_path`).
+    long_paths: Vec<(String, std::time::Duration)>,
     /// A second page of the app that can be installed (a PWA for a phone), below its own path prefix.
     installable: Option<Installable>,
     /// Where the hub keeps its paired devices (`devices.json` in the settings); none: no device keys, only codes.
@@ -225,6 +227,7 @@ impl GuardRules {
             hello_path,
             coarse_post_paths,
             upload_paths: Vec::new(),
+            long_paths: Vec::new(),
             connect_src: None,
             installable: None,
             devices: None,
@@ -519,6 +522,38 @@ impl GuardRules {
         );
         self.upload_paths.push(path);
         self
+    }
+
+    /// A GET route that may take up to `limit` instead of `Limits::request_timeout`: one that waits for a scan of the
+    /// whole vault (the first snapshot of a large one takes far longer than a question). Everything else the guard asks
+    /// of a request is asked as before.
+    ///
+    /// # Panics
+    ///
+    /// When `path` is not a plain route below `/api/`, or is `hello` or a route of the core.
+    #[must_use]
+    pub fn with_long_path(mut self, path: impl Into<String>, limit: std::time::Duration) -> Self {
+        let path = path.into();
+        assert!(
+            plain_api_path(&path),
+            "a long path must be a plain route below /api/, not {path:?}"
+        );
+        assert!(
+            path != self.hello_path && !CORE_PATHS.contains(&path.as_str()),
+            "a long path must be a route of the app, not {path:?}"
+        );
+        self.long_paths.retain(|(p, _)| *p != path);
+        self.long_paths.push((path, limit));
+        self
+    }
+
+    /// The time limit of a GET of `path` when it has one of its own (`with_long_path`).
+    #[must_use]
+    pub fn long_limit(&self, path: &str) -> Option<std::time::Duration> {
+        self.long_paths
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, limit)| *limit)
     }
 
     /// Is `path` a route that takes a file as it is?
@@ -902,11 +937,16 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
             });
         }
     }
+    // A route the app named may take longer (a read that waits for the scan of a large vault); only a GET of it.
+    let long = (class == Class::Api && parts.method == Method::GET)
+        .then(|| st.guard_rules.long_limit(parts.uri.path()))
+        .flatten();
+    let limit = long.unwrap_or(st.limits.request_timeout);
     let req = Request::from_parts(parts, body);
     if upload {
         return next.run(req).await;
     }
-    match tokio::time::timeout(st.limits.request_timeout, next.run(req)).await {
+    match tokio::time::timeout(limit, next.run(req)).await {
         Ok(response) => response,
         Err(_) => error_body(
             StatusCode::REQUEST_TIMEOUT,

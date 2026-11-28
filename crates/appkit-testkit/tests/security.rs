@@ -324,3 +324,13 @@ async fn a_push_names_only_a_kind_and_a_released_id() {
         r#"{"id":null,"kind":"ci_red"}"#
     );
 }
+
+#[tokio::test]
+async fn a_read_the_app_named_may_take_longer_than_a_request() {
+    appkit_testkit::security::a_long_path_may_take_longer_than_a_request(
+        &appkit_testkit::subjects::DemoLong,
+        "slow",
+        "slow-too",
+    )
+    .await;
+}
