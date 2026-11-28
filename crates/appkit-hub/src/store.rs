@@ -455,6 +455,10 @@ impl SnapshotStore {
     /// The vault changed (a write of the hub's own): the snapshot held is old from now on, and the scan runs in the
     /// background. The caller does not wait for it; the next `current` does (it finds the snapshot old and joins the
     /// scan), so a read after the write is the new state. Many asks while one scan runs are one more scan.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime (the scan is spawned on it).
     pub fn refresh_soon(&self, cause: &'static str) {
         self.ask_for_scan(cause);
         let Some(me) = self.me.upgrade() else {
