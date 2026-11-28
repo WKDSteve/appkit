@@ -229,8 +229,11 @@ impl Start {
         }
         #[cfg(windows)]
         {
-            // CREATE_NO_WINDOW: a console program gets no console and so no window. The child is
-            // not hidden by it: it is in a job of this process and named in the log.
+            // CREATE_NO_WINDOW: a console program gets a console of its own without a window, and
+            // its children inherit that hidden console (an engine's nvim, its git launcher and the
+            // real git open no window). Not DETACHED_PROCESS: with no console at all, a grandchild
+            // started without flags would get a new, visible one. The child is not hidden by it:
+            // it is in a job of this process and named in the log.
             command.creation_flags(0x0800_0000);
         }
         #[cfg(unix)]
