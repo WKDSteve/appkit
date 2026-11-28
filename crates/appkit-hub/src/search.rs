@@ -37,8 +37,8 @@ const BUILD_TRIES: usize = 3;
 pub const MAX_INDEX_BYTES: usize = 64 * 1024 * 1024;
 /// Pages followed for the named ids of a change.
 const MAX_ID_PAGES: usize = 20;
-/// The wait before the first build, so that the first screen is not queued
-/// behind it.
+/// The wait after the first snapshot before the first build, so that what the
+/// first screen asks next is not queued behind it.
 const FIRST_BUILD_DELAY: Duration = Duration::from_secs(2);
 
 pub const MAX_QUERY_CHARS: usize = 200;
@@ -534,7 +534,17 @@ impl SearchIndex {
 /// what the store reports.
 pub fn spawn_indexer(index: Arc<SearchIndex>, store: &Arc<SnapshotStore>) -> JoinHandle<()> {
     let mut changes = store.subscribe_quiet();
+    let store = Arc::clone(store);
     tokio::spawn(async move {
+        // The engine answers one question at a time: the first build waits for the first snapshot, which the page
+        // waits for (a large vault read for the first time takes long, and the pages of the bodies ahead of it made
+        // the list come after the time a request may take). Its event is the one that ends the wait.
+        while store.latest().is_none() {
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
         tokio::time::sleep(FIRST_BUILD_DELAY).await;
         if let Err(e) = index.build().await {
             eprintln!("search index: {e}");
@@ -705,6 +715,38 @@ mod tests {
                 })
             })
         }
+    }
+
+    /// The first build waits for the first snapshot: the list the page waits for is not queued behind the bodies.
+    #[tokio::test]
+    async fn the_first_build_waits_for_the_first_snapshot() {
+        static SNAPSHOT: MethodSpec = MethodSpec::bare("snapshot", "rules.snapshot");
+        let engine = Arc::new(Recording(Mutex::new(Vec::new())));
+        let store = SnapshotStore::new(
+            Some(engine.clone() as Arc<dyn Engine>),
+            crate::store::SnapshotShape {
+                call: Method::new(&SNAPSHOT),
+                items_key: "rules",
+                event: "rules",
+                transitional: &[],
+            },
+            crate::store::StoreOptions::default(),
+        );
+        let index = SearchIndex::new(engine.clone(), BODIES);
+        let job = spawn_indexer(index, &store);
+        tokio::time::sleep(FIRST_BUILD_DELAY + Duration::from_millis(500)).await;
+        assert!(
+            lock(&engine.0).is_empty(),
+            "nothing asked before the first snapshot: {:?}",
+            lock(&engine.0)
+        );
+        store.current().await.unwrap();
+        let deadline = std::time::Instant::now() + FIRST_BUILD_DELAY * 5;
+        while !lock(&engine.0).contains(&"bodies") && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(lock(&engine.0)[..2], ["snapshot", "bodies"]);
+        job.abort();
     }
 
     #[tokio::test]
