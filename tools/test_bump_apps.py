@@ -5,7 +5,9 @@ the tag and its commit are given, and git runs in throw-away repositories.
     python -m unittest discover tools
 """
 
+import contextlib
 import importlib.util
+import io
 import shutil
 import subprocess
 import sys
@@ -617,6 +619,30 @@ class WorktreeTest(unittest.TestCase):
         with mock.patch.object(bump, "run"):
             self.assertTrue(bump.bump_app("ai-desktop", self.tmp, "v0.23.2", NEW_SHA, self.args))
         self.assertEqual(self.git(app, "rev-parse", "HEAD~1").strip(), mine)
+
+    def by_hand_output(self, upstream_pin: str) -> str:
+        """What a --worktree dry run to v0.24.0 prints for a clone (pin v0.23.1) one commit behind an upstream that
+        pins `upstream_pin`, with one note by hand for v0.24.0."""
+        app, _ = self.behind("ai-desktop")
+        other = self.tmp / "ai-desktop-other"
+        (other / "tools" / "release-kit.pin").write_text(PIN.replace("v0.23.1", upstream_pin), encoding="utf-8",
+                                                        newline="")
+        self.git(other, "add", "tools/release-kit.pin")
+        self.git(other, "commit", "-q", "-m", f"chore(appkit): {upstream_pin}")
+        self.git(other, "push", "-q", "origin", "HEAD")
+        self.args.dry_run = True
+        out = io.StringIO()
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "BY_HAND", [("v0.24.0", ("kit",), "a note")]), \
+                contextlib.redirect_stdout(out):
+            self.assertTrue(bump.bump_app("ai-desktop", self.tmp, "v0.24.0", NEW_SHA, self.args))
+        self.assertIn("v0.23.1", (app / "tools" / "release-kit.pin").read_text(), "the clone's files are behind")
+        return out.getvalue()
+
+    def test_the_notes_by_hand_follow_the_pin_the_bump_is_built_on_not_the_stale_clone(self) -> None:
+        self.assertNotIn("by hand", self.by_hand_output("v0.24.0"), "the upstream has the step of v0.24.0 already")
+
+    def test_the_notes_by_hand_are_named_when_the_base_still_needs_them(self) -> None:
+        self.assertIn("by hand, not part of the bump commit: v0.24.0: a note", self.by_hand_output("v0.23.2"))
 
     def test_a_failing_pin_check_commits_nothing_anywhere(self) -> None:
         app = self.repo("ai-desktop", full=False)

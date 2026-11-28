@@ -219,9 +219,11 @@ def higher_pins(app: Path, mode: str, tag: str) -> list[str]:
     return found
 
 
-def by_hand(app: Path, mode: str, tag: str) -> list[str]:
-    """What the app does by hand for a bump to `tag`: the notes of the tags after its pin up to `tag`."""
-    held = pinned_tag(app, mode)
+def by_hand(app: Path, mode: str, tag: str, ref: str | None = None) -> list[str]:
+    """What the app does by hand for a bump to `tag`: the notes of the tags after its pin up to `tag`. The pin is read
+    where the bump is built: the clone's files, or the commit `ref` (a --worktree bump builds on HEAD or, when the clone
+    is behind or diverged, on its upstream, which may already pin a newer tag than the clone's files)."""
+    held = pinned_tag(app, mode) if ref is None else pinned_tag_at(app, mode, ref)
     if held is None:
         return []
     return [f"{note_tag}: {text}" for note_tag, modes, text in BY_HAND
@@ -584,6 +586,11 @@ def choose_base(app: Path, branch: str, args: argparse.Namespace) -> tuple[str, 
     return tip, upstream
 
 
+def print_by_hand(notes: list[str]) -> None:
+    for note in notes:
+        print(f"   by hand, not part of the bump commit: {note}")
+
+
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
     res = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", older, newer], capture_output=True)
     return res.returncode == 0
@@ -598,6 +605,7 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
         print("   skipped: the clone is on no branch (a detached HEAD): nothing to move the bump to")
         return False
     base, upstream = choose_base(app, branch, args)
+    print_by_hand(by_hand(app, mode, tag, base))
     holder = Path(tempfile.mkdtemp(prefix=f"bump-{name}-"))
     tree = holder / name
     try:
@@ -684,10 +692,9 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
                   " (--allow-downgrade to lower it on purpose)")
             return False
         print(f"   lowering the pin to {tag} on purpose (--allow-downgrade; {'; '.join(higher)})")
-    for note in by_hand(app, mode, tag):
-        print(f"   by hand, not part of the bump commit: {note}")
     if getattr(args, "worktree", False):
         return bump_in_worktree(name, app, mode, tag, sha, args)
+    print_by_hand(by_hand(app, mode, tag))
     changes, problems = plan(app, mode, tag, sha)
     if problems:
         print("   skipped, nothing written:\n     " + "\n     ".join(problems))
