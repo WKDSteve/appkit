@@ -50,6 +50,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 sha2 = "0.11"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 
-# Only the launch probe and its tests look at handles and consoles (src/bin/launch-probe.rs).
+# Only the launch probe and its tests look at handles and consoles (src/bin/launch-probe.rs); the child test
+# starts its control probe hidden through CreateProcessW (Threading, Security).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading"] }

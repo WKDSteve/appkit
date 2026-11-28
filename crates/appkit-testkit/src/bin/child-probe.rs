@@ -68,7 +68,14 @@ fn main() {
         "hub" => hub(&rest[0], &rest[1]),
         "sleep" => std::thread::sleep(Duration::from_secs(60)),
         "hold" => hold(rest[0].parse().unwrap_or(0)),
-        "console" => println!("{}", if console_window() { "window" } else { "none" }),
+        "console" => {
+            let answer = if console_window() { "window" } else { "none" };
+            // with a file: the answer goes there (a hidden console of its own has no pipe to a reader)
+            match rest.first() {
+                Some(out) => std::fs::write(out, answer).expect("write the answer"),
+                None => println!("{answer}"),
+            }
+        }
         "beat" => beat(&rest[0]),
         "tree" => {
             start_beat(&rest[0]);
