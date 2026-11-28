@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -127,6 +127,9 @@ pub struct Cached {
     /// How many changes the hub has seen since it started.
     pub seq: u64,
     fetched: Instant,
+    /// The state of the vault asked for when this was fetched (`SnapshotStore::wanted`): a write after the fetch
+    /// began makes it old, whatever its age.
+    generation: u64,
     /// Document id to etag. `None` when the document could not be read for ids:
     /// a change is then told as "anything may differ", not as "all removed".
     ids: Option<BTreeMap<String, Option<String>>>,
@@ -197,6 +200,13 @@ pub struct SnapshotStore {
     /// index): they do not make a listener.
     internal: std::sync::atomic::AtomicUsize,
     rescan: Notify,
+    /// The store itself, for a read that runs on a task of its own (`read_detached`).
+    me: Weak<SnapshotStore>,
+    /// Raised by every scan asked for (`refresh`, `refresh_soon`): a snapshot fetched for a lower number is old.
+    wanted: AtomicU64,
+    /// The cause of the last scan asked for and not done yet: the event of the read that does it names it, also when
+    /// that read was started by a request.
+    pending_cause: Mutex<Option<&'static str>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -224,7 +234,7 @@ impl SnapshotStore {
         params: Option<Value>,
     ) -> Arc<Self> {
         let (events, _) = broadcast::channel(64);
-        Arc::new(Self {
+        Arc::new_cyclic(|me| Self {
             engine,
             shape,
             options,
@@ -235,6 +245,9 @@ impl SnapshotStore {
             events,
             internal: std::sync::atomic::AtomicUsize::new(0),
             rescan: Notify::new(),
+            me: me.clone(),
+            wanted: AtomicU64::new(0),
+            pending_cause: Mutex::new(None),
         })
     }
 
@@ -271,13 +284,19 @@ impl SnapshotStore {
     }
 
     fn fresh_enough(&self, c: &Cached) -> bool {
-        self.options
-            .max_age
-            .is_none_or(|max| c.fetched.elapsed() < max)
+        c.generation >= self.wanted.load(Ordering::Acquire)
+            && self
+                .options
+                .max_age
+                .is_none_or(|max| c.fetched.elapsed() < max)
     }
 
     /// The snapshot: from memory, or fetched once for everyone who asks at
     /// the same time.
+    ///
+    /// The fetch runs on a task of its own: a caller that gives up (a request the guard ended, a page that went away)
+    /// does not throw away a scan that may have taken long (the first one of a large vault); the next caller finds it
+    /// done.
     ///
     /// # Errors
     ///
@@ -286,12 +305,32 @@ impl SnapshotStore {
         if let Some(c) = self.cached().filter(|c| self.fresh_enough(c)) {
             return Ok(c);
         }
+        self.read_detached("fetch").await
+    }
+
+    /// Bring the snapshot up to what was asked for, on a task of its own (see `current`); without a runtime handle on
+    /// the store (it is being dropped) in the caller's future.
+    async fn read_detached(&self, cause: &'static str) -> Result<Arc<Cached>, EngineError> {
+        let Some(me) = self.me.upgrade() else {
+            return self.read_gated(cause).await;
+        };
+        tokio::spawn(async move { me.read_gated(cause).await })
+            .await
+            .unwrap_or_else(|e| {
+                Err(EngineError::Process(format!(
+                    "the read of the snapshot ended: {e}"
+                )))
+            })
+    }
+
+    /// Under the gate: the snapshot held when it is fresh (whoever held the gate may have done it), else one fetch.
+    async fn read_gated(&self, cause: &'static str) -> Result<Arc<Cached>, EngineError> {
         let _gate = self.fetching.lock().await;
-        // Whoever held the gate may have done it.
         if let Some(c) = self.cached().filter(|c| self.fresh_enough(c)) {
             return Ok(c);
         }
-        self.fetch_and_install("fetch").await
+        let cause = lock(&self.pending_cause).take().unwrap_or(cause);
+        self.fetch_and_install(cause).await
     }
 
     async fn fetch_text(&self) -> Result<String, EngineError> {
@@ -307,6 +346,8 @@ impl SnapshotStore {
     /// Ask the engine, wait out a transitional state once, install the
     /// answer and tell the stream what changed. Holds the `fetching` gate.
     async fn fetch_and_install(&self, cause: &'static str) -> Result<Arc<Cached>, EngineError> {
+        // Taken before the engine is asked: a scan asked for while it reads is not covered by this answer.
+        let generation = self.wanted.load(Ordering::Acquire);
         let mut text = self.fetch_text().await?;
         let mut lite = parse_lite(&text, &self.shape);
         if lite
@@ -317,10 +358,16 @@ impl SnapshotStore {
             text = self.fetch_text().await?;
             lite = parse_lite(&text, &self.shape);
         }
-        Ok(self.install(text, lite, cause))
+        Ok(self.install(text, lite, cause, generation))
     }
 
-    fn install(&self, text: String, lite: Option<Lite>, cause: &'static str) -> Arc<Cached> {
+    fn install(
+        &self,
+        text: String,
+        lite: Option<Lite>,
+        cause: &'static str,
+        generation: u64,
+    ) -> Arc<Cached> {
         let (digest, rev, ids) = match lite {
             Some(l) => (
                 l.digest,
@@ -350,6 +397,7 @@ impl SnapshotStore {
                 rev: p.rev.clone(),
                 seq: p.seq,
                 fetched: Instant::now(),
+                generation,
                 ids: p.ids.clone(),
             });
             *slot = Some(Arc::clone(&refreshed));
@@ -367,6 +415,7 @@ impl SnapshotStore {
             rev,
             seq,
             fetched: Instant::now(),
+            generation,
             ids,
         });
         *slot = Some(Arc::clone(&cached));
@@ -399,8 +448,30 @@ impl SnapshotStore {
     ///
     /// What the engine said.
     pub async fn refresh(&self, cause: &'static str) -> Result<(), EngineError> {
-        let _gate = self.fetching.lock().await;
-        self.fetch_and_install(cause).await.map(|_| ())
+        self.ask_for_scan(cause);
+        self.read_detached(cause).await.map(|_| ())
+    }
+
+    /// The vault changed (a write of the hub's own): the snapshot held is old from now on, and the scan runs in the
+    /// background. The caller does not wait for it; the next `current` does (it finds the snapshot old and joins the
+    /// scan), so a read after the write is the new state. Many asks while one scan runs are one more scan.
+    pub fn refresh_soon(&self, cause: &'static str) {
+        self.ask_for_scan(cause);
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(e) = me.read_gated(cause).await {
+                // The old snapshot stays old: the next read asks again.
+                eprintln!("scan: {e}");
+            }
+        });
+    }
+
+    /// Make the snapshot held old, and name why for the event of the read that brings it up to date.
+    fn ask_for_scan(&self, cause: &'static str) {
+        *lock(&self.pending_cause) = Some(cause);
+        self.wanted.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Ask for a scan from outside (a client that got the focus again).
@@ -592,12 +663,122 @@ mod tests {
             rev: Some("rev:1".to_owned()),
             seq: 1,
             fetched: Instant::now(),
+            generation: 0,
             ids: Some(
                 ids.iter()
                     .map(|(i, e)| ((*i).to_owned(), Some((*e).to_owned())))
                     .collect(),
             ),
         }
+    }
+
+    /// An engine in the test that takes its time: each answer is a new revision (`rev:<n>`, one id `a/x` whose etag is
+    /// the revision), after `delay`.
+    struct Slow {
+        delay: Duration,
+        calls: AtomicU64,
+    }
+
+    impl Slow {
+        fn new(delay: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                delay,
+                calls: AtomicU64::new(0),
+            })
+        }
+        fn calls(&self) -> u64 {
+            self.calls.load(Ordering::Acquire)
+        }
+    }
+
+    impl Engine for Slow {
+        fn call<'a>(
+            &'a self,
+            method: Method,
+            _params: Option<&'a Value>,
+        ) -> crate::engine::CallFuture<'a> {
+            Box::pin(async move {
+                let n = self.calls.fetch_add(1, Ordering::AcqRel) + 1;
+                tokio::time::sleep(self.delay).await;
+                Ok(crate::engine::Reply {
+                    kind: method.reply_kind().to_owned(),
+                    text: format!(
+                        r#"{{"digest":"d{n}","rev":"rev:{n}","rules":[{{"id":"a/x","etag":"{n}"}}]}}"#
+                    ),
+                })
+            })
+        }
+    }
+
+    fn slow_store(engine: &Arc<Slow>) -> Arc<SnapshotStore> {
+        SnapshotStore::new(
+            Some(Arc::clone(engine) as Arc<dyn Engine>),
+            SHAPE,
+            StoreOptions {
+                max_age: None,
+                ..StoreOptions::default()
+            },
+        )
+    }
+
+    /// The first scan of a large vault can take longer than a request may (the guard ends it): the scan is not lost
+    /// with the request, the next one finds it done and asks the engine no more.
+    #[tokio::test]
+    async fn a_read_whose_caller_gave_up_is_kept_for_the_next() {
+        let engine = Slow::new(Duration::from_millis(200));
+        let store = slow_store(&engine);
+        let gave_up = tokio::time::timeout(Duration::from_millis(20), store.current()).await;
+        assert!(gave_up.is_err(), "the caller gave up before the answer");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while store.latest().is_none() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let held = store.latest().expect("the scan went on without its caller");
+        assert_eq!(held.rev.as_deref(), Some("rev:1"));
+        assert_eq!(store.current().await.unwrap().rev.as_deref(), Some("rev:1"));
+        assert_eq!(engine.calls(), 1, "nothing was read twice");
+    }
+
+    /// A write of the hub does not wait for the scan after it, but the read after the write is the new state, and
+    /// the stream hears of it with the cause of the write.
+    #[tokio::test]
+    async fn a_scan_asked_soon_is_not_waited_for_but_the_next_read_is_after_it() {
+        let engine = Slow::new(Duration::from_millis(50));
+        let store = slow_store(&engine);
+        assert_eq!(store.current().await.unwrap().rev.as_deref(), Some("rev:1"));
+        let (mut rx, _, _) = store.subscribe();
+        let asked = Instant::now();
+        store.refresh_soon("ops");
+        assert!(
+            asked.elapsed() < Duration::from_millis(40),
+            "the caller does not wait for the scan"
+        );
+        // The snapshot held has no age limit here (max_age None): only the scan asked for makes it old.
+        assert_eq!(store.current().await.unwrap().rev.as_deref(), Some("rev:2"));
+        let change = rx.recv().await.unwrap();
+        assert_eq!(change.cause, "ops");
+        assert_eq!(change.changed, ["a/x"]);
+        assert_eq!(engine.calls(), 2);
+    }
+
+    /// Writes in a row while a scan runs are one more scan after it, not one each.
+    #[tokio::test]
+    async fn scans_asked_while_one_runs_are_one_more() {
+        let engine = Slow::new(Duration::from_millis(100));
+        let store = slow_store(&engine);
+        store.current().await.unwrap();
+        store.refresh_soon("ops");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        for _ in 0..5 {
+            store.refresh_soon("ops");
+        }
+        assert_eq!(store.current().await.unwrap().rev.as_deref(), Some("rev:3"));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            engine.calls(),
+            3,
+            "the first read, the scan under way, one after it"
+        );
     }
 
     /// An engine in the test that keeps what it was asked with.
