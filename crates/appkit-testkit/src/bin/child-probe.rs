@@ -8,10 +8,14 @@
 //! - `lines`: writes `out 1` to stdout and `err 1` to stderr, waits, then `out 2` with a carriage
 //!   return and `tail` without a line end.
 //! - `hub <helper|plain> <out>`: plays a hub that has no console: asks a `console` child of its
-//!   own, through the helper or by hand, and writes the answer to `<out>`.
+//!   own, through the helper or by hand, and writes the answer to `<out>`. By hand the child is
+//!   started hidden (see `console_hidden`): it still gets a console with a window, which shows
+//!   nowhere.
 //! - `sleep`: does nothing for a minute.
-//! - `console`: prints `window` when its console has a window, else `none` (Windows; elsewhere
-//!   `none`).
+//! - `console [<out>]`: prints `window` when its console has a window, else `none` (Windows;
+//!   elsewhere `none`); with `<out>` it writes the answer there instead.
+//! - `hidden-console <out>`: starts `console <out>` with a console of its own, hidden, and prints
+//!   its answer: the control start of the tests, a console window that shows nowhere.
 //! - `beat <file>`: appends a byte to `<file>` every 50 ms, for half a minute at most or until
 //!   `<file>.stop` exists. A test sees a process live by the file growing.
 //! - `tree <file>`: starts `beat <file>` as a process of its own and then sleeps.
@@ -66,6 +70,7 @@ fn main() {
             std::io::stdout().flush().expect("write stdout");
         }
         "hub" => hub(&rest[0], &rest[1]),
+        "hidden-console" => println!("{}", console_hidden(true, std::path::Path::new(&rest[0]))),
         "sleep" => std::thread::sleep(Duration::from_secs(60)),
         "hold" => hold(rest[0].parse().unwrap_or(0)),
         "console" => {
@@ -202,15 +207,91 @@ fn hub(how: &str, out: &str) {
         };
         runtime.block_on(child::run(run)).expect("the child").stdout
     } else {
-        Command::new(me)
-            .arg("console")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .expect("the child")
-            .stdout
+        // by hand, without flags: a hub without a console makes the child a console of its own,
+        // with a window; started hidden, that window shows nowhere
+        let plain = format!("{out}.plain");
+        console_hidden(false, std::path::Path::new(&plain)).into_bytes()
     };
     std::fs::write(out, answer).expect("write the answer");
+}
+
+/// `console <answer>` of this program, started with `STARTF_USESHOWWINDOW` and `SW_HIDE`, with a
+/// console of its own (`new_console`, as `launch`'s `Window::NewConsole`) or without flags (a
+/// start by hand). Either way the console has its window handle, so the answer is `window`, and
+/// nothing shows on the desktop: started plainly, Windows Terminal took the console over and its
+/// window took the focus on every run of a CI runner (2026-11-28). The answer comes back in a
+/// file, as a hidden console has no pipe to a reader. A child that does not end in 30 s is ended
+/// and named.
+#[cfg(windows)]
+fn console_hidden(new_console: bool, answer: &std::path::Path) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessW, TerminateProcess, WaitForSingleObject, CREATE_NEW_CONSOLE,
+        PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW,
+    };
+
+    /// `SW_HIDE` (`ShowWindow`): the console's window is made, never shown.
+    const SW_HIDE: u16 = 0;
+    let me = std::env::current_exe().expect("the path of this program");
+    let line = format!("\"{}\" console \"{}\"", me.display(), answer.display());
+    let mut command: Vec<u16> = std::ffi::OsStr::new(&line)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: both structures are plain data; all zero is their empty value.
+    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    startup.cb = u32::try_from(std::mem::size_of::<STARTUPINFOW>()).expect("a small size");
+    startup.dwFlags = STARTF_USESHOWWINDOW;
+    startup.wShowWindow = SW_HIDE;
+    // SAFETY: as above.
+    let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let flags = if new_console { CREATE_NEW_CONSOLE } else { 0 };
+    // SAFETY: `command` is a writable, NUL-terminated wide string that lives across the call,
+    // `startup` and `process` are valid places; the null pointers are the optional arguments.
+    let started = unsafe {
+        CreateProcessW(
+            std::ptr::null(),
+            command.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            flags,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut process,
+        )
+    };
+    assert_ne!(
+        started,
+        0,
+        "the console probe did not start: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: the handles came from CreateProcessW above; each is closed once, after the wait.
+    let waited = unsafe { WaitForSingleObject(process.hProcess, 30_000) };
+    if waited != WAIT_OBJECT_0 {
+        // SAFETY: as above; the child is ended before its handles go.
+        unsafe {
+            TerminateProcess(process.hProcess, 1);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+        panic!("the console probe did not end in 30 s (wait result {waited}): it was ended");
+    }
+    // SAFETY: as above.
+    unsafe {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    std::fs::read_to_string(answer).expect("the answer of the console probe")
+}
+
+/// Elsewhere a console program has no console window to ask about.
+#[cfg(not(windows))]
+fn console_hidden(_new_console: bool, _answer: &std::path::Path) -> String {
+    "none".to_owned()
 }
 
 fn app(role: &[String]) {

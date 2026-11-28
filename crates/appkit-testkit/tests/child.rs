@@ -376,77 +376,24 @@ async fn a_grandchild_ends_when_the_app_is_killed() {
     killed_app_ends("tree", "child-app-killed-tree").await;
 }
 
-/// `child-probe console <out>` with a console of its own, as `launch`'s `Window::NewConsole` gives
-/// one, but started hidden (`STARTF_USESHOWWINDOW` with `SW_HIDE`): the console has its window
-/// handle, and nothing shows on the desktop. Started plainly with `CREATE_NEW_CONSOLE`, the window
-/// went to Windows Terminal and took the focus of the machine on every run of a CI runner
-/// (2026-11-28). The answer comes back in a file: a hidden console has no pipe to a reader.
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn probe_in_hidden_console(out: &Path) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        CreateProcessW, WaitForSingleObject, CREATE_NEW_CONSOLE, PROCESS_INFORMATION,
-        STARTF_USESHOWWINDOW, STARTUPINFOW,
-    };
-
-    /// `SW_HIDE` (`ShowWindow`): the console's window is made, never shown.
-    const SW_HIDE: u16 = 0;
-    let line = format!("\"{PROBE}\" console \"{}\"", out.display());
-    let mut command: Vec<u16> = std::ffi::OsStr::new(&line)
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
-    // SAFETY: both structures are plain data; all zero is their empty value.
-    let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
-    startup.cb = u32::try_from(std::mem::size_of::<STARTUPINFOW>()).expect("a small size");
-    startup.dwFlags = STARTF_USESHOWWINDOW;
-    startup.wShowWindow = SW_HIDE;
-    // SAFETY: as above.
-    let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: `command` is a writable, NUL-terminated wide string that lives across the call,
-    // `startup` and `process` are valid places; the null pointers are the optional arguments.
-    let started = unsafe {
-        CreateProcessW(
-            std::ptr::null(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_NEW_CONSOLE,
-            std::ptr::null(),
-            std::ptr::null(),
-            &startup,
-            &mut process,
-        )
-    };
-    assert_ne!(
-        started,
-        0,
-        "the control start did not start: {}",
-        std::io::Error::last_os_error()
-    );
-    // SAFETY: the handles came from CreateProcessW above and are closed once.
-    unsafe {
-        WaitForSingleObject(process.hProcess, 30_000);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-    std::fs::read_to_string(out).unwrap_or_default()
-}
-
 /// The control start shows that the probe can tell: started with a console of its own (as
-/// `launch`'s `Window::NewConsole` does) that console has a window, here a hidden one; started by
-/// the helper it has none. The test's own console says nothing: a test run may have a window or
-/// not.
+/// `launch`'s `Window::NewConsole` does) that console has a window, here a hidden one (the probe's
+/// `hidden-console`: started plainly, Windows Terminal took that console over and its window took
+/// the focus on every run of a CI runner); started by the helper it has none. The test's own
+/// console says nothing: a test run may have a window or not.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_child_has_no_console_window() {
     let dir = Scratch::new("child-console-control");
+    let control = std::process::Command::new(PROBE)
+        .args(["hidden-console", text(&dir.join("answer"))])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .unwrap();
     assert_eq!(
-        probe_in_hidden_console(&dir.path().join("answer")),
-        "window",
+        lines(&control.stdout),
+        ["window"],
         "the control start has no console window, so the test proves nothing"
     );
     let out = child::run(call(probe(&["console"]))).await.unwrap();
