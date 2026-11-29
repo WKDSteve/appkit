@@ -536,13 +536,19 @@ pub fn spawn_indexer(index: Arc<SearchIndex>, store: &Arc<SnapshotStore>) -> Joi
     let mut changes = store.subscribe_quiet();
     let store = Arc::clone(store);
     tokio::spawn(async move {
-        // The engine answers one question at a time: the first build waits for the first snapshot, which the page
+        // The engine answers one question at a time: the first build comes after the first snapshot, which the page
         // waits for (a large vault read for the first time takes long, and the pages of the bodies ahead of it made
-        // the list come after the time a request may take). Its event is the one that ends the wait.
-        while store.latest().is_none() {
-            match changes.recv().await {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        // the list come after the time a request may take). The indexer asks for it itself: nothing else may (a
+        // search before any page, a hub asked only from the command line), and waiting for someone else then waited
+        // forever (rules-desktop, cli.rs the_search_reads_the_texts_through_the_real_engine). The store's gate makes
+        // a page that asks at the same time share the one read. When the engine cannot answer, the first snapshot that
+        // comes later ends the wait.
+        if store.latest().is_none() && store.current().await.is_err() {
+            while store.latest().is_none() {
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
             }
         }
         tokio::time::sleep(FIRST_BUILD_DELAY).await;
@@ -717,6 +723,33 @@ mod tests {
         }
     }
 
+    /// The first build comes after the first snapshot, which the indexer asks for itself when nobody else does: a
+    /// hub whose first question is a search (or that only the command line asks) built no index and said `building`
+    /// for ever (rules-desktop, cli.rs the_search_reads_the_texts_through_the_real_engine).
+    #[tokio::test]
+    async fn the_first_build_asks_for_the_first_snapshot_when_nobody_else_does() {
+        static SNAPSHOT: MethodSpec = MethodSpec::bare("snapshot", "rules.snapshot");
+        let engine = Arc::new(Recording(Mutex::new(Vec::new())));
+        let store = SnapshotStore::new(
+            Some(engine.clone() as Arc<dyn Engine>),
+            crate::store::SnapshotShape {
+                call: Method::new(&SNAPSHOT),
+                items_key: "rules",
+                event: "rules",
+                transitional: &[],
+            },
+            crate::store::StoreOptions::default(),
+        );
+        let index = SearchIndex::new(engine.clone(), BODIES);
+        let job = spawn_indexer(index, &store);
+        let deadline = std::time::Instant::now() + FIRST_BUILD_DELAY * 5;
+        while !lock(&engine.0).contains(&"bodies") && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(lock(&engine.0)[..2], ["snapshot", "bodies"]);
+        job.abort();
+    }
+
     /// The first build waits for the first snapshot: the list the page waits for is not queued behind the bodies.
     #[tokio::test]
     async fn the_first_build_waits_for_the_first_snapshot() {
@@ -734,13 +767,14 @@ mod tests {
         );
         let index = SearchIndex::new(engine.clone(), BODIES);
         let job = spawn_indexer(index, &store);
-        tokio::time::sleep(FIRST_BUILD_DELAY + Duration::from_millis(500)).await;
-        assert!(
-            lock(&engine.0).is_empty(),
-            "nothing asked before the first snapshot: {:?}",
-            lock(&engine.0)
-        );
+        // The page asks at the same time as the indexer: one read for both, and no body before it.
         store.current().await.unwrap();
+        tokio::time::sleep(FIRST_BUILD_DELAY / 2).await;
+        assert_eq!(
+            lock(&engine.0).as_slice(),
+            ["snapshot"],
+            "one snapshot for both, nothing else within the pause"
+        );
         let deadline = std::time::Instant::now() + FIRST_BUILD_DELAY * 5;
         while !lock(&engine.0).contains(&"bodies") && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
