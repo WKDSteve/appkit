@@ -65,14 +65,36 @@ describe('APG menubar pattern', () => {
     expect(trigger('view').tabIndex).toBe(-1);
   });
 
-  it('a typed letter goes to the next title that starts with it', async () => {
+  it('a typed letter on a title of the closed bar belongs to the page: the focus stays, the page gets the key', () => {
+    // The pattern makes character keys on the bar optional. After a choice the focus sits on a title and the page's
+    // one-letter shortcuts (c, h, l in tasks-desktop) must still work there, so the bar does not take them.
+    const seen: { key: string; prevented: boolean }[] = [];
+    const page = (e: KeyboardEvent) => seen.push({ key: e.key, prevented: e.defaultPrevented });
+    window.addEventListener('keydown', page);
+    try {
+      for (const letter of ['v', 'e', 'h', 'l']) {
+        trigger('file').focus();
+        const e = key(letter);
+        expect(document.activeElement).toBe(trigger('file'));
+        expect(e.defaultPrevented).toBe(false);
+      }
+      expect(seen).toEqual(['v', 'e', 'h', 'l'].map((k) => ({ key: k, prevented: false })));
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+    } finally {
+      window.removeEventListener('keydown', page);
+    }
+  });
+
+  it('a typed letter on a title while a menu is open goes to the next title that starts with it', async () => {
+    trigger('file').click();
+    await settle();
+    expect(popup('file')).not.toBeNull();
     trigger('file').focus();
-    key('v');
+    const e = key('v');
+    await settle();
+    expect(e.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(trigger('view'));
-    await new Promise((r) => setTimeout(r, 850)); // the word is over after TYPE_AHEAD_MS
-    key('e');
-    expect(document.activeElement).toBe(trigger('edit'));
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(popup('view')).not.toBeNull();
   });
 
   it('Enter, Space and Down open the menu on its first item; Up opens it on its last', async () => {

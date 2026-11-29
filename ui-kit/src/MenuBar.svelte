@@ -5,7 +5,8 @@
 <script lang="ts">
   // The menu bar of an application: a row of menus, each a button that opens a list. The list falls into sections
   // (a heading and a line), an item may show its shortcut on the right. Keys: Enter, Space or Down open a menu;
-  // Up and Down walk the items; a letter goes to the next item that starts with it; Left and Right go to the next
+  // Up and Down walk the items; a letter goes to the next item that starts with it (to the next title only while a
+  // menu is open: on the closed bar a letter is the page's shortcut); Left and Right go to the next
   // menu; Escape closes; Alt+letter opens the menu whose `mnemonic` that is. The shortcut is only shown: the app
   // binds the key itself. An item with `onopennew` opens apart like a link: middle click, Ctrl+click, Ctrl+Enter.
   // An item with `href` is a link (`<a>`): what the page does not take itself (the context menu, Shift+click, a middle
@@ -424,8 +425,17 @@
         }
         break;
       default:
-        // A typed letter goes to the next title that starts with it (ARIA menubar pattern); an open menu moves along.
-        if (event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        // While a menu is open, a typed letter goes to the next title that starts with it and the menu moves along
+        // (ARIA menubar pattern, where it is optional). On the closed bar a letter is the page's: after a choice the
+        // focus sits on a title, and the page's one-letter shortcuts must still reach the page from there.
+        if (
+          openId !== null &&
+          event.key.length === 1 &&
+          event.key !== ' ' &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
           clearTimeout(typedTimer);
           typed += event.key;
           typedTimer = setTimeout(() => (typed = ''), TYPE_AHEAD_MS);
