@@ -132,6 +132,23 @@ jobs:
       - run: python tools/check-process-starts.py
       - run: python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css
 
+  # install.sh on the systems it installs for: the stamp and the install tests on a real Mac (the app kind: BSD tar,
+  # awk, mktemp, cp) and on Linux. publish.sh and install.ps1 stay with the job below (bash 3.2 of macOS has no mapfile).
+  release-kit-other-systems:
+    name: release-kit install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest test_release_kit.StampTest test_release_kit.InstallShTest -v
+        working-directory: release-kit
+
   # The release kit (release-kit): stamping, install.sh with Git Bash, install.ps1 with pwsh and
   # Windows PowerShell 5.1 against fake builds, publish.sh against a fake gh.
   release-kit:
