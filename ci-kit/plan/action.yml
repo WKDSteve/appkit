@@ -21,7 +21,7 @@
 #           token: ${{ github.token }}
 #
 # Every other job says `needs: plan` and `if: ${{ fromJSON(needs.plan.outputs.results).<job> != 'reuse' }}`; a job in
-# parts takes `fromJSON(fromJSON(needs.plan.outputs.parts).<job>)` as its matrix. The paths of every job are in
+# parts takes `fromJSON(needs.plan.outputs.parts).<job>` as its matrix (the member is a list already). The paths of every job are in
 # `.github/ci-plan.txt` of the app (format: ci-kit/ci_plan.py), named once and not as filters per job.
 #
 # The decision is `testing ci reuse` of testing.nvim; this action only feeds it the paths and reads the answer. It

@@ -10,6 +10,8 @@ A workflow cannot be run locally, so what went wrong before is checked as text, 
     `needs.plan.outputs`, so no job can run without the plan's answer;
   * every job named in the plan file exists in the workflow;
   * the workflow has `permissions:` and `concurrency:`, every job a `timeout-minutes:`;
+  * no `fromJSON(fromJSON(...))`: a member of `parts` is a list already, and a matrix that fails to evaluate drops its
+    job from the run without a message;
   * no `always()` (it also runs after a cancel: `!cancelled()`), no `tar -t... | grep -q` (GNU tar dies of SIGPIPE
     under `pipefail` when a line follows the match);
   * a workflow with a self-hosted job has no `pull_request` or `pull_request_target` trigger (a pull request would
@@ -114,6 +116,11 @@ def check(workflow: str, plan: ci_plan.Plan) -> tuple[list[str], list[str]]:
         errors.append("`always()` runs after a cancel too; use `!cancelled()`")
     if TAR_GREP.search(workflow):
         errors.append("an archive listing piped into `grep -q` dies of SIGPIPE under pipefail; list it to a file or a variable")
+    if re.search(r"fromJSON\(\s*fromJSON\(", workflow):
+        errors.append(
+            "`fromJSON(fromJSON(...))`: a member of `parts` is a list already; a second fromJSON fails and GitHub leaves "
+            "the job out of the run without a message (take `fromJSON(needs.plan.outputs.parts).<job>`)"
+        )
 
     self_hosted = {key: body for key, body in jobs.items() if "self-hosted" in body}
     if self_hosted and re.search(r"^\s+pull_request(?:_target)?:", triggers(workflow), re.M):

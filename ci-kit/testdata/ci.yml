@@ -45,6 +45,6 @@ jobs:
     timeout-minutes: 30
     strategy:
       matrix:
-        part: ${{ fromJSON(fromJSON(needs.plan.outputs.parts).browser) }}
+        part: ${{ fromJSON(needs.plan.outputs.parts).browser }}
     steps:
       - run: echo browser

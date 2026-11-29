@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(fromJSON(needs.plan.outputs.parts).browser) }}
+        part: ${{ fromJSON(needs.plan.outputs.parts).browser }}   # the member is the list; no second fromJSON
     # E2E_SHARD: ${{ matrix.part }}/4
 ```
 
@@ -94,7 +94,8 @@ full run. Only a wrong plan file fails it.
 
 Every `uses:` on a commit and all kit actions on the same one; a job `plan` that uses `ci-kit/plan`; every other job with
 `needs: plan` and an `if:` that reads `needs.plan.outputs`; every job of the plan file present; `permissions`,
-`concurrency` and `timeout-minutes`; no `always()`; no `tar -t… | grep -q` (GNU tar dies of SIGPIPE under `pipefail`);
+`concurrency` and `timeout-minutes`; no `fromJSON(fromJSON(…))` (a matrix that fails to evaluate drops its job without a
+message); no `always()`; no `tar -t… | grep -q` (GNU tar dies of SIGPIPE under `pipefail`);
 no `pull_request` trigger in a workflow with a self-hosted job (a pull request would run its code on the maintainer's
 machine); with `visibility: private` no GitHub-hosted runner. A warning (exit code stays 0) when a self-hosted job uses
 more than three actions: each JavaScript action opens a window through the runner's Node until the runner service plan

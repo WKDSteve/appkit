@@ -198,6 +198,13 @@ class Guard(unittest.TestCase):
         self.assert_finding(WORKFLOW.replace("concurrency:\n  group: ci\n  cancel-in-progress: true\n", ""), "concurrency")
         self.assert_finding(WORKFLOW.replace("    timeout-minutes: 15\n", ""), "`ui` has no `timeout-minutes")
 
+    def test_fromjson_over_a_member_of_parts_is_refused(self):
+        # Run 46311624033 of tasks-desktop: the matrix failed to evaluate and GitHub left the browser jobs out silently.
+        self.assert_finding(
+            WORKFLOW + "    strategy:\n      matrix:\n        part: ${{ fromJSON(fromJSON(needs.plan.outputs.parts).browser) }}\n",
+            re.escape("fromJSON(fromJSON"),
+        )
+
     def test_always_and_tar_into_grep_q_are_refused_but_not_in_a_comment(self):
         self.assert_finding(WORKFLOW + "      - if: always()\n        run: x\n", "always")
         self.assert_finding(WORKFLOW + "      - run: tar -tzf a.tgz | grep -q file\n", "SIGPIPE")
