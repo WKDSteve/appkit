@@ -96,6 +96,13 @@ class BumpTextTest(unittest.TestCase):
         self.assertNotIn(OLD_SHA, new)
         self.assertIn("actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)", new)
 
+    def test_the_ci_kit_lines_move_with_the_release_kit_ones(self) -> None:
+        text = WORKFLOW + f"      - uses: WKDSteve/appkit/ci-kit/plan@{OLD_SHA} # v0.23.1\n"
+        new, n = bump.bump_workflow(text, "v0.23.2", NEW_SHA)
+        self.assertEqual(n, 3)
+        self.assertNotIn(OLD_SHA, new)
+        self.assertIn(f"ci-kit/plan@{NEW_SHA} # v0.23.2", new)
+
     def test_pin_file_moves_tag_and_commit_and_not_a_comment(self) -> None:
         new, n = bump.bump_pin(PIN, "v0.23.2", NEW_SHA)
         self.assertEqual(n, 1)

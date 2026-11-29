@@ -84,7 +84,7 @@ APPS = {
 }
 
 TAG = re.compile(r"^v\d+\.\d+\.\d+$")
-USES = re.compile(r"(uses:\s*WKDSteve/appkit/release-kit/[A-Za-z0-9_./-]+@)[0-9a-f]{40}([ \t]*#[ \t]*)v\d+\.\d+\.\d+")
+USES = re.compile(r"(uses:\s*WKDSteve/appkit/(?:release|ci)-kit/[A-Za-z0-9_./-]+@)[0-9a-f]{40}([ \t]*#[ \t]*)v\d+\.\d+\.\d+")
 # (?=[ \t]*\r?$): the line may end in CRLF, and the end of the line is not part of what is replaced
 PIN_TAG = re.compile(r"^(tag\s*=\s*)v\d+\.\d+\.\d+(?=[ \t]*\r?$)", re.M)
 PIN_COMMIT = re.compile(r"^(commit\s*=\s*)[0-9a-f]{40}(?=[ \t]*\r?$)", re.M)
