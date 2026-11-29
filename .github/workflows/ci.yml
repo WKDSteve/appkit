@@ -4,7 +4,7 @@
 # `pull_request` trigger: a pull request would run its own workflow code on that machine. Contributions are
 # checked by the maintainer before they land. ShellCheck of the release-kit shell scripts runs on the same runner.
 #
-# The one exception is `rust-other-systems`: there is no local macOS or Linux runner, so clippy and the tests of those
+# The exceptions are `ci-kit` (the actions of the CI kit as GitHub runs them) and `rust-other-systems`: there is no local macOS or Linux runner, so clippy and the tests of those
 # two systems run on GitHub's hosted runners (free for a public repository).
 #
 # The tools (cargo, rustfmt, clippy, cargo-audit, cargo-deny, pnpm, python) are expected on the runner's PATH and are
@@ -148,6 +148,41 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest test_release_kit.StampTest test_release_kit.InstallShTest -v
         working-directory: release-kit
+
+  # The actions of the CI kit as GitHub runs them (the unit tests of ci-kit cannot): the plan against the fixture's file of
+  # paths on a hosted runner, which is what an app's plan job is, and the guard against the fixture workflow. Whatever the
+  # plan answers (it asks earlier runs of this workflow for the fixture's job names), both outputs must be valid JSON that
+  # names every job.
+  ci-kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - id: plan
+        uses: ./ci-kit/plan
+        with:
+          plan-file: ci-kit/testdata/ci-plan.txt
+          token: ${{ github.token }}
+      - uses: ./ci-kit/check
+        with:
+          workflow: ci-kit/testdata/ci.yml
+          plan-file: ci-kit/testdata/ci-plan.txt
+      - env:
+          RESULTS: ${{ steps.plan.outputs.results }}
+          PARTS: ${{ steps.plan.outputs.parts }}
+        run: |
+          for job in ui rust browser hygiene; do
+            jq -e --arg job "$job" '.[$job] == "run" or .[$job] == "reuse"' <<<"$RESULTS"
+          done
+          jq -e '.browser | type == "array"' <<<"$PARTS"
 
   # The release kit (release-kit): stamping, install.sh with Git Bash, install.ps1 with pwsh and
   # Windows PowerShell 5.1 against fake builds, publish.sh against a fake gh.

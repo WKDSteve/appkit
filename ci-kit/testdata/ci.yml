@@ -1,0 +1,50 @@
+# A fixture, not a workflow of appkit: the shape of an app's CI that the guard (ci-kit/check_ci.py) holds, and that the
+# job `ci-kit` of appkit's own CI runs the guard action against (with ci-plan.txt next to it). The commits are made up.
+name: ci
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v6
+      - id: plan
+        uses: WKDSteve/appkit/ci-kit/plan@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # v0.88.0
+  hygiene:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).hygiene != 'reuse' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: WKDSteve/appkit/ci-kit/check@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # v0.88.0
+  ui:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).ui != 'reuse' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - run: echo ui
+  rust:
+    needs: [plan, hygiene]
+    if: ${{ fromJSON(needs.plan.outputs.results).rust != 'reuse' }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - run: echo rust
+  browser:
+    needs: [plan, rust]
+    if: ${{ fromJSON(needs.plan.outputs.results).browser != 'reuse' }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        part: ${{ fromJSON(fromJSON(needs.plan.outputs.parts).browser) }}
+    steps:
+      - run: echo browser

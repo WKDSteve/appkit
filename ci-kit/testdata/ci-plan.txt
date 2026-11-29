@@ -1,0 +1,8 @@
+# paths of every job, named once
+visibility: public
+@common = tools,.github
+@hub = @common, crates, ui
+ui = @common,ui
+rust = @hub
+browser x2 = @hub
+hygiene =

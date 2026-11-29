@@ -246,6 +246,11 @@ class Guard(unittest.TestCase):
 class KitFiles(unittest.TestCase):
     """The kit's own actions follow its own rules."""
 
+    def test_the_fixture_of_the_live_job_holds_the_shape_and_names_the_same_jobs(self):
+        plan = ci_plan.parse((KIT / "testdata" / "ci-plan.txt").read_text(encoding="utf-8"))
+        errors, warnings = check_ci.check((KIT / "testdata" / "ci.yml").read_text(encoding="utf-8"), plan)
+        self.assertEqual((errors, warnings), ([], []))
+
     def test_every_action_the_kit_uses_is_pinned_to_a_commit(self):
         for path in KIT.glob("*/action.yml"):
             for ref in check_ci.USES.findall(path.read_text(encoding="utf-8")):
