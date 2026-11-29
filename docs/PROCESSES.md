@@ -212,6 +212,12 @@ made not inheritable first, a process group of its own, and never `CREATE_NO_WIN
 `DETACHED_PROCESS`. A program that is a server in a console gets a visible console of its own
 (`Window::NewConsole`).
 
+The environment of the child is the hub's own with `spawn` and `spawn_with` (which adds upper case
+names). `spawn_env` takes the whole of it from the caller (`Environment::Only`, or `Inherited` with names
+to set and to remove): a hub that runs for days builds it anew before each start from
+the variables of the user and the machine in the registry (`appkit_hub::winreg::values`), as Explorer does, so
+that a `setx` since the hub started reaches the app, and a removed variable is gone for it.
+
 ## A hub is a window program
 
 A console program gets a console window from Windows whenever it is not started from a terminal:

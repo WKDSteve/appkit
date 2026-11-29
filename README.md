@@ -146,6 +146,9 @@ inheritable first (otherwise the child holds a pipe or log of its parent open), 
 folder and the kind of window are always named. It never hides a window (`CREATE_NO_WINDOW`,
 `DETACHED_PROCESS`). `launch::spawn_with(.., &[(name, value)])` sets variables for the child on
 top of the inherited environment (names of upper case letters, digits and `_`).
+`launch::spawn_env(.., &Environment::Only(list))` names the whole environment of the child instead (or
+`Environment::Inherited { set, remove }`): a hub that rebuilds the variables of the user from the registry
+(`winreg::values`) hands an app what Explorer would after a `setx`, not what the hub inherited at its own start.
 `browser::open(url, ports)` opens a link in the default browser only when
 it is `http://127.0.0.1:<port>/…` with a port from the list and plain characters after it.
 `browser::open_index_html(folder, "docs/map/index.html", node)` is the one other page it opens: the

@@ -16,8 +16,11 @@
 //! The program path is the caller's responsibility: it must come from a place the hub trusts
 //! (its own discovery), never from a request.
 
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+pub use crate::child::Environment;
 
 /// What window the child gets (Windows; ignored elsewhere, where a program has no console of its
 /// own to choose).
@@ -96,6 +99,69 @@ pub fn spawn_with(
             "not started: {name:?} is not a variable that can be set"
         ));
     }
+    let env = Environment::Inherited {
+        set: set
+            .iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect(),
+        remove: Vec::new(),
+    };
+    start(program, args, opts, &env)
+}
+
+/// [`spawn`] with the whole environment of the child named by the caller: `Environment::Only` gives it exactly
+/// that list and nothing of this process (a hub that builds the environment of the user anew from the registry,
+/// as Explorer does after a `setx`, so that a variable changed or removed since the hub started is changed or
+/// gone for the app too); `Environment::Inherited` takes this process's and sets and removes names. A name is not
+/// empty and holds no `=` (after its first character: Windows keeps names such as `=C:`) and no NUL; a value holds
+/// no NUL. Names are as the system has them (`Path`, `windir`), not only upper case as with [`spawn_with`].
+///
+/// # Errors
+///
+/// As [`spawn`], or a name or a value that is not one.
+pub fn spawn_env(
+    program: &Path,
+    args: &[&str],
+    opts: &LaunchOpts<'_>,
+    env: &Environment,
+) -> Result<u32, String> {
+    let (pairs, removed): (&[(OsString, OsString)], &[OsString]) = match env {
+        Environment::Only(list) => (list, &[]),
+        Environment::Inherited { set, remove } => (set, remove),
+    };
+    let bad_name = pairs
+        .iter()
+        .map(|(name, _)| name)
+        .chain(removed)
+        .find(|name| !env_name(name));
+    if let Some(name) = bad_name {
+        return Err(format!(
+            "not started: {name:?} is not a variable that can be set"
+        ));
+    }
+    if let Some((name, _)) = pairs.iter().find(|(_, value)| has_nul(value)) {
+        return Err(format!("not started: the value of {name:?} holds a NUL"));
+    }
+    start(program, args, opts, env)
+}
+
+/// A name of a variable the system can hold: not empty, no NUL, no `=` after its first character.
+fn env_name(name: &OsStr) -> bool {
+    let bytes = name.as_encoded_bytes();
+    // `=` and NUL are ASCII, so they never sit inside a longer character of the encoding.
+    !bytes.is_empty() && !bytes.contains(&0) && !bytes[1..].contains(&b'=')
+}
+
+fn has_nul(text: &OsStr) -> bool {
+    text.as_encoded_bytes().contains(&0)
+}
+
+fn start(
+    program: &Path,
+    args: &[&str],
+    opts: &LaunchOpts<'_>,
+    env: &Environment,
+) -> Result<u32, String> {
     if !local_absolute(program) || !program.is_file() {
         return Err(format!(
             "not started: {} is not an absolute path to a file",
@@ -120,8 +186,16 @@ pub fn spawn_with(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    for (name, value) in set {
-        command.env(name, value);
+    match env {
+        Environment::Only(list) => {
+            command.env_clear().envs(list.iter().map(|(k, v)| (k, v)));
+        }
+        Environment::Inherited { set, remove } => {
+            for name in remove {
+                command.env_remove(name);
+            }
+            command.envs(set.iter().map(|(k, v)| (k, v)));
+        }
     }
     apply(&mut command, opts.window);
     let mut child = command
@@ -163,6 +237,7 @@ fn apply(_command: &mut Command, _window: Window) {}
 mod tests {
     use super::*;
     use appkit_scratch::Scratch;
+    use std::path::PathBuf;
 
     fn opts(cwd: &Path) -> LaunchOpts<'_> {
         LaunchOpts {
@@ -232,6 +307,126 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         let err = spawn(&exe, &["a\0b"], &opts(&dir)).unwrap_err();
         assert!(err.contains("NUL"), "{err}");
+    }
+
+    /// Not a test of its own: the child of the two tests below (this binary, started again with only this test).
+    /// It writes its environment to the file the parent names, one `name=value` per line.
+    #[test]
+    fn child_writes_its_environment() {
+        let Some(out) = std::env::var_os("APPKIT_LAUNCH_ENV_OUT") else {
+            return;
+        };
+        let lines: Vec<String> = std::env::vars_os()
+            .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
+            .collect();
+        let tmp = PathBuf::from(&out).with_extension("part");
+        std::fs::write(&tmp, lines.join("\n")).unwrap();
+        std::fs::rename(&tmp, &out).unwrap();
+    }
+
+    /// Start this binary as the child above with `env` and return the names it saw, upper-cased, with values.
+    fn environment_of_child(dir: &Path, env: Environment) -> Vec<(String, String)> {
+        let out = dir.join("env.txt");
+        let exe = std::env::current_exe().unwrap();
+        let out_var = (
+            OsString::from("APPKIT_LAUNCH_ENV_OUT"),
+            out.clone().into_os_string(),
+        );
+        let env = match env {
+            Environment::Only(mut list) => {
+                list.push(out_var);
+                Environment::Only(list)
+            }
+            Environment::Inherited { mut set, remove } => {
+                set.push(out_var);
+                Environment::Inherited { set, remove }
+            }
+        };
+        let args = [
+            "--exact",
+            "launch::tests::child_writes_its_environment",
+            "--test-threads=1",
+        ];
+        spawn_env(&exe, &args, &opts(dir), &env).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !out.is_file() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child wrote nothing"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(k, v)| (k.to_ascii_uppercase(), v.to_owned()))
+            .collect()
+    }
+
+    fn var(name: &str, value: &str) -> (OsString, OsString) {
+        (OsString::from(name), OsString::from(value))
+    }
+
+    /// `Only` hands the child exactly the list: a variable of this process that the list does not name (here
+    /// `PATH`, which every test run has) does not reach it, and one the list names reaches it as named.
+    #[test]
+    fn only_gives_the_child_exactly_the_list() {
+        let dir = Scratch::new("launch-env-only");
+        assert!(std::env::var_os("PATH").is_some());
+        let mut list = vec![var("APPKIT_LAUNCH_FRESH", "new value")];
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            list.push((OsString::from("SystemRoot"), root));
+        }
+        let seen = environment_of_child(&dir, Environment::Only(list));
+        assert!(
+            seen.iter()
+                .any(|(k, v)| k == "APPKIT_LAUNCH_FRESH" && v == "new value"),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|(k, _)| k == "PATH"), "{seen:?}");
+    }
+
+    /// `Inherited` removes what it names from the environment of this process.
+    #[test]
+    fn inherited_removes_a_variable_of_this_process() {
+        let dir = Scratch::new("launch-env-remove");
+        assert!(std::env::var_os("PATH").is_some());
+        let seen = environment_of_child(
+            &dir,
+            Environment::Inherited {
+                set: vec![var("APPKIT_LAUNCH_SET", "1")],
+                remove: vec![OsString::from("PATH")],
+            },
+        );
+        assert!(
+            seen.iter().any(|(k, _)| k == "APPKIT_LAUNCH_SET"),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|(k, _)| k == "PATH"), "{seen:?}");
+    }
+
+    /// A name with `=` after its first character, an empty name or a NUL is refused before anything starts; the
+    /// names Windows has (`Path`, `=C:`) are not.
+    #[test]
+    fn spawn_env_refuses_names_and_values_the_system_cannot_hold() {
+        let dir = Scratch::new("launch-env-bad");
+        let missing = dir.join("nope.exe");
+        for bad in [
+            Environment::Only(vec![var("A=B", "1")]),
+            Environment::Only(vec![var("", "1")]),
+            Environment::Only(vec![var("A", "x\0y")]),
+            Environment::Inherited {
+                set: Vec::new(),
+                remove: vec![OsString::from("A\0")],
+            },
+        ] {
+            let err = spawn_env(&missing, &[], &opts(&dir), &bad).unwrap_err();
+            assert!(err.contains("variable") || err.contains("NUL"), "{err}");
+        }
+        let fine = Environment::Only(vec![var("Path", "x"), var("=C:", r"C:\")]);
+        let err = spawn_env(&missing, &[], &opts(&dir), &fine).unwrap_err();
+        assert!(err.contains("absolute path"), "{err}");
     }
 
     #[cfg(windows)]

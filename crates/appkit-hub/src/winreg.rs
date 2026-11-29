@@ -7,11 +7,13 @@
 //! as UTF-16, so a path with any character comes back as it is (`reg.exe` printed in the code page of the console).
 #![allow(unsafe_code)]
 
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+};
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteKeyValueW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW, HKEY,
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND,
-    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegCloseKey, RegDeleteKeyValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
+    RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ,
+    RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
 };
 
 /// The largest value that is read: a path, or a command line.
@@ -156,6 +158,118 @@ fn read_value(key: &str, value: &str) -> Result<Read, String> {
     ))
 }
 
+/// A string value of a key, as [`values`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Value {
+    pub name: String,
+    /// As it is stored (`%VAR%` not expanded).
+    pub text: String,
+    /// Whether it is an expandable string (`REG_EXPAND_SZ`).
+    pub expand: bool,
+}
+
+/// The string values of `key` (`REG_SZ` and `REG_EXPAND_SZ`), in the order the system lists them; values of
+/// another type and values larger than a path or a command line are left out. A key that is not there has none.
+/// This is how a program reads `HKCU\Environment`, whose names are whatever the user set.
+///
+/// # Errors
+///
+/// The key is not one of the user or the machine, it may not be read, or it kept changing while it was read.
+pub fn values(key: &str) -> Result<Vec<Value>, String> {
+    let (root, sub) = split(key)?;
+    let mut opened: HKEY = std::ptr::null_mut();
+    // SAFETY: `sub` ends with a NUL; `opened` receives a key we close below.
+    let code = unsafe { RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut opened) };
+    match code {
+        ERROR_SUCCESS => {}
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(Vec::new()),
+        other => return Err(os_error(other)),
+    }
+    // A value written between the size query and the read makes a buffer too small: read again, a few times.
+    let mut result = Err("the key kept changing while it was read".to_owned());
+    for _ in 0..3 {
+        match enum_values(opened) {
+            Err(code) if code == ERROR_MORE_DATA => {}
+            Err(code) => {
+                result = Err(os_error(code));
+                break;
+            }
+            Ok(list) => {
+                result = Ok(list);
+                break;
+            }
+        }
+    }
+    // SAFETY: the key RegOpenKeyExW opened, closed once.
+    unsafe { RegCloseKey(opened) };
+    result
+}
+
+fn enum_values(key: HKEY) -> Result<Vec<Value>, u32> {
+    let mut count = 0u32;
+    let mut max_name = 0u32;
+    let mut max_data = 0u32;
+    // SAFETY: only the counts are asked for; every other pointer is null, which the call allows.
+    let code = unsafe {
+        RegQueryInfoKeyW(
+            key,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut count,
+            &mut max_name,
+            &mut max_data,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return Err(code);
+    }
+    let mut name = vec![0u16; max_name as usize + 1];
+    let mut data = vec![0u16; (max_data as usize).div_ceil(2) + 1];
+    let mut list = Vec::new();
+    for index in 0.. {
+        let mut name_len = u32::try_from(name.len()).map_err(|_| ERROR_MORE_DATA)?;
+        let mut data_len = u32::try_from(data.len() * 2).map_err(|_| ERROR_MORE_DATA)?;
+        let mut kind = 0u32;
+        // SAFETY: `name` holds `name_len` characters and `data` holds `data_len` bytes; the call writes no more.
+        let code = unsafe {
+            RegEnumValueW(
+                key,
+                index,
+                name.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr().cast(),
+                &mut data_len,
+            )
+        };
+        match code {
+            ERROR_SUCCESS => {}
+            ERROR_NO_MORE_ITEMS => break,
+            other => return Err(other),
+        }
+        if (kind != REG_SZ && kind != REG_EXPAND_SZ) || data_len as usize > MAX_VALUE_UNITS * 2 {
+            continue;
+        }
+        let units = (data_len as usize / 2).min(data.len());
+        let text = &data[..units];
+        let end = text.iter().position(|&u| u == 0).unwrap_or(text.len());
+        let name_units = (name_len as usize).min(name.len());
+        list.push(Value {
+            name: String::from_utf16_lossy(&name[..name_units]),
+            text: String::from_utf16_lossy(&text[..end]),
+            expand: kind == REG_EXPAND_SZ,
+        });
+    }
+    Ok(list)
+}
+
 /// Write the string `value` of `key` (the key is made when it is not there).
 ///
 /// # Errors
@@ -260,6 +374,35 @@ mod tests {
             delete(r"HKCU\Software\appkit-test-no-such-key-6f1c", "x"),
             Ok(false)
         );
+    }
+
+    /// Listing the values of a key of every Windows: the system variables have `windir` and `Path`, one of them is an
+    /// expandable string with a `%VAR%` in it (`TEMP` is `%SystemRoot%\TEMP`), and a value that is not a string (the
+    /// `CurrentMajorVersionNumber` of `CurrentVersion`) is left out. A key that is not there has none.
+    #[test]
+    fn the_values_of_a_key_are_listed_with_their_type() {
+        let env =
+            values(r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").unwrap();
+        let windir = env.iter().find(|v| v.name.eq_ignore_ascii_case("windir"));
+        assert!(windir.is_some_and(|v| v.text.len() > 3), "{env:?}");
+        assert!(
+            env.iter().any(|v| v.name.eq_ignore_ascii_case("Path")),
+            "{env:?}"
+        );
+        assert!(
+            env.iter().any(|v| v.expand && v.text.contains('%')),
+            "{env:?}"
+        );
+        let version = values(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        assert!(version.iter().any(|v| v.name == "SystemRoot"));
+        assert!(!version
+            .iter()
+            .any(|v| v.name == "CurrentMajorVersionNumber"));
+        assert_eq!(
+            values(r"HKCU\Software\appkit-test-no-such-key-6f1c"),
+            Ok(Vec::new())
+        );
+        assert!(values(r"HKCR\x").is_err());
     }
 
     /// The strict read tells a value that is not there from one that is there and cannot be read as a string: the
