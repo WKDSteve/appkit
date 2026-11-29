@@ -44,6 +44,14 @@ export interface Hello {
   engine: { ready: boolean; problem: string | null; capabilities: string[] | null };
 }
 
+/**
+ * The build `hello` names, in the form the core sends at all (`clean_build_id`: 1 to 40 letters and digits), else
+ * `null`: a release, an older hub, or anything else, which never reaches the page.
+ */
+export function buildOf(raw: unknown): string | null {
+  return typeof raw === 'string' && /^[A-Za-z0-9]{1,40}$/.test(raw) ? raw : null;
+}
+
 /** The snapshot of an app, or the word that the one held is still the current one (304). */
 export type SnapshotResult<S> = { kind: 'fresh'; doc: S; etag: string | null } | { kind: 'not_modified' };
 
@@ -142,11 +150,13 @@ export class HubClient<S = unknown> {
     const doc = await this.json<{
       instance: string;
       version: string;
+      build?: unknown;
       engine: { ready: boolean; problem: string | null; capabilities?: string[] | null };
     }>(this.route('hello'));
     return {
       instance: doc.instance,
       version: doc.version,
+      build: buildOf(doc.build),
       engine: { ready: doc.engine.ready, problem: doc.engine.problem, capabilities: doc.engine.capabilities ?? null },
     };
   }
