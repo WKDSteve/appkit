@@ -1,14 +1,33 @@
 <script lang="ts">
   import { drawableImageUrl } from './image-url';
-  import type { ImageSource, Inline } from './markdown';
+  import type { ImageSource, Inline, RefInline } from './markdown';
   import { markHidden } from './text';
   import Inlines from './Inlines.svelte';
 
   // `images` is the app's way to the files of `assets/`: without it every image stays its description. `inLink`:
-  // an image inside a link is not a button of its own (a button inside a link is no valid element).
-  let { items, images, inLink = false }: { items: Inline[]; images?: ImageSource; inLink?: boolean } = $props();
+  // an image inside a link is not a button of its own (a button inside a link is no valid element). `onref`: what a
+  // plain click on a reference of the app does (`ParseOptions.refs`); the link keeps its route, so a click with a
+  // modifier, a middle click and "open in a new tab" are the browser's.
+  let {
+    items,
+    images,
+    inLink = false,
+    onref,
+  }: {
+    items: Inline[];
+    images?: ImageSource;
+    inLink?: boolean;
+    onref?: (ref: RefInline, event: MouseEvent) => void;
+  } = $props();
 
   const fileName = (src: string) => src.slice(src.lastIndexOf('/') + 1);
+
+  /** A plain click (the left button, no modifier) goes to the app; every other click stays the browser's. */
+  function clickRef(ref: RefInline, event: MouseEvent): void {
+    if (!onref || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onref(ref, event);
+  }
 </script>
 
 {#each items as item, i (i)}
@@ -19,11 +38,16 @@
   {:else if item.t === 'br'}
     <br />
   {:else if item.t === 'em'}
-    <em><Inlines items={item.children} {images} {inLink} /></em>
+    <em><Inlines items={item.children} {images} {inLink} {onref} /></em>
   {:else if item.t === 'strong'}
-    <strong><Inlines items={item.children} {images} {inLink} /></strong>
+    <strong><Inlines items={item.children} {images} {inLink} {onref} /></strong>
   {:else if item.t === 'del'}
-    <del><Inlines items={item.children} {images} {inLink} /></del>
+    <del><Inlines items={item.children} {images} {inLink} {onref} /></del>
+  {:else if item.t === 'ref'}
+    {@const ref = item}
+    <a href={ref.href} class="ref" data-ref-kind={ref.kind} onclick={(e) => clickRef(ref, e)}
+      ><Inlines items={ref.children} {images} inLink={true} /></a
+    >
   {:else if item.t === 'link'}
     {#if item.href}
       <a href={item.href} rel="noopener noreferrer nofollow" target="_blank"

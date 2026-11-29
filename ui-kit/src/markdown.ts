@@ -16,7 +16,29 @@ export type Inline =
   | { t: 'link'; href: string | null; host: string | null; children: Inline[] }
   // `src` is there only when the reader was asked for the images of a container (`assets`) and the address is a
   // file below its `assets/` folder; it is a path, never a URL: the app turns it into the address it draws.
-  | { t: 'image'; alt: string; src?: string };
+  | { t: 'image'; alt: string; src?: string }
+  // A reference the app knows (`ParseOptions.refs`): a task, a rule, another document. `href` is a route of the app
+  // (`#task=…`), never an address elsewhere; `children` is what stood there (a code span stays code).
+  | RefInline;
+
+/** A reference of the app in the text: drawn as a link to the app's own route. */
+export interface RefInline {
+  t: 'ref';
+  /** The app's word for what it leads to (`task`, `rule`, `report`, …); the kit only hands it on. */
+  kind: string;
+  /** A route of the app: a fragment `#…`, nothing else. */
+  href: string;
+  children: Inline[];
+}
+
+/** Where a raw string of a reference was found: a word of the text, a code span, the address of a link. */
+export type RefWhere = 'text' | 'code' | 'link';
+
+/** What the app makes of a raw string: the kind and the route, or `null` (it stays what it is). */
+export interface RefTarget {
+  kind: string;
+  href: string;
+}
 
 /** How a text is read. */
 export interface ParseOptions {
@@ -26,6 +48,13 @@ export interface ParseOptions {
    * is without this option: the description, as text.
    */
   assets?: boolean;
+  /**
+   * The references of the app: asked for each code span (`code`), each address of a link (`link`, the raw address,
+   * before it is checked) and each word of the text (`text`: a run without blanks, without the brackets, quotes and
+   * signs of a sentence around it). A target whose `href` is no fragment (`#…`) is dropped: the reader never makes a
+   * way out of the app. Text inside a link is not asked.
+   */
+  refs?: (raw: string, where: RefWhere) => RefTarget | null;
 }
 
 // The checks that need no parser live in `markdown-links.ts` (the root of the kit offers them from there); this module
@@ -74,15 +103,41 @@ interface Tok {
   nesting: number;
 }
 
+/** What the reader carries down: the options and whether it is inside a link (no reference in a link). */
+interface Ctx {
+  assets: boolean;
+  refs: ParseOptions['refs'];
+  inLink: boolean;
+}
+
+/** The longest route a reference may have, and what makes a fragment: `#`, then no blank and no control sign. */
+const MAX_REF_HREF = 2048;
+const FRAGMENT = /^#[^\s\u0000-\u001f\u007f]*$/;
+
+/** The route of a reference when it is one the reader takes: a fragment of this page, else `null`. */
+export function safeRefHref(href: unknown): string | null {
+  return typeof href === 'string' && href.length <= MAX_REF_HREF && FRAGMENT.test(href) ? href : null;
+}
+
+/** The app's target for `raw`, checked: `null` when there is none or its route is no fragment. */
+function refOf(ctx: Ctx, raw: string, where: RefWhere): RefTarget | null {
+  if (!ctx.refs || ctx.inLink || raw === '') return null;
+  const target = ctx.refs(raw, where);
+  if (!target || typeof target.kind !== 'string') return null;
+  const href = safeRefHref(target.href);
+  return href === null ? null : { kind: target.kind, href };
+}
+
 /** Read Markdown into blocks. Text over the limit is one preformatted block. */
 export function parseMarkdown(source: string, options: ParseOptions = {}): Block[] {
   if (source.length > MAX_SOURCE) return [{ t: 'pre', text: source, lang: '' }];
   const tokens = md.parse(source, {}) as unknown as Tok[];
   const cursor = { i: 0 };
-  return readBlocks(tokens, cursor, 0, null, options.assets === true);
+  const ctx: Ctx = { assets: options.assets === true, refs: options.refs, inLink: false };
+  return readBlocks(tokens, cursor, 0, null, ctx);
 }
 
-function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: string | null, assets: boolean): Block[] {
+function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: string | null, ctx: Ctx): Block[] {
   const out: Block[] = [];
   while (c.i < tokens.length) {
     const tok = tokens[c.i];
@@ -95,14 +150,14 @@ function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: strin
     switch (tok.type) {
       case 'paragraph_open': {
         const inline = tokens[c.i];
-        out.push({ t: 'p', children: inlineOf(inline, assets) });
+        out.push({ t: 'p', children: inlineOf(inline, ctx) });
         c.i += 2; // inline, paragraph_close
         break;
       }
       case 'heading_open': {
         const inline = tokens[c.i];
         const level = Math.min(6, Math.max(1, Number(tok.tag.slice(1)) || 1));
-        out.push({ t: 'h', level, children: inlineOf(inline, assets) });
+        out.push({ t: 'h', level, children: inlineOf(inline, ctx) });
         c.i += 2;
         break;
       }
@@ -115,7 +170,7 @@ function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: strin
         while (c.i < tokens.length && tokens[c.i]?.type !== closeList) {
           if (tokens[c.i]?.type === 'list_item_open') {
             c.i += 1;
-            items.push(deeper(tokens, c, depth, 'list_item_close', assets));
+            items.push(deeper(tokens, c, depth, 'list_item_close', ctx));
           } else {
             c.i += 1;
           }
@@ -125,7 +180,7 @@ function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: strin
         break;
       }
       case 'blockquote_open':
-        out.push({ t: 'quote', children: deeper(tokens, c, depth, 'blockquote_close', assets) });
+        out.push({ t: 'quote', children: deeper(tokens, c, depth, 'blockquote_close', ctx) });
         break;
       case 'fence':
       case 'code_block':
@@ -135,7 +190,7 @@ function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: strin
         out.push({ t: 'hr' });
         break;
       case 'table_open':
-        out.push(readTable(tokens, c, assets));
+        out.push(readTable(tokens, c, ctx));
         break;
       default:
         // A token this reader does not know draws nothing.
@@ -146,7 +201,7 @@ function readBlocks(tokens: Tok[], c: { i: number }, depth: number, close: strin
 }
 
 /** The children of a container; past the depth limit they are skipped whole. */
-function deeper(tokens: Tok[], c: { i: number }, depth: number, close: string, assets: boolean): Block[] {
+function deeper(tokens: Tok[], c: { i: number }, depth: number, close: string, ctx: Ctx): Block[] {
   if (depth >= MAX_DEPTH) {
     // Skip to the matching close without drawing: every token says whether
     // it opens (1), closes (-1) or stands alone (0).
@@ -157,10 +212,10 @@ function deeper(tokens: Tok[], c: { i: number }, depth: number, close: string, a
     }
     return [];
   }
-  return readBlocks(tokens, c, depth + 1, close, assets);
+  return readBlocks(tokens, c, depth + 1, close, ctx);
 }
 
-function readTable(tokens: Tok[], c: { i: number }, assets: boolean): Block {
+function readTable(tokens: Tok[], c: { i: number }, ctx: Ctx): Block {
   const head: Inline[][] = [];
   const rows: Inline[][][] = [];
   let row: Inline[][] | null = null;
@@ -180,19 +235,51 @@ function readTable(tokens: Tok[], c: { i: number }, assets: boolean): Block {
       }
       row = null;
     } else if (tok.type === 'th_open' || tok.type === 'td_open') {
-      row?.push(inlineOf(tokens[c.i], assets));
+      row?.push(inlineOf(tokens[c.i], ctx));
       c.i += 2; // inline, close
     }
   }
   return { t: 'table', head, rows };
 }
 
-function inlineOf(token: Tok | undefined, assets: boolean): Inline[] {
+function inlineOf(token: Tok | undefined, ctx: Ctx): Inline[] {
   if (!token || token.type !== 'inline') return [];
-  return readInline(token.children ?? [], { i: 0 }, null, assets);
+  return readInline(token.children ?? [], { i: 0 }, null, ctx);
 }
 
-function readInline(tokens: Tok[], c: { i: number }, close: string | null, assets: boolean): Inline[] {
+/** The signs around a word that belong to the sentence, not to the reference: `(ABC-12),` is the word `ABC-12`. */
+const LEAD = /^[([{<"'„“‚‘«»]+/;
+const TRAIL = /[)\]}>"'“”‘’«».,;:!?]+$/;
+
+/**
+ * A text with the references of the app in it: each word (a run without blanks) is asked without the signs of the
+ * sentence around it; a hit becomes a `ref` with that word, the rest stays text. Only whole words: `ALL/x` in
+ * `ALL/xy` is none.
+ */
+function textWithRefs(text: string, ctx: Ctx): Inline[] {
+  if (!ctx.refs || ctx.inLink) return [{ t: 'text', text }];
+  const out: Inline[] = [];
+  let plain = '';
+  for (const part of text.split(/(\s+)/)) {
+    const lead = LEAD.exec(part)?.[0] ?? '';
+    const rest = part.slice(lead.length);
+    const trail = TRAIL.exec(rest)?.[0] ?? '';
+    const word = rest.slice(0, rest.length - trail.length);
+    const target = word === '' || /\s/.test(part) ? null : refOf(ctx, word, 'text');
+    if (target === null) {
+      plain += part;
+      continue;
+    }
+    plain += lead;
+    if (plain !== '') out.push({ t: 'text', text: plain });
+    out.push({ t: 'ref', kind: target.kind, href: target.href, children: [{ t: 'text', text: word }] });
+    plain = trail;
+  }
+  if (plain !== '') out.push({ t: 'text', text: plain });
+  return out;
+}
+
+function readInline(tokens: Tok[], c: { i: number }, close: string | null, ctx: Ctx): Inline[] {
   const out: Inline[] = [];
   while (c.i < tokens.length) {
     const tok = tokens[c.i];
@@ -202,7 +289,7 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, asset
     switch (tok.type) {
       case 'text':
       case 'text_special':
-        out.push({ t: 'text', text: tok.content });
+        out.push(...textWithRefs(tok.content, ctx));
         break;
       case 'softbreak':
         out.push({ t: 'text', text: ' ' });
@@ -210,33 +297,39 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, asset
       case 'hardbreak':
         out.push({ t: 'br' });
         break;
-      case 'code_inline':
-        out.push({ t: 'code', text: tok.content });
+      case 'code_inline': {
+        // a code span keeps its look and only becomes clickable
+        const code: Inline = { t: 'code', text: tok.content };
+        const target = refOf(ctx, tok.content, 'code');
+        out.push(target === null ? code : { t: 'ref', kind: target.kind, href: target.href, children: [code] });
         break;
+      }
       case 'em_open':
-        out.push({ t: 'em', children: readInline(tokens, c, 'em_close', assets) });
+        out.push({ t: 'em', children: readInline(tokens, c, 'em_close', ctx) });
         break;
       case 'strong_open':
-        out.push({ t: 'strong', children: readInline(tokens, c, 'strong_close', assets) });
+        out.push({ t: 'strong', children: readInline(tokens, c, 'strong_close', ctx) });
         break;
       case 's_open':
-        out.push({ t: 'del', children: readInline(tokens, c, 's_close', assets) });
+        out.push({ t: 'del', children: readInline(tokens, c, 's_close', ctx) });
         break;
       case 'link_open': {
         const href = tok.attrs?.find(([k]) => k === 'href')?.[1] ?? '';
+        // the address as written is asked first: a relative link to another document of the app is its reference
+        const target = refOf(ctx, href, 'link');
+        const children = readInline(tokens, c, 'link_close', { ...ctx, inLink: true });
+        if (target !== null) {
+          out.push({ t: 'ref', kind: target.kind, href: target.href, children });
+          break;
+        }
         const safe = safeHref(href);
-        out.push({
-          t: 'link',
-          href: safe,
-          host: safe === null ? null : hostOf(safe),
-          children: readInline(tokens, c, 'link_close', assets),
-        });
+        out.push({ t: 'link', href: safe, host: safe === null ? null : hostOf(safe), children });
         break;
       }
       case 'image': {
         // Without `assets` no image is fetched: it is its description, as text. With it, only a file below
         // `assets/` keeps its path; the page asks the app for it and never fetches the address itself.
-        const src = assets ? safeAssetPath(tok.attrs?.find(([k]) => k === 'src')?.[1] ?? '') : null;
+        const src = ctx.assets ? safeAssetPath(tok.attrs?.find(([k]) => k === 'src')?.[1] ?? '') : null;
         out.push(src === null ? { t: 'image', alt: tok.content } : { t: 'image', alt: tok.content, src });
         break;
       }
