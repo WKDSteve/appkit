@@ -447,9 +447,9 @@ pub async fn stop_in(
             return Err(format!("the process {pid} could not be stopped"));
         }
     }
-    // The record of a hub that was ended the hard way stays behind; take it away.
-    let _ = std::fs::remove_file(dir.join("hub.json"));
-    let _ = std::fs::remove_file(dir.join("control.secret"));
+    // The record of a hub that was ended the hard way stays behind; take it away. Only that hub's: a next hub that
+    // a `start` brought up while this one ended has written its own files by now.
+    appkit_core::registry::remove_own(dir, &record.instance);
     Ok(format!("the hub (process {pid}) is stopped\n"))
 }
 

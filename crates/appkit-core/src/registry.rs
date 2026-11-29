@@ -90,6 +90,19 @@ pub fn remove_record(dir: &Path) {
     let _ = fs::remove_file(record_path(dir));
 }
 
+/// Remove `hub.json` and `control.secret` only when `hub.json` names the hub of `instance`: what a hub
+/// that ends, and a `stop` after the hub it stopped is gone, take away. A next hub that came up
+/// meanwhile (a `start` right after a `stop`) has written its own files, and they stay; so does a
+/// secret without a record (a hub between writing the one and the other). Whether they were removed.
+pub fn remove_own(dir: &Path, instance: &str) -> bool {
+    let own = matches!(read_record(dir), Ok(Some(record)) if record.instance == instance);
+    if own {
+        remove_record(dir);
+        remove_secret(dir);
+    }
+    own
+}
+
 /// Write the control secret, readable by the user only where the system
 /// has modes.
 ///
@@ -206,6 +219,30 @@ mod tests {
         assert!(read_record(&d).is_err());
         fs::write(record_path(&d), vec![b' '; 8 * 1024]).unwrap();
         assert!(read_record(&d).is_err());
+    }
+
+    /// A hub takes away its own files only: those of another instance, and a secret without a record, stay.
+    #[test]
+    fn remove_own_leaves_the_files_of_another_hub() {
+        let d = dir("own");
+        write_secret(&d, "next").unwrap();
+        assert!(
+            !remove_own(&d, &record().instance),
+            "no record: nothing is the hub's"
+        );
+        assert_eq!(read_secret(&d).unwrap().as_deref(), Some("next"));
+        let next = HubRecord {
+            instance: "another".to_owned(),
+            ..record()
+        };
+        write_record(&d, &next).unwrap();
+        assert!(!remove_own(&d, &record().instance));
+        assert_eq!(read_record(&d).unwrap(), Some(next));
+        assert_eq!(read_secret(&d).unwrap().as_deref(), Some("next"));
+        write_record(&d, &record()).unwrap();
+        assert!(remove_own(&d, &record().instance));
+        assert_eq!(read_record(&d).unwrap(), None);
+        assert_eq!(read_secret(&d).unwrap(), None);
     }
 
     #[test]

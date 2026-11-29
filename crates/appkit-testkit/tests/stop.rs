@@ -78,6 +78,33 @@ async fn a_hub_that_listens_ends_itself_when_it_is_asked() {
     assert_eq!(again.unwrap(), "no hub is running\n");
 }
 
+/// A next hub that came up while the stopped one ended (a `start` right after `stop`, both at a prompt where
+/// the window program does not wait) keeps its files: `stop` takes away only the files of the hub it stopped.
+/// Before, it removed whatever `hub.json` and `control.secret` were there, and the next hub ran on unnamed.
+#[tokio::test]
+async fn the_files_of_a_next_hub_are_left_standing() {
+    let dir = Scratch::new("stop-handover");
+    let (child, record) = hub(&dir, "handover");
+
+    let said = stop_in(&IDENTITY, &dir, Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(
+        said,
+        format!("the hub (process {}) is stopped\n", record.pid)
+    );
+    assert_eq!(ended(child).code(), Some(0));
+    let next = registry::read_record(&dir)
+        .unwrap()
+        .expect("the next hub's record stays");
+    assert_eq!(next.instance, "5ucce55or0");
+    assert_ne!(next.instance, record.instance);
+    assert_eq!(
+        registry::read_secret(&dir).unwrap().as_deref(),
+        Some("5ecre7")
+    );
+}
+
 #[tokio::test]
 async fn a_hub_that_does_not_listen_is_ended_by_the_system() {
     let dir = Scratch::new("stop-deaf");

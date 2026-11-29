@@ -5,6 +5,9 @@
 //! `hub-probe <dir> listen`: ends itself when it is asked to (`/api/control/stop`), the way an app
 //! does that waits for `left_alone`; it writes `<dir>/ended` first and exits with 0.
 //!
+//! `hub-probe <dir> handover`: as `listen`, but before it ends it writes the `hub.json` (instance
+//! [`SUCCESSOR_INSTANCE`]) and the `control.secret` ([`SUCCESSOR_SECRET`]) of a next hub that came up meanwhile.
+//!
 //! `hub-probe <dir> deaf`: answers the request and stays, as a hub that does not wait for it. It
 //! ends by itself after a minute, so that a test that fails leaves nothing behind.
 
@@ -17,6 +20,11 @@ use appkit_core::registry::{self, HubRecord};
 use appkit_hub::{HubStatus, Limits};
 use appkit_testkit::subject::{StartConfig, Subject};
 use appkit_testkit::subjects::Demo;
+
+/// The instance of the next hub in `handover` (the test reads the same text).
+const SUCCESSOR_INSTANCE: &str = "5ucce55or0";
+/// The control secret of the next hub in `handover`.
+const SUCCESSOR_SECRET: &str = "5ecre7";
 
 #[tokio::main]
 async fn main() {
@@ -58,6 +66,19 @@ async fn main() {
             server.presence().asked_to_end().await;
             server.shutdown().await;
             std::fs::write(dir.join("ended"), b"").expect("write the mark");
+        }
+        "handover" => {
+            // The next hub came up while this one ends (a `start` right after `stop`): its files are there before
+            // this process is gone.
+            server.presence().asked_to_end().await;
+            server.shutdown().await;
+            registry::write_secret(dir, SUCCESSOR_SECRET)
+                .expect("write the secret of the next hub");
+            let next = HubRecord {
+                instance: SUCCESSOR_INSTANCE.to_owned(),
+                ..record
+            };
+            registry::write_record(dir, &next).expect("write the record of the next hub");
         }
         "deaf" => tokio::time::sleep(Duration::from_secs(60)).await,
         other => panic!("unknown mode {other}"),
