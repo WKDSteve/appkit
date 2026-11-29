@@ -184,6 +184,24 @@ jobs:
           done
           jq -e '.browser | type == "array"' <<<"$PARTS"
 
+  # The same actions on the self-hosted Windows runner (pwsh, Python as the runner has them), and the Neovim install
+  # against a real lock (ci-kit/testdata/nvim.lock): the download, the checksum, the PATH of the later steps.
+  ci-kit-windows:
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - uses: ./ci-kit/check
+        with:
+          workflow: ci-kit/testdata/ci.yml
+          plan-file: ci-kit/testdata/ci-plan.txt
+      - uses: ./ci-kit/nvim
+        with:
+          lock: ci-kit/testdata/nvim.lock
+      - run: nvim --version | head -n1
+
   # The release kit (release-kit): stamping, install.sh with Git Bash, install.ps1 with pwsh and
   # Windows PowerShell 5.1 against fake builds, publish.sh against a fake gh.
   release-kit:
