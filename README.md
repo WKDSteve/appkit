@@ -25,6 +25,7 @@ and the same tests. It knows no app: an app brings its names, its routes and its
 | `ui-kit` (`appkit-ui`) | The browser side, Svelte 5 and TypeScript source: the design tokens and base rules, the menu bar, the multi-select, the info button, the markdown reader, the hint popup, the event-stream reader, the pairing code, the hidden-character guard, and for a phone app the bridge to its shell (`ipcFetch`) and the queue of its writes. See [ui-kit/README.md](ui-kit/README.md). |
 | `web-kit` (`appkit-web`) | The parts of an app's web variant (one HTML file opened from disk, no server) that know no app: packing the page into one file with the parts and the policy the app names, and the check that its shell loads nothing; the folder the page works in (picker, folder input, the folders used before in an IndexedDB of the app's own name), the look at the folder, the cache kept per folder, and the browser-test watch on requests and policy violations. Plain JavaScript with types. See [web-kit/README.md](web-kit/README.md). |
 | `release-kit` | How an app is published: GitHub Actions for the rolling build `latest` and the release drafts, and the install scripts (`install.ps1`, `install.sh`) every release carries, stamped with its channel. Any native app can use it, also one without the crates. See [release-kit/README.md](release-kit/README.md). |
+| `ci-kit` | The part of the CI every native app needs the same way: the `plan` job (a job whose paths did not change takes the green result of an earlier run), the Neovim of `tools/nvim.lock`, the lock-age cache and the guard of the workflow shape; pinned like `release-kit`. See [ci-kit/README.md](ci-kit/README.md). |
 
 ## What goes where
 
@@ -236,6 +237,7 @@ cargo audit
 python3 tools/check-lock-age.py --min-days 7
 python3 tools/check-process-starts.py
 python3 -m unittest discover -s release-kit -p "test_*.py"
+python3 -m unittest discover -s ci-kit -p "test_*.py"
 pnpm -C ui-kit install --frozen-lockfile && pnpm -C ui-kit check && pnpm -C ui-kit test
 pnpm -C web-kit test
 ```

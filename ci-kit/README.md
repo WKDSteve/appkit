@@ -1,0 +1,113 @@
+# ci-kit
+
+The part of the CI that every native app needs the same way, pinned like `release-kit`: an app takes a version of
+appkit and with it the plan job, the Neovim install, the lock-age cache and the guard of its workflow. The jobs themselves
+(Rust, UI, browser tests, installers) stay in the app: they are too different to share. The kit is no generator: nothing
+is copied into the app except a one-line `uses:` and the file of paths.
+
+| Part | What it does |
+|---|---|
+| `plan/` | A GitHub Action, the body of the job `plan`: asks testing.nvim (`testing ci reuse`) per job whether an earlier run of this workflow had it green for an ancestor with its paths unchanged, and answers `results` and `parts`. Its work is `ci_plan.py`. |
+| `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
+| `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub. |
+| `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. |
+
+## The shape every app's CI has
+
+1. **`plan` first, seconds.** It needs nothing and nothing runs without it. One run of a newer push ends the older one
+   (`concurrency`, `cancel-in-progress`); the jobs the older run had green count for the newer run, so nothing is lost.
+2. **The cheap checks (`hygiene`) are red within two minutes**, before the builds and the browser tests.
+3. **The preparation once**: what several jobs need (the hub binary, the page) is built in one job and handed on as an
+   artifact; split tests (`browser x4`) run side by side on it.
+4. **The paths of every job are named once**, in `.github/ci-plan.txt`, never as `paths:` filters per job: a filter that
+   skips a job leaves it unreported and breaks `needs`, and `plan` shows `reuse` where a job did not run.
+5. **A step that follows another does not wait for it** unless it needs its result: `if: ${{ !cancelled() && ... }}`,
+   never `always()` (it runs after a cancel, too).
+
+The reference is `tasks-desktop` (`.github/workflows/ci.yml`): the four jobs one after the other took 38.8 minutes on one
+self-hosted runner, side by side on hosted runners 11 to 14.
+
+## Using it
+
+`.github/ci-plan.txt` (format in `ci_plan.py`):
+
+```
+visibility: public
+@common = tools,.github,Cargo.toml,Cargo.lock
+@hub = @common,crates,ui
+ui = @common,ui
+rust = @hub
+browser x4 = @hub
+hygiene =
+```
+
+`.github/workflows/ci.yml`:
+
+```yaml
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: read, contents: read }
+    outputs:
+      results: ${{ steps.plan.outputs.results }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@<sha> # vX
+        with: { persist-credentials: false }
+      - id: plan
+        uses: WKDSteve/appkit/ci-kit/plan@<sha> # vX.Y.Z
+        with:
+          full: ${{ inputs.full }}          # a run by hand with `full` takes nothing over
+          token: ${{ github.token }}
+  hygiene:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.results).hygiene != 'reuse' }}
+    steps:
+      - uses: actions/checkout@<sha> # vX
+      - uses: WKDSteve/appkit/ci-kit/check@<sha> # vX.Y.Z
+      - uses: WKDSteve/appkit/ci-kit/lock-age@<sha> # vX.Y.Z
+  browser:
+    needs: [plan, hub]
+    if: ${{ fromJSON(needs.plan.outputs.results).browser != 'reuse' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(fromJSON(needs.plan.outputs.parts).browser) }}
+    # E2E_SHARD: ${{ matrix.part }}/4
+```
+
+`plan` never fails the run for a failed query (it runs `testing ci reuse` with `continue-on-error`): the worst case is a
+full run. Only a wrong plan file fails it.
+
+## Pin, release, and how an app takes a new version
+
+- Every `uses: WKDSteve/appkit/ci-kit/<part>@<40 hex>` of an app names **one** commit, with the tag in the comment
+  (`# v0.88.0`), as for `release-kit`. The guard (`check/`) refuses two commits and every other action that is not on a
+  commit. The app's pin check (`tools/check-appkit-pin.py`) reads these lines as it does those of the release kit and checks
+  that the tag still points at the commit.
+- A version of the kit is a tag of appkit (`docs/RELEASING.md`). `tools/bump-apps.py` moves the pins of an app in one commit.
+  The kit's first version is **v0.88.0**.
+- The guard runs from the pinned kit; a change of the rules of the shape reaches an app by its next bump, in one place.
+
+## What the guard (`check_ci.py`) holds
+
+Every `uses:` on a commit and all kit actions on the same one; a job `plan` that uses `ci-kit/plan`; every other job with
+`needs: plan` and an `if:` that reads `needs.plan.outputs`; every job of the plan file present; `permissions`,
+`concurrency` and `timeout-minutes`; no `always()`; no `tar -t… | grep -q` (GNU tar dies of SIGPIPE under `pipefail`);
+no `pull_request` trigger in a workflow with a self-hosted job (a pull request would run its code on the maintainer's
+machine); with `visibility: private` no GitHub-hosted runner. A warning (exit code stays 0) when a self-hosted job uses
+more than three actions: each JavaScript action opens a window through the runner's Node until the runner service plan
+has solved that.
+
+The kit says which runner a job may take; it does not change any. A public repository may use hosted runners (free),
+a private one has none here (`CI-12` of the maintainer's work rules).
+
+## Tests
+
+```
+python -m unittest discover -s ci-kit -p "test_*.py" -v
+```
+
+The tests run the guard against a workflow and take one rule away at a time (`test_ci_kit.py`); the reference
+workflow of tasks-desktop passes the guard except for the job `plan`, which it still writes inline.

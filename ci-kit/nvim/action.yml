@@ -1,0 +1,27 @@
+# ci-kit/nvim: the Neovim of the app's `tools/nvim.lock`, checked by its SHA256 before anything of it is used.
+#
+#   - uses: WKDSteve/appkit/ci-kit/nvim@<sha> # vX.Y.Z
+#     with:
+#       lock: tools/nvim.lock   # the default
+#
+# Windows only (the lock is the Windows build). Afterwards `nvim` is on the PATH of the later steps. The same lock is
+# what packs the engine into the program (tools/pack-engine.py of the app), so the tests run the engine that ships.
+
+name: ci-kit nvim
+description: Install the Neovim named by tools/nvim.lock, verified by its checksum.
+
+inputs:
+  lock:
+    description: The lock file (version, url, sha256).
+    required: false
+    default: tools/nvim.lock
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        LOCK: ${{ inputs.lock }}
+      run: |
+        python "${{ github.action_path }}/../nvim_lock.py" --lock $env:LOCK
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

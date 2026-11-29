@@ -142,6 +142,8 @@ jobs:
         with:
           persist-credentials: false
       # Windows PowerShell 5.1 started from the runner finds no Get-FileHash without its own module path.
+      # The CI kit (ci-kit): the plan file, the answer of `testing ci reuse`, the guard of the workflow shape, the Neovim lock.
+      - run: python -m unittest discover -s ci-kit -p "test_*.py" -v
       - run: python -m unittest discover -s release-kit -p "test_*.py" -v
         env:
           PSModulePath: C:\Program Files\WindowsPowerShell\Modules;C:\Windows\system32\WindowsPowerShell\v1.0\Modules

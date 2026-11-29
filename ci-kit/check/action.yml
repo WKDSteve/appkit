@@ -1,0 +1,32 @@
+# ci-kit/check: the guard of the shape of the app's CI workflow (ci-kit/check_ci.py), run from the pinned kit.
+#
+#   - uses: WKDSteve/appkit/ci-kit/check@<sha> # vX.Y.Z
+#
+# Put it in the hygiene job, which needs the checkout of the app. The guard lives in the kit and runs from the commit the
+# app pinned, so there is no copy in the app that could drift. It reads `.github/workflows/ci.yml` and `.github/ci-plan.txt`
+# (inputs below). Exit 1 lists what left the shape, see check_ci.py.
+
+name: ci-kit check
+description: Fail when the CI workflow of the app leaves the shape of the CI kit.
+
+inputs:
+  workflow:
+    description: The CI workflow.
+    required: false
+    default: .github/workflows/ci.yml
+  plan-file:
+    description: The app's file of job paths.
+    required: false
+    default: .github/ci-plan.txt
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        WORKFLOW: ${{ inputs.workflow }}
+        PLAN_FILE: ${{ inputs.plan-file }}
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        & $py "${{ github.action_path }}/../check_ci.py" --workflow $env:WORKFLOW --plan-file $env:PLAN_FILE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

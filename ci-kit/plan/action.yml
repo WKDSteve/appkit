@@ -1,0 +1,101 @@
+# ci-kit/plan: which jobs of this run are needed, and which can take the green result of an earlier run?
+#
+# The first job of a CI workflow (`plan`, no `needs`), after the checkout of the app itself:
+#
+#   plan:
+#     runs-on: ubuntu-24.04
+#     timeout-minutes: 5
+#     permissions:
+#       actions: read    # the job results of earlier runs
+#       contents: read   # the commits they ran on
+#     outputs:
+#       results: ${{ steps.plan.outputs.results }}
+#       parts: ${{ steps.plan.outputs.parts }}
+#     steps:
+#       - uses: actions/checkout@<sha> # vX
+#         with: { persist-credentials: false }
+#       - id: plan
+#         uses: WKDSteve/appkit/ci-kit/plan@<sha> # vX.Y.Z
+#         with:
+#           full: ${{ inputs.full }}
+#           token: ${{ github.token }}
+#
+# Every other job says `needs: plan` and `if: ${{ fromJSON(needs.plan.outputs.results).<job> != 'reuse' }}`; a job in
+# parts takes `fromJSON(fromJSON(needs.plan.outputs.parts).<job>)` as its matrix. The paths of every job are in
+# `.github/ci-plan.txt` of the app (format: ci-kit/ci_plan.py), named once and not as filters per job.
+#
+# The decision is `testing ci reuse` of testing.nvim; this action only feeds it the paths and reads the answer. It
+# never fails the run (continue-on-error): when the API or git fails, a job never seen runs, `full` takes nothing over;
+# the worst case is a full run. A plan file that is wrong is the one failure: it is the app's to fix, and the
+# guard (ci-kit/check) says so too.
+#
+# Runs on Linux and Windows (hosted or self-hosted). It uses `pwsh`, which both have, and Python. Neovim comes from
+# rhysd/action-setup-vim (a JavaScript action: on a self-hosted Windows runner each one opens a window, so a plan job
+# belongs on a hosted runner where the repository may use one).
+
+name: ci-kit plan
+description: Decide per job whether an earlier run of this workflow already had it green for the same paths.
+
+inputs:
+  plan-file:
+    description: The app's file of job paths.
+    required: false
+    default: .github/ci-plan.txt
+  full:
+    description: "'true' takes nothing over from earlier runs."
+    required: false
+    default: "false"
+  token:
+    description: A token that reads actions and contents (github.token).
+    required: true
+
+outputs:
+  results:
+    description: 'JSON: job -> "reuse" or "run".'
+    value: ${{ steps.finish.outputs.results }}
+  parts:
+    description: 'JSON: split job -> the parts that run, such as {"browser":[1,3]}.'
+    value: ${{ steps.finish.outputs.parts }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+      with:
+        repository: WKDSteve/testing.nvim
+        ref: ci-verified
+        path: .deps/testing.nvim
+        persist-credentials: false
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+      with:
+        repository: WKDSteve/lib.nvim
+        ref: ci-verified
+        path: .deps/lib.nvim
+        persist-credentials: false
+    - uses: rhysd/action-setup-vim@febef33995d6649302e9d88dda81e071b68f16a7 # v1
+      with:
+        neovim: true
+        version: v0.12.2
+    - id: reuse
+      continue-on-error: true
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TESTING_REUSE: ${{ inputs.full == 'true' && 'off' || '' }}
+        # The workflow's own LIB_NVIM_DIR may point at a checkout the plan job does not have: testing.nvim takes an
+        # override that is no directory as an error.
+        LIB_NVIM_DIR: ${{ github.workspace }}/.deps/lib.nvim
+        PLAN_FILE: ${{ inputs.plan-file }}
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        & $py "${{ github.action_path }}/../ci_plan.py" run --plan-file $env:PLAN_FILE --testing .deps/testing.nvim
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - id: finish
+      shell: pwsh
+      env:
+        PLAN_FILE: ${{ inputs.plan-file }}
+        REUSE_OUTPUTS: ${{ toJSON(steps.reuse.outputs) }}
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        & $py "${{ github.action_path }}/../ci_plan.py" finish --plan-file $env:PLAN_FILE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
