@@ -153,10 +153,12 @@ export class HubClient<S = unknown> {
       build?: unknown;
       engine: { ready: boolean; problem: string | null; capabilities?: string[] | null };
     }>(this.route('hello'));
+    const build = buildOf(doc.build);
+    // Without a build the field stays away, as before: an app that compares the whole answer keeps passing.
     return {
       instance: doc.instance,
       version: doc.version,
-      build: buildOf(doc.build),
+      ...(build === null ? {} : { build }),
       engine: { ready: doc.engine.ready, problem: doc.engine.problem, capabilities: doc.engine.capabilities ?? null },
     };
   }

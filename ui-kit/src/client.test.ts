@@ -107,7 +107,7 @@ describe('hello and the pairing code', () => {
     expect((await hub.hello()).engine).toEqual({ ready: false, problem: 'x', capabilities: null });
   });
 
-  it('passes the build of a rolling build on, and null for a release, an older hub or anything else', async () => {
+  it('passes the build of a rolling build on, and none for a release, an older hub or anything else', async () => {
     const answers = ['abc1234', 'a'.repeat(40), undefined, null, '', 'a'.repeat(41), 'abc 123', '<b>', 7];
     const { fetchFn } = recording(
       answers.map((build) => () => json({ instance: 'i', version: '1', build, engine: { ready: true, problem: null } })),
@@ -115,7 +115,16 @@ describe('hello and the pairing code', () => {
     const hub = client(fetchFn);
     const seen = [];
     for (let i = 0; i < answers.length; i++) seen.push((await hub.hello()).build);
-    expect(seen).toEqual(['abc1234', 'a'.repeat(40), null, null, null, null, null, null, null]);
+    expect(seen).toEqual(['abc1234', 'a'.repeat(40), undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('leaves build out when there is none, so that an answer compared as a whole is what it was', async () => {
+    const { fetchFn } = recording([() => json({ instance: 'i', version: '1', build: null, engine: { ready: true, problem: null } })]);
+    expect(await client(fetchFn).hello()).toStrictEqual({
+      instance: 'i',
+      version: '1',
+      engine: { ready: true, problem: null, capabilities: null },
+    });
   });
 
   it('trades a code for a token, with no session header, and refuses an answer without one', async () => {
