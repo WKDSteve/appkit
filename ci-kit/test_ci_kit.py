@@ -257,6 +257,15 @@ class KitFiles(unittest.TestCase):
                 with self.subTest(path=path.name, ref=ref):
                     self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
+    def test_the_lock_age_cache_is_saved_only_after_a_check_that_went_through(self):
+        # A check that stopped half way keeps the dates it found; saved under the key of Cargo.lock, that half cache
+        # would be a hit for every later run and never be completed.
+        text = (KIT / "lock-age" / "action.yml").read_text(encoding="utf-8")
+        save = re.search(r"^    - if: (.*)\n      uses: actions/cache/save@", text, re.M)
+        self.assertIsNotNone(save, "the cache is not saved behind a condition")
+        self.assertIn("steps.check.outcome == 'success'", save.group(1))
+        self.assertNotIn("!= 'skipped'", save.group(1))
+
     def test_the_plan_action_exposes_what_the_guard_and_the_docs_name(self):
         text = (KIT / "plan" / "action.yml").read_text(encoding="utf-8")
         self.assertIn("results:", text)

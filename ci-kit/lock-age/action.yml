@@ -46,7 +46,10 @@ runs:
         $py = if ($IsWindows) { 'python' } else { 'python3' }
         & $py $env:SCRIPT --min-days $env:MIN_DAYS
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - if: ${{ !cancelled() && steps.check.outcome != 'skipped' && steps.restore.outputs.cache-hit != 'true' }}
+    # Saved only after a check that went through: the checker keeps the dates it found when it stops half way (crates.io
+    # refuses), and a half cache under the key of Cargo.lock would be a hit for every later run, which asks again for
+    # the missing dates and never saves them (the reference, tasks-desktop's ci.yml, holds the same rule).
+    - if: ${{ !cancelled() && steps.check.outcome == 'success' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/lock-age-cache.json
