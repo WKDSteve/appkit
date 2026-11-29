@@ -101,7 +101,7 @@ more than three actions: each JavaScript action opens a window through the runne
 has solved that.
 
 The kit says which runner a job may take; it does not change any. A public repository may use hosted runners (free),
-a private one has none here (`CI-12` of the maintainer's work rules).
+a private one has none here.
 
 ## Tests
 

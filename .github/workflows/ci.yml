@@ -138,6 +138,10 @@ jobs:
     name: release-kit install.sh (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    # The file's Git Bash default does not exist on a hosted runner.
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
