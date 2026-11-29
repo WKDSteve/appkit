@@ -163,19 +163,26 @@ done <<< "$EXTRA"
 # The install scripts of the kit, stamped for this app and this channel.
 stamp() {
     local source="$1" out="$2" kind="$3" program="$4" release_asset="$5" rolling_asset="$6"
+    shift 6
+    # More options for the stamper (the macOS build of install.sh).
+    local more=("$@")
     [ ! -e "$stage/$out" ] || fail "two files are called $out (an extra file and the stamped script)"
     "$PYTHON" "$KIT/stamp.py" "$KIT/scripts/$source" "$stage/$out" \
         --repo "$GITHUB_REPOSITORY" --channel "$TAG" --app "$APP" --kind "$kind" --program "$program" \
-        --release-asset "$release_asset" --rolling-asset "$rolling_asset" ||
+        --release-asset "$release_asset" --rolling-asset "$rolling_asset" ${more[@]+"${more[@]}"} ||
         fail "cannot stamp $source"
 }
 if [ -n "${WINDOWS_KIND:-}" ]; then
     stamp install.ps1 install.ps1 "$WINDOWS_KIND" "${WINDOWS_PROGRAM:-}" \
         "${WINDOWS_RELEASE_ASSET:-}" "${WINDOWS_ROLLING_ASSET:-}"
 fi
-if [ -n "${UNIX_KIND:-}" ]; then
-    stamp install.sh install.sh "$UNIX_KIND" "${UNIX_PROGRAM:-}" \
-        "${UNIX_RELEASE_ASSET:-}" "${UNIX_ROLLING_ASSET:-}"
+# install.sh: the build of the Unix systems (unix-*) and, when a Mac takes another one (an AppImage for Linux, an
+# app bundle for macOS), the macos-* set beside it.
+if [ -n "${UNIX_KIND:-}" ] || [ -n "${MACOS_KIND:-}" ]; then
+    stamp install.sh install.sh "${UNIX_KIND:-}" "${UNIX_PROGRAM:-}" \
+        "${UNIX_RELEASE_ASSET:-}" "${UNIX_ROLLING_ASSET:-}" \
+        --macos-kind "${MACOS_KIND:-}" --macos-program "${MACOS_PROGRAM:-}" \
+        --macos-release-asset "${MACOS_RELEASE_ASSET:-}" --macos-rolling-asset "${MACOS_ROLLING_ASSET:-}"
 fi
 
 # version.json: what a hub reads to tell that this build is newer than the installed one. A built or

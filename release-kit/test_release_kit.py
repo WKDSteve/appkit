@@ -343,6 +343,49 @@ class StampTest(unittest.TestCase):
         with self.assertRaises(stamp.StampError):
             stamp.stamp(PS1.read_text(encoding="utf-8"), ".ps1", values(kind="appimage"))
 
+    def test_sh_stamps_a_macos_build_beside_the_linux_one(self) -> None:
+        out = stamp.stamp(SH.read_text(encoding="utf-8"), ".sh", values(
+            kind="appimage", program="demo", release_asset="demo_{version}_amd64.AppImage",
+            macos_kind="app", macos_program="Demo.app", macos_release_asset="demo_{version}_aarch64.app.tar.gz",
+            macos_rolling_asset="demo-macos-aarch64.app.tar.gz"))
+        self.assertIn('STAMP_KIND="appimage"', out)
+        self.assertIn('STAMP_MACOS_KIND="app"', out)
+        self.assertIn('STAMP_MACOS_PROGRAM="Demo.app"', out)
+        self.assertIn('STAMP_MACOS_RELEASE_ASSET="demo_{version}_aarch64.app.tar.gz"', out)
+        self.assertIn('STAMP_MACOS_ROLLING_ASSET="demo-macos-aarch64.app.tar.gz"', out)
+
+    def test_a_macos_app_alone_needs_no_unix_set(self) -> None:
+        out = stamp.stamp(SH.read_text(encoding="utf-8"), ".sh", values(
+            kind="", program="", release_asset="", rolling_asset="",
+            macos_kind="app", macos_program="Demo.app", macos_release_asset="d.app.tar.gz",
+            macos_rolling_asset="d.app.tar.gz"))
+        self.assertIn('STAMP_KIND=""', out)
+        self.assertIn('STAMP_MACOS_KIND="app"', out)
+
+    def test_the_kind_app_alone_is_a_unix_kind_too(self) -> None:
+        out = stamp.stamp(SH.read_text(encoding="utf-8"), ".sh", values(
+            kind="app", program="Demo.app", rolling_asset="d.app.tar.gz"))
+        self.assertIn('STAMP_KIND="app"', out)
+
+    def test_refuses_a_wrong_macos_set(self) -> None:
+        text = SH.read_text(encoding="utf-8")
+        good = dict(macos_kind="app", macos_program="Demo.app", macos_release_asset="d.tar.gz",
+                    macos_rolling_asset="d.tar.gz")
+        for bad in (
+            values(**{**good, "macos_kind": "hub"}),
+            values(**{**good, "macos_program": "Demo"}),
+            values(**{**good, "macos_program": ""}),
+            values(**{**good, "macos_rolling_asset": ""}),
+            values(**{**good, "macos_release_asset": "dir/d.tar.gz"}),
+            values(macos_program="Demo.app"),  # a value without its kind
+            values(kind="", rolling_asset=""),  # no build at all
+            values(**{**good, "kind": "app", "program": "Demo.app"}),  # the same build twice
+        ):
+            with self.subTest(bad=bad), self.assertRaises(stamp.StampError):
+                stamp.stamp(text, ".sh", bad)
+        with self.assertRaises(stamp.StampError):  # install.ps1 has no macOS
+            stamp.stamp(PS1.read_text(encoding="utf-8"), ".ps1", values(**good))
+
     def test_a_stamped_script_is_not_stamped_again(self) -> None:
         once = stamp.stamp(PS1.read_text(encoding="utf-8"), ".ps1", values())
         with self.assertRaises(stamp.StampError):
@@ -671,6 +714,129 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual((bin_dir / "demo").read_bytes(), image.read_bytes())
         self.assertFalse((bin_dir / ".demo.new").exists())
+
+    def app_archive(self, entries: dict[str, str] | None = None, name: str = "demo.app.tar.gz") -> Path:
+        archive = self.tmp / name
+        default = {"Demo.app/Contents/MacOS/demo": "binary", "Demo.app/Contents/Info.plist": "plist"}
+        with tarfile.open(archive, "w:gz") as tar:
+            for entry, text in (entries or default).items():
+                data = text.encode()
+                info = tarfile.TarInfo(entry)
+                info.size = len(data)
+                info.mode = 0o755
+                tar.addfile(info, io.BytesIO(data))
+        return archive
+
+    def install_app(self, archive: Path, **env: str) -> subprocess.CompletedProcess[str]:
+        write_sums(self.tmp, archive)
+        tools = self.tmp / "tools"
+        fake_tool(tools, "uname", FAKE_UNAME)
+        full = dict(PATH=posix_path_env(tools), FAKE_SYSTEM="Darwin", FAKE_MACHINE="arm64",
+                    APPLICATIONS_DIR=(self.tmp / "Applications").as_posix())
+        full.update(env)
+        return self.run_sh(SH, "--file", archive.as_posix(), "--kind", "app", "--program", "Demo.app",
+                           "--allow-root", **full)
+
+    def test_an_app_is_unpacked_into_the_applications_folder_of_the_user(self) -> None:
+        res = self.install_app(self.app_archive())
+        self.assertEqual(res.returncode, 0, res.stderr)
+        app = self.tmp / "Applications" / "Demo.app"
+        self.assertEqual((app / "Contents" / "MacOS" / "demo").read_text(), "binary")
+        self.assertEqual(sorted(p.name for p in (self.tmp / "Applications").iterdir()), ["Demo.app"], "no staging left")
+
+    def test_an_app_replaces_the_earlier_copy_whole(self) -> None:
+        old = self.tmp / "Applications" / "Demo.app" / "Contents"
+        old.mkdir(parents=True)
+        (old / "stale-file").write_text("old")
+        res = self.install_app(self.app_archive())
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((old / "stale-file").exists(), "nothing of the old copy stays")
+        self.assertTrue((old / "Info.plist").exists())
+        self.assertEqual(sorted(p.name for p in (self.tmp / "Applications").iterdir()), ["Demo.app"])
+
+    def test_an_app_with_a_wrong_checksum_touches_nothing(self) -> None:
+        old = self.tmp / "Applications" / "Demo.app" / "Contents"
+        old.mkdir(parents=True)
+        (old / "keep").write_text("old")
+        archive = self.app_archive()
+        tools = self.tmp / "tools"
+        fake_tool(tools, "uname", FAKE_UNAME)
+        res = self.run_sh(SH, "--file", archive.as_posix(), "--sha256", "0" * 64, "--kind", "app",
+                          "--program", "Demo.app", "--allow-root", PATH=posix_path_env(tools), FAKE_SYSTEM="Darwin",
+                          APPLICATIONS_DIR=(self.tmp / "Applications").as_posix())
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("does not match", res.stderr)
+        self.assertTrue((old / "keep").exists())
+
+    def test_an_app_archive_with_a_stranger_or_an_escaping_path_is_refused(self) -> None:
+        for entries, words in (
+            ({"Demo.app/Contents/x": "a", "other": "b"}, "besides Demo.app"),
+            ({"Demo.app/Contents/x": "a", "../evil": "b"}, "leaves its folder"),
+            ({"Demo.app/Contents/x": "a", "Demo.appx/y": "b"}, "besides Demo.app"),
+            ({"Demo.app/readme": "a"}, "with a Contents folder"),
+        ):
+            with self.subTest(entries=list(entries)):
+                res = self.install_app(self.app_archive(entries))
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(words, res.stderr)
+                self.assertFalse((self.tmp / "Applications" / "Demo.app").exists())
+
+    def test_an_app_is_for_a_mac(self) -> None:
+        res = self.install_app(self.app_archive(), FAKE_SYSTEM="Linux", FAKE_MACHINE="x86_64")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("not a Mac", res.stderr)
+
+    def test_the_program_of_an_app_is_its_folder(self) -> None:
+        archive = self.app_archive()
+        write_sums(self.tmp, archive)
+        tools = self.tmp / "tools"
+        fake_tool(tools, "uname", FAKE_UNAME)
+        res = self.run_sh(SH, "--file", archive.as_posix(), "--kind", "app", "--program", "Demo", "--allow-root",
+                          PATH=posix_path_env(tools), FAKE_SYSTEM="Darwin")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("ending in .app", res.stderr)
+
+    def both(self) -> Path:
+        return self.stamped(kind="appimage", program="demo", release_asset="demo_{version}_amd64.AppImage",
+                            rolling_asset="demo-linux-x86_64.AppImage", macos_kind="app", macos_program="Demo.app",
+                            macos_release_asset="demo_{version}_aarch64.app.tar.gz",
+                            macos_rolling_asset="demo-macos-aarch64.app.tar.gz")
+
+    def test_a_mac_takes_the_macos_build_of_a_stamp_with_both(self) -> None:
+        folder = self.tmp / "fixtures"
+        folder.mkdir()
+        archive = self.app_archive(name="demo-macos-aarch64.app.tar.gz")
+        archive.rename(folder / archive.name)
+        write_sums(folder, folder / archive.name)
+        res = self.download(self.both(), FAKE_SYSTEM="Darwin", FAKE_MACHINE="arm64",
+                            APPLICATIONS_DIR=(self.tmp / "Applications").as_posix())
+        self.assertEqual(res.returncode, 0, res.stderr)
+        base = "https://github.com/Owner/app-repo/releases/download/latest/"
+        self.assertEqual(self.urls()[0], base + "demo-macos-aarch64.app.tar.gz")
+        self.assertTrue((self.tmp / "Applications" / "Demo.app" / "Contents" / "Info.plist").exists())
+
+    def test_linux_takes_the_appimage_of_a_stamp_with_both(self) -> None:
+        self.fixtures("demo-linux-x86_64.AppImage")
+        bin_dir = self.tmp / "bin"
+        res = self.download(self.both(), XDG_BIN_HOME=bin_dir.as_posix())
+        self.assertEqual(res.returncode, 0, res.stderr)
+        base = "https://github.com/Owner/app-repo/releases/download/latest/"
+        self.assertEqual(self.urls()[0], base + "demo-linux-x86_64.AppImage")
+        self.assertTrue((bin_dir / "demo").is_file())
+
+    def test_linux_of_a_stamp_with_a_macos_build_only_is_told_so(self) -> None:
+        script = self.stamped(kind="", program="", release_asset="", rolling_asset="", macos_kind="app",
+                              macos_program="Demo.app", macos_release_asset="d.tar.gz", macos_rolling_asset="d.tar.gz")
+        res = self.download(script)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("no build for Linux", res.stderr)
+        self.assertEqual(self.urls(), [])
+
+    def test_an_intel_mac_gets_no_app(self) -> None:
+        res = self.download(self.both(), FAKE_SYSTEM="Darwin", FAKE_MACHINE="x86_64")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("no build for Darwin on x86_64", res.stderr)
+        self.assertEqual(self.urls(), [])
 
     def test_an_unstamped_copy_wants_its_kind(self) -> None:
         archive = self.hub_archive()
@@ -1589,6 +1755,27 @@ class PublishTest(unittest.TestCase):
         upload = next(c for c in self.calls() if c.startswith("gh release upload v1.2.3"))
         self.assertIn("install.ps1", upload)
         self.assertNotIn("install.sh", upload)
+
+    def test_the_macos_inputs_are_stamped_beside_the_unix_ones(self) -> None:
+        keep = self.keep_uploads()
+        (self.dist / "demo-macos-aarch64.app.tar.gz").write_bytes(b"mac")
+        res = self.publish(TAG="latest", EXPECT="3", UNIX_KIND="appimage", UNIX_PROGRAM="demo",
+                           UNIX_ROLLING_ASSET="demo-linux-x86_64.tar.gz", MACOS_KIND="app", MACOS_PROGRAM="Demo.app",
+                           MACOS_RELEASE_ASSET="demo_{version}_aarch64.app.tar.gz",
+                           MACOS_ROLLING_ASSET="demo-macos-aarch64.app.tar.gz")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        script = (keep / "install.sh").read_text(encoding="utf-8")
+        self.assertIn('STAMP_KIND="appimage"', script)
+        self.assertIn('STAMP_MACOS_KIND="app"', script)
+        self.assertIn('STAMP_MACOS_ROLLING_ASSET="demo-macos-aarch64.app.tar.gz"', script)
+
+    def test_macos_inputs_alone_make_an_install_sh(self) -> None:
+        keep = self.keep_uploads()
+        res = self.publish(TAG="latest", EXPECT="2", UNIX_KIND="", UNIX_PROGRAM="", UNIX_RELEASE_ASSET="",
+                           UNIX_ROLLING_ASSET="", MACOS_KIND="app", MACOS_PROGRAM="Demo.app",
+                           MACOS_RELEASE_ASSET="d.app.tar.gz", MACOS_ROLLING_ASSET="d.app.tar.gz")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('STAMP_MACOS_PROGRAM="Demo.app"', (keep / "install.sh").read_text(encoding="utf-8"))
 
     def test_a_draft_of_an_earlier_cut_gets_the_words_of_this_one(self) -> None:
         notes = self.tmp / "notes.md"

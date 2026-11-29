@@ -142,6 +142,7 @@ environment instead, which `install.ps1` reads as `-AllowElevated` (only the val
 | `nsis` | `install.ps1` | The NSIS setup runs with `/S`. It installs for the current user only when the setup is built so (Tauri's default `installMode: "currentUser"`); a per-machine setup asks for administrator rights. |
 | `inno` | `install.ps1` | The Inno setup runs with `/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART`. It installs for the current user when the setup has `PrivilegesRequired=lowest` (or allows the override on the command line, `PrivilegesRequiredOverridesAllowed=commandline`). |
 | `appimage` | `install.sh` | The AppImage is copied to `${XDG_BIN_HOME:-~/.local/bin}/<program>`. |
+| `app` | `install.sh` (macOS) | A macOS app bundle packed as `.app.tar.gz` with the app folder at the top (`<program>` is that folder, `Demo.app`): checked, unpacked beside the target in `${APPLICATIONS_DIR:-~/Applications}` (the user's own folder, no root) and swapped in for an earlier copy by two renames. An archive with anything outside the folder, or a path that leaves it, is refused before anything is written. The build is for Apple silicon (an Intel Mac stops with no build). The app is not signed: curl sets no quarantine flag, so it starts; a copy downloaded in a browser needs a right click, Open. |
 
 A setup that fails while the app still runs (its files locked; a silent Inno setup answers its own
 Abort/Retry/Ignore box with Abort, exit code 5) is named as such: `install.ps1` looks for a running process of the
@@ -270,6 +271,13 @@ the stamped script of a release still offers `-Rolling`, and the other way round
 machine. A `unix-release-asset` or `unix-rolling-asset` without `{triple}` (an AppImage has none) is a
 build for Linux x86-64: `install.sh` stops on any other system, in either channel, instead of
 downloading a file that would not run there.
+
+**Linux and macOS with different builds** (an AppImage for Linux, an app bundle for macOS, the desktop apps on hosted
+runners): `unix-*` describes the build of Linux and the other systems, and the `macos-*` inputs (`macos-kind: app`,
+`macos-program: my-app.app`, `macos-release-asset`, `macos-rolling-asset`) describe the build of a Mac. One `install.sh`
+is stamped with both and picks by `uname -s`; `--kind` on the command line wins over the pick. `macos-*` alone (no
+`unix-*`) makes an `install.sh` that tells Linux there is no build for it. `unix-kind: app` is a Mac-only app without
+the second set. The asset of a macOS build need not name `{triple}`: it is Apple silicon by definition.
 `extra` attaches more files of the repository (an `uninstall.ps1`), checked like the rest.
 
 The release page of a tag: `title` is its title (default: the tag; one line), and `{tag}` in the file of

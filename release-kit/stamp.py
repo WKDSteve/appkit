@@ -27,8 +27,18 @@ END = "release-kit:stamp:end"
 # The kinds each script can install.
 KINDS = {
     ".ps1": ("hub", "nsis", "inno"),
-    ".sh": ("hub", "appimage"),
+    ".sh": ("hub", "appimage", "app"),
 }
+
+# What only install.sh stamps: the build of a Mac, when it is not the one of the other Unix systems (a Linux
+# AppImage beside a macOS app). The same four values as the first set, for macOS.
+MACOS_FIELDS = {
+    "macos_kind": "STAMP_MACOS_KIND",
+    "macos_program": "STAMP_MACOS_PROGRAM",
+    "macos_release_asset": "STAMP_MACOS_RELEASE_ASSET",
+    "macos_rolling_asset": "STAMP_MACOS_ROLLING_ASSET",
+}
+MACOS_KINDS = ("", "app")
 
 # Option name -> variable of the script (PowerShell, sh).
 FIELDS = {
@@ -55,6 +65,8 @@ class StampError(Exception):
 def check(values: dict[str, str], suffix: str) -> None:
     """Refuse a value that is not what its field may hold."""
     for name, value in values.items():
+        if name.startswith("macos_") and suffix != ".sh" and value:
+            raise StampError(f"--{name.replace('_', '-')} is for install.sh only")
         if not PLAIN.fullmatch(value):
             raise StampError(f"--{name.replace('_', '-')} has a character that is not allowed: {value!r}")
     if not REPO.fullmatch(values["repo"]):
@@ -63,12 +75,34 @@ def check(values: dict[str, str], suffix: str) -> None:
         raise StampError("--channel must be latest, nightly, stable or vX.Y.Z")
     if not WORD.fullmatch(values["app"]):
         raise StampError("--app must be a plain word")
-    if values["kind"] not in KINDS[suffix]:
+    mac = values.get("macos_kind", "")
+    if mac not in MACOS_KINDS:
+        raise StampError(f"--macos-kind is app (or empty), not {mac!r}")
+    for name in ("macos_program", "macos_release_asset", "macos_rolling_asset"):
+        if values.get(name, "") and not mac:
+            raise StampError(f"--{name.replace('_', '-')} is given without --macos-kind")
+    if mac:
+        if not values.get("macos_program", "").endswith(".app") or not WORD.fullmatch(values["macos_program"]):
+            raise StampError("--macos-program is the name of the app folder, ending in .app")
+        mac_asset = values.get("macos_rolling_asset", "") if values["channel"] in ROLLING else values.get("macos_release_asset", "")
+        if mac_asset == "":
+            which = "--macos-rolling-asset" if values["channel"] in ROLLING else "--macos-release-asset"
+            raise StampError(f"{which} is needed for the channel {values['channel']}")
+        for name in ("macos_release_asset", "macos_rolling_asset"):
+            if "/" in values.get(name, ""):
+                raise StampError(f"--{name.replace('_', '-')} is a file name, not a path")
+    if values["kind"] == "" and not mac:
+        raise StampError(f"--kind of a {suffix} script is one of {', '.join(KINDS[suffix])}")
+    if values["kind"] == "app" and mac:
+        raise StampError("--kind app is for the macos-* inputs (--macos-kind app)")
+    if values["kind"] not in KINDS[suffix] and not (values["kind"] == "" and mac):
         raise StampError(f"--kind of a {suffix} script is one of {', '.join(KINDS[suffix])}")
     # A hub archive and an AppImage need the name of the program; a setup names itself.
-    needs_program = values["kind"] in ("hub", "appimage")
+    needs_program = values["kind"] in ("hub", "appimage", "app")
     if (needs_program or values["program"]) and not WORD.fullmatch(values["program"]):
         raise StampError("--program must be a plain file name")
+    if values["kind"] == "":
+        return
     asset = values["rolling_asset"] if values["channel"] in ROLLING else values["release_asset"]
     if asset == "":
         which = "--rolling-asset" if values["channel"] in ROLLING else "--release-asset"
@@ -91,8 +125,11 @@ def stamp(text: str, suffix: str, values: dict[str, str]) -> str:
         raise StampError("the script has no stamp block") from None
     column = 0 if suffix == ".ps1" else 1
     seen: set[str] = set()
+    fields = dict(FIELDS)
+    if suffix == ".sh":
+        fields.update({name: ("", var) for name, var in MACOS_FIELDS.items()})
     for i in range(start + 1, end):
-        for field, names in FIELDS.items():
+        for field, names in fields.items():
             var = names[column]
             if suffix == ".ps1":
                 pattern = re.compile(r"^(\s*\$" + var + r" = )''(\r?\n?)$")
@@ -105,8 +142,8 @@ def stamp(text: str, suffix: str, values: dict[str, str]) -> str:
                 if field in seen:
                     raise StampError(f"{var} is twice in the stamp block")
                 seen.add(field)
-                lines[i] = f"{match.group(1)}{quote}{values[field]}{quote}{match.group(2)}"
-    missing = [FIELDS[f][column] for f in FIELDS if f not in seen]
+                lines[i] = f"{match.group(1)}{quote}{values.get(field, '')}{quote}{match.group(2)}"
+    missing = [fields[f][column] for f in fields if f not in seen]
     if missing:
         raise StampError(f"the stamp block has no empty {', '.join(missing)} (stamped already?)")
     return "".join(lines)
@@ -119,12 +156,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--channel", required=True)
     parser.add_argument("--app", required=True)
-    parser.add_argument("--kind", required=True)
+    parser.add_argument("--kind", default="")
     parser.add_argument("--program", required=True)
     parser.add_argument("--release-asset", default="")
     parser.add_argument("--rolling-asset", default="")
+    for name in MACOS_FIELDS:
+        parser.add_argument("--" + name.replace("_", "-"), default="")
     args = parser.parse_args(argv)
-    values = {field: getattr(args, field) for field in FIELDS}
+    values = {field: getattr(args, field) for field in (*FIELDS, *MACOS_FIELDS)}
     try:
         # Bytes in, bytes out: the line endings and the encoding of the script stay as they are.
         text = args.source.read_bytes().decode("utf-8")

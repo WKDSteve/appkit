@@ -10,6 +10,9 @@
 #   hub       a program with its own `install` command (a .tar.gz with the program, or the bare
 #             program): runs `<program> install ARGS`, which copies it to its fixed place
 #   appimage  an AppImage: copied to ${XDG_BIN_HOME:-~/.local/bin}/<program> and made executable
+#   app       a macOS app bundle packed as .app.tar.gz (the app folder at the top, <program> is its
+#             name, demo.app): unpacked to ~/Applications (the user's own folder, no root), where it
+#             replaces an earlier copy
 #
 # The copy attached to a release is stamped by the release workflow: it knows its repository, its
 # app and its channel (the release it came with, or the rolling build `latest`) and runs without
@@ -29,6 +32,9 @@
 #                     attestation does not verify is never installed)
 #   --repo, --app, --kind, --program, --release-asset, --rolling-asset
 #                     what the release workflow stamps into this copy; given here, they win.
+#                     On a Mac a copy stamped with a macOS build (macos-* inputs of the publish action)
+#                     takes that one instead of the --kind, --program and assets of the other systems,
+#                     unless --kind is given
 #                     --release-asset may hold {version} (the tag without its v) and {triple}
 #   --help            this text
 #   -- ARGS...        more arguments for `<program> install` (hub)
@@ -45,6 +51,10 @@ STAMP_KIND=""
 STAMP_PROGRAM=""
 STAMP_RELEASE_ASSET=""
 STAMP_ROLLING_ASSET=""
+STAMP_MACOS_KIND=""
+STAMP_MACOS_PROGRAM=""
+STAMP_MACOS_RELEASE_ASSET=""
+STAMP_MACOS_ROLLING_ASSET=""
 # release-kit:stamp:end
 
 REPO="$STAMP_REPO"
@@ -54,6 +64,7 @@ KIND="$STAMP_KIND"
 PROGRAM="$STAMP_PROGRAM"
 RELEASE_ASSET="$STAMP_RELEASE_ASSET"
 ROLLING_ASSET="$STAMP_ROLLING_ASSET"
+KIND_GIVEN=""
 FILE=""
 SUMS=""
 SHA256=""
@@ -90,7 +101,7 @@ while [ $# -gt 0 ]; do
         --require-attestation) REQUIRE_ATTESTATION=1; shift ;;
         --repo) need_value "$@"; REPO="$2"; shift 2 ;;
         --app) need_value "$@"; APP="$2"; shift 2 ;;
-        --kind) need_value "$@"; KIND="$2"; shift 2 ;;
+        --kind) need_value "$@"; KIND="$2"; KIND_GIVEN=1; shift 2 ;;
         --program) need_value "$@"; PROGRAM="$2"; shift 2 ;;
         --release-asset) need_value "$@"; RELEASE_ASSET="$2"; shift 2 ;;
         --rolling-asset) need_value "$@"; ROLLING_ASSET="$2"; shift 2 ;;
@@ -115,11 +126,32 @@ plain() {
     esac
 }
 
+# A Mac takes the macOS build of a stamp that has one (the other systems share the first set).
+if [ -z "$KIND_GIVEN" ] && [ -n "$STAMP_MACOS_KIND" ] && [ "$(uname -s)" = "Darwin" ]; then
+    KIND="$STAMP_MACOS_KIND"
+    PROGRAM="$STAMP_MACOS_PROGRAM"
+    RELEASE_ASSET="$STAMP_MACOS_RELEASE_ASSET"
+    ROLLING_ASSET="$STAMP_MACOS_ROLLING_ASSET"
+fi
+
 [ -n "$APP" ] || APP="app"
 plain "$APP" || fail "--app must be a plain word: $APP"
 case "$KIND" in
     hub | appimage) ;;
-    *) fail "--kind must be hub or appimage (this copy is not stamped: give --kind and the rest)" ;;
+    app)
+        [ "$(uname -s)" = "Darwin" ] || fail "--kind app installs a macOS app: this is not a Mac"
+        case "$PROGRAM" in
+            *.app) ;;
+            *) fail "--program of an app is the name of its folder, ending in .app: $PROGRAM" ;;
+        esac
+        ;;
+    "")
+        if [ -n "$STAMP_REPO" ]; then
+            fail "this copy has no build for $(uname -s) (the app is published for other systems only)"
+        fi
+        fail "--kind must be hub, appimage or app (this copy is not stamped: give --kind and the rest)"
+        ;;
+    *) fail "--kind must be hub, appimage or app (this copy is not stamped: give --kind and the rest)" ;;
 esac
 plain "$PROGRAM" || fail "--program must be the file name of the program"
 
@@ -228,13 +260,14 @@ if [ -z "$FILE" ]; then
     else
         PATTERN="$RELEASE_ASSET"
     fi
-    # A build is made for Linux x86-64 unless its name says the system ({triple}), in the rolling
+    # A build is made for Linux x86-64 unless its name says the system ({triple}) or it is a macOS app, in the rolling
     # build and in a release alike (an AppImage has none): on another system its file would
     # download, pass its checksum and then not run.
     case "$PATTERN" in
         "" | *"{triple}"*) ;;
         *)
-            [ "$TRIPLE" = "x86_64-unknown-linux-gnu" ] ||
+            [ "$KIND" = "app" ] ||
+                [ "$TRIPLE" = "x86_64-unknown-linux-gnu" ] ||
                 fail "the build of this channel ($CHANNEL) is for Linux x86-64 only, not for $TRIPLE"
             ;;
     esac
@@ -345,6 +378,36 @@ case "$KIND" in
         # `install` copies the program to its fixed place; its exit status is ours.
         "$EXE" install "$@" || fail "$PROGRAM install failed (see above)"
         say "installed $NEW_VERSION"
+        ;;
+    app)
+        # The archive holds the app folder at its top and nothing else; a path that leaves it, or an
+        # entry outside it, is refused before anything is written (stdin: GNU tar takes C:/... for a host).
+        tar -tzf - < "$FILE" > "$WORK/entries" || fail "cannot read the archive $FILE"
+        if grep -E '(^/|(^|/)\.\.(/|$))' "$WORK/entries" >/dev/null; then
+            fail "the archive holds a path that leaves its folder: nothing was installed"
+        fi
+        if awk -v p="$PROGRAM" '{ if ($0 != p "/" && substr($0, 1, length(p) + 1) != p "/") bad = 1 } END { exit bad ? 0 : 1 }' "$WORK/entries"; then
+            fail "the archive holds something besides $PROGRAM: nothing was installed"
+        fi
+        DIR="${APPLICATIONS_DIR:-$HOME/Applications}"
+        mkdir -p "$DIR"
+        # Unpacked beside the target, then two renames: an app is a folder, so it cannot be replaced by one.
+        rm -rf "$DIR/.$PROGRAM.new" "$DIR/.$PROGRAM.old"
+        mkdir "$DIR/.$PROGRAM.new"
+        tar -xzf - -C "$DIR/.$PROGRAM.new" < "$FILE" || {
+            rm -rf "$DIR/.$PROGRAM.new"
+            fail "cannot unpack the archive: nothing was installed"
+        }
+        [ -d "$DIR/.$PROGRAM.new/$PROGRAM/Contents" ] || {
+            rm -rf "$DIR/.$PROGRAM.new"
+            fail "the archive holds no $PROGRAM with a Contents folder: nothing was installed"
+        }
+        if [ -e "$DIR/$PROGRAM" ]; then
+            mv "$DIR/$PROGRAM" "$DIR/.$PROGRAM.old"
+        fi
+        mv "$DIR/.$PROGRAM.new/$PROGRAM" "$DIR/$PROGRAM"
+        rm -rf "$DIR/.$PROGRAM.new" "$DIR/.$PROGRAM.old"
+        say "installed $DIR/$PROGRAM"
         ;;
     appimage)
         DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"

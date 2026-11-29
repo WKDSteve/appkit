@@ -83,11 +83,11 @@ inputs:
     required: false
     default: ""
   unix-kind:
-    description: hub or appimage; empty for no install.sh.
+    description: hub, appimage or app (a macOS app bundle); empty for no install.sh (or for none beside the macos-* inputs).
     required: false
     default: ""
   unix-program:
-    description: The program in a hub archive, or the name of the installed AppImage.
+    description: The program in a hub archive, the name of the installed AppImage, or the app folder (demo.app) of an app.
     required: false
     default: ""
   unix-release-asset:
@@ -96,6 +96,22 @@ inputs:
     default: ""
   unix-rolling-asset:
     description: The Linux/macOS file of the rolling build; {triple} is filled in by install.sh (without it, a Linux x86-64 build).
+    required: false
+    default: ""
+  macos-kind:
+    description: app, when a Mac installs another build than unix-* (an AppImage for Linux, an app bundle for macOS); empty otherwise. install.sh takes this set on macOS and unix-* on Linux.
+    required: false
+    default: ""
+  macos-program:
+    description: The folder of the app bundle in the archive, ending in .app (demo.app).
+    required: false
+    default: ""
+  macos-release-asset:
+    description: The .app.tar.gz of a release; {version} and {triple} are filled in. An Apple silicon build.
+    required: false
+    default: ""
+  macos-rolling-asset:
+    description: The .app.tar.gz of the rolling build; {triple} is filled in by install.sh.
     required: false
     default: ""
   extra:
@@ -141,6 +157,10 @@ runs:
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
         UNIX_ROLLING_ASSET: ${{ inputs.unix-rolling-asset }}
+        MACOS_KIND: ${{ inputs.macos-kind }}
+        MACOS_PROGRAM: ${{ inputs.macos-program }}
+        MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
+        MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
@@ -168,6 +188,10 @@ runs:
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
         UNIX_ROLLING_ASSET: ${{ inputs.unix-rolling-asset }}
+        MACOS_KIND: ${{ inputs.macos-kind }}
+        MACOS_PROGRAM: ${{ inputs.macos-program }}
+        MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
+        MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
@@ -205,6 +229,10 @@ runs:
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
         UNIX_ROLLING_ASSET: ${{ inputs.unix-rolling-asset }}
+        MACOS_KIND: ${{ inputs.macos-kind }}
+        MACOS_PROGRAM: ${{ inputs.macos-program }}
+        MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
+        MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
@@ -231,6 +259,10 @@ runs:
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
         UNIX_ROLLING_ASSET: ${{ inputs.unix-rolling-asset }}
+        MACOS_KIND: ${{ inputs.macos-kind }}
+        MACOS_PROGRAM: ${{ inputs.macos-program }}
+        MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
+        MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
