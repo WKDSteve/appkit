@@ -88,6 +88,20 @@ def make_cargo_app(root: Path, name: str) -> Path:
     return app
 
 
+def make_workflows_app(root: Path, name: str, checker: str = "scripts") -> Path:
+    """An app like takt or streamtap: only workflows pin appkit (ci-kit in ci.yml, release-kit in rolling.yml), and a
+    copy check in tools/ or scripts/; no crate, no page, no release-kit.pin."""
+    app = root / name
+    (app / ".github" / "workflows").mkdir(parents=True)
+    (app / ".github" / "workflows" / "rolling.yml").write_text(WORKFLOW, encoding="utf-8", newline="")
+    ci = f"jobs:\n  plan:\n    steps:\n      - uses: WKDSteve/appkit/ci-kit/plan@{NEW_SHA} # v0.22.0\n"
+    (app / ".github" / "workflows" / "ci.yml").write_text(ci, encoding="utf-8", newline="")
+    if checker:
+        (app / checker).mkdir()
+        (app / checker / "check-release-kit-copy.py").write_text("# the app's copy check\n", encoding="utf-8")
+    return app
+
+
 class BumpTextTest(unittest.TestCase):
     def test_workflow_moves_only_the_release_kit_lines(self) -> None:
         new, n = bump.bump_workflow(WORKFLOW, "v0.23.2", NEW_SHA)
@@ -156,6 +170,21 @@ class PlanTest(unittest.TestCase):
 
     def test_pult_is_a_cargo_app(self) -> None:
         self.assertEqual(bump.APPS["pult"], "cargo")
+
+    def test_takt_and_streamtap_are_workflows_apps(self) -> None:
+        self.assertEqual(bump.APPS["takt"], "workflows")
+        self.assertEqual(bump.APPS["streamtap"], "workflows")
+
+    def test_a_workflows_app_edits_its_workflows_only_and_needs_no_pin_file(self) -> None:
+        app = make_workflows_app(self.tmp, "takt")
+        changes, problems = bump.plan(app, "workflows", "v0.23.2", NEW_SHA)
+        self.assertEqual(problems, [])
+        self.assertEqual({p.name for p in changes}, {"rolling.yml", "ci.yml"})
+
+    def test_the_tag_a_workflows_app_holds_is_the_release_kit_one_of_rolling_yml(self) -> None:
+        # ci.yml takes ci-kit at v0.22.0, rolling.yml release-kit at v0.23.1: the release-kit one is what the app holds
+        app = make_workflows_app(self.tmp, "takt")
+        self.assertEqual(bump.pinned_tag(app, "workflows"), "v0.23.1")
 
     def test_a_place_without_a_pin_is_a_problem_not_a_silent_skip(self) -> None:
         app = make_app(self.tmp, "tasks-desktop", full=True)
@@ -297,6 +326,36 @@ class BumpAppTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1], str(Path("tools") / "check-appkit-pin.py"))
         self.assertIn('tag = "v0.23.2"', (app / "Cargo.toml").read_text())
         self.assertEqual(self.git(app, "status", "--porcelain").strip(), "", "the lock is in the commit")
+
+    def test_a_workflows_app_runs_its_copy_check_against_this_clone_and_commits_the_workflows(self) -> None:
+        for name, checker in (("takt", "scripts"), ("streamtap", "tools")):
+            with self.subTest(name):
+                app = make_workflows_app(self.tmp, name, checker)
+                self.git(app, "init", "-q")
+                self.git(app, "add", ".")
+                self.git(app, "commit", "-q", "-m", "start")
+                self.args.commit = True
+                with mock.patch.object(bump, "run") as run, mock.patch.object(bump, "refresh_locks") as refresh:
+                    self.assertTrue(bump.bump_app(name, self.tmp, "v0.23.2", NEW_SHA, self.args))
+                refresh.assert_not_called()
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][1:],
+                                 [str(Path(checker) / "check-release-kit-copy.py"), "--appkit-dir", str(bump.APPKIT)])
+                self.assertIn(f"release-kit/publish@{NEW_SHA} # v0.23.2",
+                              (app / ".github" / "workflows" / "rolling.yml").read_text())
+                self.assertEqual(self.git(app, "status", "--porcelain").strip(), "")
+                self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 2)
+
+    def test_a_workflows_app_without_a_copy_check_is_a_failure_and_commits_nothing(self) -> None:
+        app = make_workflows_app(self.tmp, "takt", checker="")
+        self.git(app, "init", "-q")
+        self.git(app, "add", ".")
+        self.git(app, "commit", "-q", "-m", "start")
+        self.args.commit = True
+        with mock.patch.object(bump, "run") as run:
+            self.assertFalse(bump.bump_app("takt", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        run.assert_not_called()
+        self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 1)
 
     def test_the_refresh_of_an_app_without_a_page_runs_no_pnpm(self) -> None:
         with mock.patch.object(bump, "run") as run, mock.patch.object(bump.shutil, "which") as which:

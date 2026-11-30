@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Move the apps that use appkit to one tag of appkit, in one command.
 
-    python tools/bump-apps.py v0.23.2                       all seven apps, files edited, lock files refreshed, pins checked
+    python tools/bump-apps.py v0.23.2                       all nine apps, files edited, lock files refreshed, pins checked
     python tools/bump-apps.py v0.23.2 --apps ai-desktop     only these (comma separated)
     python tools/bump-apps.py v0.23.2 --dry-run             say what would change, change nothing
     python tools/bump-apps.py v0.23.2 --commit              also commit each app (never pushes)
@@ -24,11 +24,15 @@ not), and doing it by hand is what makes a small appkit fix cost an afternoon.
                                           `cargo update -p appkit-hub` and `pnpm install` rewrite the lock files
   cargo (pult)                            the workflows and the tag in Cargo.toml, no page and no release-kit.pin;
                                           `cargo update -p appkit-hub` rewrites Cargo.lock
+  workflows (takt, streamtap)             the workflows only: no crate of appkit, no page, no release-kit.pin; the tag
+                                          the app holds is the one its rolling.yml names for the release-kit
 
 The tag must exist in this clone AND on origin, and name the same commit in both: a pin to a commit that GitHub
 does not know turns every build red. An app whose files to edit have uncommitted changes of their own is
 skipped (another session's work is never swept into a bump commit). When done, each app's own pin check runs
-(tools/check-appkit-pin.py or tools/check-release-kit-pin.py); the exit code is 1 when one of them fails.
+(tools/check-appkit-pin.py or tools/check-release-kit-pin.py; a workflows app its check-release-kit-copy.py, in
+tools/ or scripts/, against this clone: its copies of the kit's files and its release-kit pins must agree with the
+tag); the exit code is 1 when one of them fails.
 A full app that has tools/check-lock-age.py runs it after the lock refresh (`--min-days`, default 7, as its CI): a
 `cargo update -p appkit-hub` can pull a dependency of the kit in at a version that is days old, and the app's CI
 would turn red on it. Such a crate is named and the app is not done (nothing committed). With `--hold-back` it is
@@ -81,6 +85,8 @@ APPS = {
     "testing-desktop": "full",
     "hub-desktop": "full",
     "pult": "cargo",
+    "takt": "workflows",
+    "streamtap": "workflows",
 }
 
 TAG = re.compile(r"^v\d+\.\d+\.\d+$")
@@ -96,6 +102,10 @@ APPKIT = Path(__file__).resolve().parent.parent
 # the tag of appkit an app's Cargo.toml (full, cargo) or tools/release-kit.pin (kit) holds now
 CARGO_TAG = re.compile(r'git\s*=\s*"https://github\.com/WKDSteve/appkit",\s*tag\s*=\s*"(v\d+\.\d+\.\d+)"')
 PIN_TAG_VALUE = re.compile(r"^tag\s*=\s*(v\d+\.\d+\.\d+)[ \t]*\r?$", re.M)
+# ... or, for a workflows app, the tag of the release-kit its rolling.yml takes
+RELEASE_KIT_TAG = re.compile(r"uses:\s*WKDSteve/appkit/release-kit/[A-Za-z0-9_./-]+@[0-9a-f]{40}[ \t]*#[ \t]*(v\d+\.\d+\.\d+)")
+# the check of a workflows app: its copies of the kit's files and its release-kit pins (a copy lives in each app)
+COPY_CHECKS = (Path("tools") / "check-release-kit-copy.py", Path("scripts") / "check-release-kit-copy.py")
 
 # What a bump cannot do and the app does by hand, from the tag that asks for it on: (tag, modes, text). Printed for
 # an app whose pin is older than the tag and whose mode is listed, also with --dry-run, so the bump commit is not
@@ -163,7 +173,23 @@ def pinned_tag(app: Path, mode: str) -> str | None:
 
 def pin_file(mode: str) -> tuple[str, re.Pattern[str]]:
     """The file (relative to the app) that holds the app's tag of appkit, and the pattern that reads it."""
-    return ("Cargo.toml", CARGO_TAG) if mode in ("full", "cargo") else ("tools/release-kit.pin", PIN_TAG_VALUE)
+    if mode in ("full", "cargo"):
+        return "Cargo.toml", CARGO_TAG
+    if mode == "workflows":
+        return ".github/workflows/rolling.yml", RELEASE_KIT_TAG
+    return "tools/release-kit.pin", PIN_TAG_VALUE
+
+
+def pin_check(app: Path, mode: str) -> list[str]:
+    """The command of the app's own check after a bump, run in the app."""
+    if mode in ("full", "cargo"):
+        return [sys.executable, str(Path("tools") / "check-appkit-pin.py")]
+    if mode == "workflows":
+        for script in COPY_CHECKS:
+            if (app / script).is_file():
+                return [sys.executable, str(script), "--appkit-dir", str(APPKIT)]
+        raise RuntimeError(f"{app}: no check-release-kit-copy.py in tools/ or scripts/")
+    return [sys.executable, str(Path("tools") / "check-release-kit-pin.py")]
 
 
 def pinned_tag_at(app: Path, mode: str, ref: str) -> str | None:
@@ -628,8 +654,7 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             crates = mode in ("full", "cargo")
             if crates and not args.no_lock:
                 refresh_locks(tree, page=(mode == "full"), lockfile_only=True)
-            check = "check-appkit-pin.py" if crates else "check-release-kit-pin.py"
-            run([sys.executable, str(Path("tools") / check)], tree)
+            run(pin_check(tree, mode), tree)
             if crates and not args.no_lock:
                 check_nested_pins(tree, changes)
             if crates and not args.no_lock:
@@ -718,8 +743,7 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         crates = mode in ("full", "cargo")
         if crates and not args.no_lock:
             refresh_locks(app, page=(mode == "full"))
-        check = "check-appkit-pin.py" if crates else "check-release-kit-pin.py"
-        run([sys.executable, str(Path("tools") / check)], app)
+        run(pin_check(app, mode), app)
         if crates and not args.no_lock:
             check_nested_pins(app, changes)
             settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
