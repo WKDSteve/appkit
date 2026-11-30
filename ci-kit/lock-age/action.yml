@@ -4,6 +4,14 @@
 #     with:
 #       min-days: "7"            # the default
 #
+# A second lock file (an app with a mobile/ workspace) is a second call: `lock` keys its cache, `args` hands it to the
+# checker (both calls share the cache file; each saves under the key of its own lock file):
+#
+#   - uses: WKDSteve/appkit/ci-kit/lock-age@<sha> # vX.Y.Z
+#     with:
+#       lock: mobile/Cargo.lock
+#       args: --lock mobile/Cargo.lock
+#
 # Runs the app's `tools/check-lock-age.py` (the app owns the checker; it reads the dates from crates.io, one request a
 # second). A hosted runner starts without them, and asking for ~290 crates took 5 of the 5.5 minutes of the hygiene job
 # (2026-11-27), so the dates are restored from the cache of GitHub and saved when this run had to fetch some. The cache
@@ -26,6 +34,10 @@ inputs:
     description: The Cargo.lock whose hash keys the cache.
     required: false
     default: Cargo.lock
+  args:
+    description: More arguments for the checker, separated by spaces (e.g. `--lock mobile/Cargo.lock`).
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -42,9 +54,11 @@ runs:
         LOCK_AGE_CACHE: ${{ runner.temp }}/lock-age-cache.json
         SCRIPT: ${{ inputs.script }}
         MIN_DAYS: ${{ inputs.min-days }}
+        ARGS: ${{ inputs.args }}
       run: |
         $py = if ($IsWindows) { 'python' } else { 'python3' }
-        & $py $env:SCRIPT --min-days $env:MIN_DAYS
+        $more = @($env:ARGS -split ' ' | Where-Object { $_ })
+        & $py $env:SCRIPT --min-days $env:MIN_DAYS @more
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     # Saved only after a check that went through: the checker keeps the dates it found when it stops half way (crates.io
     # refuses), and a half cache under the key of Cargo.lock would be a hit for every later run, which asks again for

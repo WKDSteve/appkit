@@ -9,7 +9,7 @@ is copied into the app except a one-line `uses:` and the file of paths.
 |---|---|
 | `plan/` | A GitHub Action, the body of the job `plan`: asks testing.nvim (`testing ci reuse`) per job whether an earlier run of this workflow had it green for an ancestor with its paths unchanged, and answers `results` and `parts`. Its work is `ci_plan.py`. |
 | `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
-| `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub. |
+| `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
 | `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. |
 
 ## The shape every app's CI has

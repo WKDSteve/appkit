@@ -10,6 +10,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -272,6 +274,35 @@ class KitFiles(unittest.TestCase):
         self.assertIsNotNone(save, "the cache is not saved behind a condition")
         self.assertIn("steps.check.outcome == 'success'", save.group(1))
         self.assertNotIn("!= 'skipped'", save.group(1))
+
+    def test_the_lock_age_check_hands_args_to_the_checker_and_nothing_without_them(self):
+        # A second lock file (testing-desktop's mobile/) is a second call with `args: --lock mobile/Cargo.lock`.
+        pwsh = shutil.which("pwsh")
+        if pwsh is None:
+            self.skipTest("n/a  no pwsh on this machine")
+        text = (KIT / "lock-age" / "action.yml").read_text(encoding="utf-8")
+        body = re.search(r"^    - id: check\n(?:      .*\n)*?      run: \|\n((?:        .*\n)+)", text, re.M)
+        self.assertIsNotNone(body, "no run script of the check")
+        script = "".join(line[8:] + "\n" for line in body.group(1).splitlines())
+        self.assertIn("ARGS: ${{ inputs.args }}", text)
+        with tempfile.TemporaryDirectory() as folder:
+            checker = Path(folder, "checker.py")
+            seen = Path(folder, "argv.json")
+            checker.write_text(
+                "import json, sys\n" f"open({str(seen)!r}, 'w').write(json.dumps(sys.argv[1:]))\n", encoding="utf-8"
+            )
+            run = Path(folder, "check.ps1")
+            run.write_text(script, encoding="utf-8")
+            for args, want in [
+                ("--lock mobile/Cargo.lock", ["--min-days", "7", "--lock", "mobile/Cargo.lock"]),
+                ("", ["--min-days", "7"]),
+                ("  --lock  x.lock ", ["--min-days", "7", "--lock", "x.lock"]),
+            ]:
+                with self.subTest(args=args):
+                    env = {**os.environ, "SCRIPT": str(checker), "MIN_DAYS": "7", "ARGS": args}
+                    done = subprocess.run([pwsh, "-NoProfile", "-File", str(run)], env=env, capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(json.loads(seen.read_text(encoding="utf-8")), want)
 
     def test_the_plan_action_exposes_what_the_guard_and_the_docs_name(self):
         text = (KIT / "plan" / "action.yml").read_text(encoding="utf-8")
