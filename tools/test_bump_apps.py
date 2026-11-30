@@ -88,6 +88,30 @@ def make_cargo_app(root: Path, name: str) -> Path:
     return app
 
 
+CORE_CARGO = (
+    '[dependencies]\n'
+    'appkit-core = { git = "https://github.com/WKDSteve/appkit", tag = "v0.23.1", version = "0.0.0" }\n'
+    'tokio = { version = "1" }\n'
+)
+WEB_PACKAGE = (
+    '{\n  "devDependencies": {\n    "appkit-web": "github:WKDSteve/appkit#v0.23.1&path:web-kit",\n'
+    '    "esbuild": "0.25.0"\n  }\n}\n'
+)
+
+
+def make_core_app(root: Path, name: str = "docmap-desktop") -> Path:
+    """An app like docmap-desktop: the workflows and tools/release-kit.pin, the crate appkit-core in src-tauri/ (no hub,
+    no workspace at the root) and appkit-web in the page of web/, each with its lock file."""
+    app = make_app(root, name, full=False)
+    (app / "src-tauri").mkdir()
+    (app / "web").mkdir()
+    (app / "src-tauri" / "Cargo.toml").write_text(CORE_CARGO, encoding="utf-8", newline="")
+    (app / "src-tauri" / "Cargo.lock").write_text("version = 4\n", encoding="utf-8", newline="")
+    (app / "web" / "package.json").write_text(WEB_PACKAGE, encoding="utf-8", newline="")
+    (app / "web" / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8", newline="")
+    return app
+
+
 def make_workflows_app(root: Path, name: str, checker: str = "scripts") -> Path:
     """An app like takt or streamtap: only workflows pin appkit (ci-kit in ci.yml, release-kit in rolling.yml), and a
     copy check in tools/ or scripts/; no crate, no page, no release-kit.pin."""
@@ -170,6 +194,39 @@ class PlanTest(unittest.TestCase):
 
     def test_pult_is_a_cargo_app(self) -> None:
         self.assertEqual(bump.APPS["pult"], "cargo")
+
+    def test_docmap_desktop_is_a_core_app(self) -> None:
+        self.assertEqual(bump.APPS["docmap-desktop"], "core")
+
+    def test_a_core_app_edits_workflows_pin_its_crate_and_its_page(self) -> None:
+        app = make_core_app(self.tmp)
+        changes, problems = bump.plan(app, "core", "v0.23.2", NEW_SHA)
+        self.assertEqual(problems, [])
+        self.assertEqual(set(changes), {
+            app / ".github" / "workflows" / "rolling.yml",
+            app / "tools" / "release-kit.pin",
+            app / "src-tauri" / "Cargo.toml",
+            app / "web" / "package.json",
+        })
+        self.assertIn('tag = "v0.23.2"', changes[app / "src-tauri" / "Cargo.toml"])
+        self.assertIn("appkit#v0.23.2&path:web-kit", changes[app / "web" / "package.json"])
+        self.assertEqual(bump.pinned_tag(app, "core"), "v0.23.1", "the tag of appkit-core is the one the app holds")
+
+    def test_a_core_app_without_its_crate_or_its_page_is_a_problem(self) -> None:
+        for gone in (Path("src-tauri") / "Cargo.toml", Path("web") / "package.json", Path("tools") / "release-kit.pin"):
+            with self.subTest(str(gone)):
+                app = make_core_app(self.tmp, f"docmap-{gone.parts[0]}")
+                (app / gone).unlink()
+                _, problems = bump.plan(app, "core", "v0.23.2", NEW_SHA)
+                self.assertTrue(any("not there" in p for p in problems), problems)
+
+    def test_a_core_app_writes_both_lock_files(self) -> None:
+        app = make_core_app(self.tmp)
+        changes, _ = bump.plan(app, "core", "v0.23.2", NEW_SHA)
+        targets = bump.lock_targets(app, "core", changes)
+        self.assertIn(app / "src-tauri" / "Cargo.lock", targets)
+        self.assertIn(app / "web" / "pnpm-lock.yaml", targets)
+        self.assertNotIn(app / "Cargo.lock", targets)
 
     def test_takt_and_streamtap_are_workflows_apps(self) -> None:
         self.assertEqual(bump.APPS["takt"], "workflows")
@@ -356,6 +413,37 @@ class BumpAppTest(unittest.TestCase):
             self.assertFalse(bump.bump_app("takt", self.tmp, "v0.23.2", NEW_SHA, self.args))
         run.assert_not_called()
         self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 1)
+
+    def test_a_core_app_refreshes_both_locks_runs_both_checks_and_commits_them(self) -> None:
+        app = make_core_app(self.tmp)
+        self.git(app, "init", "-q")
+        self.git(app, "add", ".")
+        self.git(app, "commit", "-q", "-m", "start")
+        self.args.commit = True
+
+        def refresh(target: Path, **_: object) -> None:
+            (target / "src-tauri" / "Cargo.lock").write_text("version = 4\n# refreshed\n", encoding="utf-8")
+            (target / "web" / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n# refreshed\n", encoding="utf-8")
+
+        with mock.patch.object(bump, "run") as run, mock.patch.object(bump, "refresh_locks", side_effect=refresh) as fake:
+            self.assertTrue(bump.bump_app("docmap-desktop", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        fake.assert_called_once_with(app, page=True, crates="src-tauri", crate="appkit-core", page_dir="web")
+        self.assertEqual([c.args[0][-1] for c in run.call_args_list],
+                         [str(Path("tools") / "check-appkit-pin.py"), str(Path("tools") / "check-release-kit-pin.py")])
+        self.assertIn('tag = "v0.23.2"', (app / "src-tauri" / "Cargo.toml").read_text())
+        self.assertIn("appkit#v0.23.2&path:web-kit", (app / "web" / "package.json").read_text())
+        self.assertEqual(self.git(app, "status", "--porcelain").strip(), "", "both locks are in the commit")
+        self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 2)
+
+    def test_the_refresh_of_a_core_app_runs_in_its_crate_and_its_page(self) -> None:
+        app = make_core_app(self.tmp)
+        done = mock.Mock(stdout="token\n")
+        with mock.patch.object(bump, "run") as run, mock.patch.object(bump.shutil, "which", return_value="pnpm"), \
+                mock.patch.object(bump.subprocess, "run", return_value=done):
+            bump.refresh_locks(app, page=True, crates="src-tauri", crate="appkit-core", page_dir="web")
+        calls = [(c.args[0], c.args[1]) for c in run.call_args_list]
+        self.assertEqual(calls, [(["cargo", "update", "-p", "appkit-core"], app / "src-tauri"),
+                                 (["pnpm", "install"], app / "web")])
 
     def test_the_refresh_of_an_app_without_a_page_runs_no_pnpm(self) -> None:
         with mock.patch.object(bump, "run") as run, mock.patch.object(bump.shutil, "which") as which:
@@ -919,6 +1007,15 @@ class ByHandTest(unittest.TestCase):
         app = make_app(self.tmp, "docmap-desktop", full=False)
         self.assertEqual(bump.pinned_tag(app, "kit"), "v0.23.1")
         self.assertEqual(self.notes(app, "kit", "v0.30.0"), ["v0.30.0: later"])
+
+    def test_a_core_app_gets_the_notes_of_its_crate(self) -> None:
+        """docmap-desktop starts its children through appkit_core::child: the note of watcher_main is its, read from the
+        tag of appkit-core in src-tauri/Cargo.toml (not from release-kit.pin, which may be newer)."""
+        app = make_core_app(self.tmp)
+        (app / "src-tauri" / "Cargo.toml").write_text(CORE_CARGO.replace("v0.23.1", "v0.59.0"), encoding="utf-8")
+        notes = bump.by_hand(app, "core", "v0.92.2")
+        self.assertTrue(any(n.startswith("v0.64.0:") and "watcher_main" in n for n in notes), notes)
+        self.assertFalse(any(n.startswith(("v0.56.0:", "v0.68.0:", "v0.81.0:")) for n in notes), "hub notes: " + str(notes))
 
     def test_the_notes_of_the_kit_name_real_tags(self) -> None:
         for note_tag, modes, text in bump.BY_HAND:

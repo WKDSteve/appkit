@@ -17,8 +17,13 @@ lowers it on purpose.
 Why a script: an app pins appkit in several places that must agree (and its own check fails when they do
 not), and doing it by hand is what makes a small appkit fix cost an afternoon.
 
-  kit only (ai-desktop, docmap-desktop)   the `uses: WKDSteve/appkit/release-kit/...@<sha> # vX.Y.Z` lines of the
+  kit only (ai-desktop)                   the `uses: WKDSteve/appkit/release-kit/...@<sha> # vX.Y.Z` lines of the
                                           workflows and tools/release-kit.pin
+  core (docmap-desktop)                   the same, and the tag of appkit-core in src-tauri/Cargo.toml and of
+                                          appkit-web in web/package.json; then `cargo update -p appkit-core` (in
+                                          src-tauri) and `pnpm install` (in web) rewrite the lock files; both checks
+                                          of the app run (check-appkit-pin.py, check-release-kit-pin.py, which holds
+                                          all these pins to one tag). The tag it holds is the one of appkit-core.
   full (tasks-desktop, rules-desktop, testing-desktop, hub-desktop)
                                           the same, and the tag in Cargo.toml and ui/package.json (appkit-ui and appkit-web); then
                                           `cargo update -p appkit-hub` and `pnpm install` rewrite the lock files
@@ -79,7 +84,7 @@ from pathlib import Path
 
 APPS = {
     "ai-desktop": "kit",
-    "docmap-desktop": "kit",
+    "docmap-desktop": "core",
     "tasks-desktop": "full",
     "rules-desktop": "full",
     "testing-desktop": "full",
@@ -120,7 +125,7 @@ BY_HAND = [
      "the hub and need its exit code or output wait for it: Start-Process -Wait -NoNewWindow -PassThru, or pipe the "
      "call ($x = (& $exe --version | Out-String); a bare $x = (& $exe ...) does not wait and leaves $LASTEXITCODE "
      "unset); take v0.56.1 or newer, whose install.ps1 waits"),
-    ("v0.64.0", ("full", "kit", "cargo"),
+    ("v0.64.0", ("full", "kit", "cargo", "core"),
      "where the app starts children through appkit_core::child (a hub, an engine host): "
      "appkit_core::child::watcher_main() as the very first call of main, before the runtime (on Linux and macOS the "
      "watcher of a child's process group is the app's own program started with --appkit-child-watcher; without the "
@@ -131,13 +136,13 @@ BY_HAND = [
      "fn page_may_capture() -> true where the hub calls GuardRules::with_page_capture (tasks-desktop), else the "
      "matrix is red on the_page_captures_as_the_subject_says; fn tailnet_name() -> Some(<name>) where a subject "
      "starts the hub with GuardRules::with_tailnet_name, so the matrix asks the page through that host too"),
-    ("v0.74.0", ("full", "kit", "cargo"),
+    ("v0.74.0", ("full", "kit", "cargo", "core"),
      "rolling.yml builds the newest green commit of main, not the tip: on: gains workflow_dispatch with "
      "an optional input sha; the concurrency block becomes `group: rolling` with `cancel-in-progress: false`; "
      "the prepare step gets `sha: ${{ github.event.inputs.sha }}` (empty after a workflow_run) and the job `if` "
      "runs for a workflow_dispatch too (`github.event_name == 'workflow_dispatch' || (conclusion == 'success' && "
      "event == 'push')`); the model is release-kit/README.md"),
-    ("v0.75.0", ("full", "kit", "cargo"),
+    ("v0.75.0", ("full", "kit", "cargo", "core"),
      "rolling channels: the prepare step of rolling.yml gets the line `channels: latest` (the channels "
      "the app has switched on; default latest), and the README of the app names them. nightly = add `on: push: "
      "branches: [main]`, stable = add `on: schedule` (weekly) and a workflow_dispatch input; both then pass "
@@ -147,7 +152,7 @@ BY_HAND = [
      "cli::completions_script(shell, &[<command>, <binary>], OWN_COMMANDS) and exits 0 (a wrong shell word is "
      "Parsed::Usage, exit 2 as before); the app's own usage text lists `completions <shell>` through "
      "cli::usage_lines; README of appkit, 'completions'"),
-    ("v0.85.0", ("full", "kit", "cargo"),
+    ("v0.85.0", ("full", "kit", "cargo", "core"),
      "rolling.yml: latest builds nothing while a descendant of the newest green commit is still in CI, and the "
      "rolling run of that descendant's CI builds the older commit when the descendant is red. So the job `if` of "
      "prepare lets red runs through too (`github.event_name == 'workflow_dispatch' || "
@@ -175,21 +180,44 @@ def pin_file(mode: str) -> tuple[str, re.Pattern[str]]:
     """The file (relative to the app) that holds the app's tag of appkit, and the pattern that reads it."""
     if mode in ("full", "cargo"):
         return "Cargo.toml", CARGO_TAG
+    if mode == "core":
+        return "src-tauri/Cargo.toml", CARGO_TAG
     if mode == "workflows":
         return ".github/workflows/rolling.yml", RELEASE_KIT_TAG
     return "tools/release-kit.pin", PIN_TAG_VALUE
 
 
-def pin_check(app: Path, mode: str) -> list[str]:
-    """The command of the app's own check after a bump, run in the app."""
+# The apps with crates of appkit, and where they keep them and their page: the folder of Cargo.toml and Cargo.lock,
+# the crate `cargo update -p` moves (the other crates of the same tag come along), the folder of package.json and
+# pnpm-lock.yaml (None: no page).
+LAYOUT = {
+    "full": (".", "appkit-hub", "ui"),
+    "cargo": (".", "appkit-hub", None),
+    "core": ("src-tauri", "appkit-core", "web"),
+}
+
+
+def lock_refresh(mode: str) -> dict:
+    """The arguments of refresh_locks for the mode (an app at the root with appkit-hub takes the defaults)."""
+    crates, crate, page_dir = LAYOUT[mode]
+    more = {} if (crates, crate) == (".", "appkit-hub") else {"crates": crates, "crate": crate, "page_dir": page_dir}
+    return {"page": page_dir is not None, **more}
+
+
+def pin_checks(app: Path, mode: str) -> list[list[str]]:
+    """The commands of the app's own checks after a bump, run in the app."""
+    appkit_pin = [sys.executable, str(Path("tools") / "check-appkit-pin.py")]
+    release_kit_pin = [sys.executable, str(Path("tools") / "check-release-kit-pin.py")]
     if mode in ("full", "cargo"):
-        return [sys.executable, str(Path("tools") / "check-appkit-pin.py")]
+        return [appkit_pin]
+    if mode == "core":
+        return [appkit_pin, release_kit_pin]
     if mode == "workflows":
         for script in COPY_CHECKS:
             if (app / script).is_file():
-                return [sys.executable, str(script), "--appkit-dir", str(APPKIT)]
+                return [[sys.executable, str(script), "--appkit-dir", str(APPKIT)]]
         raise RuntimeError(f"{app}: no check-release-kit-copy.py in tools/ or scripts/")
-    return [sys.executable, str(Path("tools") / "check-release-kit-pin.py")]
+    return [release_kit_pin]
 
 
 def pinned_tag_at(app: Path, mode: str, ref: str) -> str | None:
@@ -410,13 +438,15 @@ def plan(app: Path, mode: str, tag: str, sha: str) -> tuple[dict[Path, str], lis
                 f"{wf}: job '{job}' publishes with the release-kit, which attests, but may not: give the job "
                 "'id-token: write' and 'attestations: write' (or set attest: false on the step)"
             )
-    apply(app / "tools" / "release-kit.pin", bump_pin, required=(mode == "kit"))
-    if mode in ("full", "cargo"):
-        apply(app / "Cargo.toml", bump_cargo, required=True)
-        for sub in NESTED:
-            apply(app / sub / "Cargo.toml", bump_cargo, required=False)
-    if mode == "full":
-        apply(app / "ui" / "package.json", bump_package_json, required=True)
+    apply(app / "tools" / "release-kit.pin", bump_pin, required=(mode in ("kit", "core")))
+    if mode in LAYOUT:
+        crates, _, page_dir = LAYOUT[mode]
+        apply(app / crates / "Cargo.toml", bump_cargo, required=True)
+        if crates == ".":
+            for sub in NESTED:
+                apply(app / sub / "Cargo.toml", bump_cargo, required=False)
+        if page_dir:
+            apply(app / page_dir / "package.json", bump_package_json, required=True)
     return changes, problems
 
 
@@ -467,13 +497,14 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, secret: st
         raise RuntimeError("failed:\n      " + "\n      ".join(output.splitlines()[-12:]))
 
 
-def refresh_locks(app: Path, page: bool = True, lockfile_only: bool = False) -> None:
+def refresh_locks(app: Path, page: bool = True, lockfile_only: bool = False, crates: str = ".",
+                  crate: str = "appkit-hub", page_dir: str = "ui") -> None:
     """Cargo.lock and the pnpm lock follow the new tag; an app without a page (`page=False`) has only Cargo.lock.
     pnpm reads the private appkit from codeload.github.com: the token of the `gh` login goes into a file of this run
     only (never into the user's ~/.npmrc). `lockfile_only`: pnpm writes the lock and installs nothing (a fresh
-    worktree has no node_modules)."""
-    run(["cargo", "update", "-p", "appkit-hub"], app)
-    for sub in nested_pinned(app):
+    worktree has no node_modules). `crates`, `crate`, `page_dir`: where the app keeps them (LAYOUT)."""
+    run(["cargo", "update", "-p", crate], app / crates)
+    for sub in nested_pinned(app) if crates == "." else []:
         lock = app / sub / "Cargo.lock"
         names = appkit_packages(read_exact(lock)) if lock.is_file() else []
         if names:
@@ -493,7 +524,7 @@ def refresh_locks(app: Path, page: bool = True, lockfile_only: bool = False) -> 
         rc = Path(folder) / "pnpm-auth.npmrc"
         rc.write_text(f"//codeload.github.com/:_authToken={token}\n", encoding="utf-8")
         cmd = [pnpm, "install", "--lockfile-only"] if lockfile_only else [pnpm, "install"]
-        run(cmd, app / "ui", dict(os.environ, NPM_CONFIG_USERCONFIG=str(rc)), secret=token)
+        run(cmd, app / page_dir, dict(os.environ, NPM_CONFIG_USERCONFIG=str(rc)), secret=token)
 
 
 def young_crates(output: str) -> list[tuple[str, str]]:
@@ -561,13 +592,14 @@ def settle_lock_age(app: Path, min_days: int, hold_back: bool, appkit_lock: Path
 def lock_targets(app: Path, mode: str, changes: dict[Path, str]) -> list[Path]:
     """The files a bump writes: the edited ones and the lock files the refresh rewrites."""
     targets = list(changes)
-    if mode in ("full", "cargo"):
-        targets.append(app / "Cargo.lock")
+    if mode in LAYOUT:
+        crates, _, page_dir = LAYOUT[mode]
+        targets.append(app / crates / "Cargo.lock")
         for sub in NESTED:
             if app / sub / "Cargo.toml" in changes:
                 targets.append(app / sub / "Cargo.lock")
-    if mode == "full":
-        targets.append(app / "ui" / "pnpm-lock.yaml")
+        if page_dir:
+            targets.append(app / page_dir / "pnpm-lock.yaml")
     return targets
 
 
@@ -651,10 +683,11 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
         for path, text in changes.items():
             path.write_text(text, encoding="utf-8", newline="")
         try:
-            crates = mode in ("full", "cargo")
+            crates = mode in LAYOUT
             if crates and not args.no_lock:
-                refresh_locks(tree, page=(mode == "full"), lockfile_only=True)
-            run(pin_check(tree, mode), tree)
+                refresh_locks(tree, lockfile_only=True, **lock_refresh(mode))
+            for check in pin_checks(tree, mode):
+                run(check, tree)
             if crates and not args.no_lock:
                 check_nested_pins(tree, changes)
             if crates and not args.no_lock:
@@ -740,10 +773,11 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
     for path, text in changes.items():
         path.write_text(text, encoding="utf-8", newline="")
     try:
-        crates = mode in ("full", "cargo")
+        crates = mode in LAYOUT
         if crates and not args.no_lock:
-            refresh_locks(app, page=(mode == "full"))
-        run(pin_check(app, mode), app)
+            refresh_locks(app, **lock_refresh(mode))
+        for check in pin_checks(app, mode):
+            run(check, app)
         if crates and not args.no_lock:
             check_nested_pins(app, changes)
             settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
