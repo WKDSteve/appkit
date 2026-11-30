@@ -180,7 +180,9 @@ pub trait Engine: Send + Sync {
 /// `PATH`, the system root and the temp and home variables are what any
 /// program needs. The three engine switches are set from the hub's own
 /// settings, never copied from whatever the environment holds; every other
-/// switch of the engine beyond them (trust, marker docs, files) is left out on purpose.
+/// switch of the engine beyond them (trust, marker docs, files) is left out on purpose, unless the app passes it by
+/// name ([`Env::pass`]: a variable the engine reads that the app knows of, a list a person may change). A passed name
+/// never stands in for one of the engine switches: those come from the settings alone.
 #[must_use]
 pub fn child_env(env: &Env, engine: Option<&EngineVars<'_>>) -> Vec<(OsString, OsString)> {
     const PASS: &[&str] = &[
@@ -199,6 +201,24 @@ pub fn child_env(env: &Env, engine: Option<&EngineVars<'_>>) -> Vec<(OsString, O
         .iter()
         .filter_map(|name| env.get(name).map(|v| (OsString::from(name), v.clone())))
         .collect();
+    // the names the app passes on: not again what is there already, never an engine switch
+    let switch = |name: &str| {
+        let upper = name.to_ascii_uppercase();
+        upper == "LIB_NVIM_DIR"
+            || engine.is_some_and(|vars| {
+                upper == vars.dialect.vault_var.to_ascii_uppercase()
+                    || upper == vars.dialect.extra_areas_var.to_ascii_uppercase()
+            })
+    };
+    for name in env.passed() {
+        let taken = PASS.iter().any(|p| p.eq_ignore_ascii_case(name));
+        if !taken
+            && !switch(name)
+            && let Some(value) = env.get(name)
+        {
+            out.push((OsString::from(name), value.clone()));
+        }
+    }
     if let Some(vars) = engine {
         out.push((OsString::from(vars.dialect.vault_var), vars.vault.into()));
         if let Some(lib) = vars.lib_dir {
@@ -362,6 +382,61 @@ mod dialect_tests {
         // Nothing of the environment's own switches is passed on, whatever the app calls them.
         assert!(!got.iter().any(|(k, _)| k == "TASKS_VAULT"));
         assert!(!got.iter().any(|(_, v)| v.starts_with("/not/this")));
+    }
+
+    #[test]
+    fn the_child_gets_the_names_the_app_passes_on_but_never_in_place_of_a_switch() {
+        let env = Env::from_pairs([
+            ("PATH", "/bin"),
+            ("TASKS_RULES", "/the/rules"),
+            ("UNSET_HERE", ""),
+            ("RULES_VAULT", "/not/the/vault"),
+            ("LIB_NVIM_DIR", "/not/the/lib"),
+            ("SECRET", "kept"),
+        ])
+        .pass([
+            "TASKS_RULES",
+            "UNSET_HERE",
+            "rules_vault",
+            "LIB_NVIM_DIR",
+            "PATH",
+            "GONE",
+        ]);
+        let vars = EngineVars {
+            dialect: RULES,
+            vault: std::path::Path::new("/the/vault"),
+            lib_dir: Some(std::path::Path::new("/the/lib")),
+            extra_areas: &[],
+        };
+        let got: Vec<(String, String)> = child_env(&env, Some(&vars))
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        assert!(got.contains(&("TASKS_RULES".to_owned(), "/the/rules".to_owned())));
+        // the switches come from the settings, once, whatever the list says
+        assert_eq!(
+            got.iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case("RULES_VAULT"))
+                .collect::<Vec<_>>(),
+            [&("RULES_VAULT".to_owned(), "/the/vault".to_owned())]
+        );
+        assert_eq!(
+            got.iter()
+                .filter(|(k, _)| k == "LIB_NVIM_DIR")
+                .map(|(_, v)| v.as_str())
+                .collect::<Vec<_>>(),
+            ["/the/lib"]
+        );
+        assert_eq!(got.iter().filter(|(k, _)| k == "PATH").count(), 1);
+        // an unset variable and one not on the list are not passed
+        assert!(!got
+            .iter()
+            .any(|(k, _)| k == "UNSET_HERE" || k == "GONE" || k == "SECRET"));
     }
 
     #[test]
