@@ -84,6 +84,39 @@ describe('references of the app', () => {
     expect(safeRefHref('#' + 'a'.repeat(5000))).toBeNull();
   });
 
+  it('asks a link address as a person reads it: letters beyond ASCII and blanks decoded', () => {
+    const asked: string[] = [];
+    const record = (raw: string, where: RefWhere) => {
+      if (where === 'link') asked.push(raw);
+      return raw === 'Übersicht.md' || raw === 'a b.md' ? { kind: 'report', href: '#r' } : null;
+    };
+    expect(para('[x](Übersicht.md)', { refs: record })[0]).toMatchObject({ t: 'ref', href: '#r' });
+    expect(para('[x](a%20b.md)', { refs: record })[0]).toMatchObject({ t: 'ref', href: '#r' });
+    expect(para('[x](<a b.md>)', { refs: record })[0]).toMatchObject({ t: 'ref', href: '#r' });
+    expect(asked).toEqual(['Übersicht.md', 'a b.md', 'a b.md']);
+  });
+
+  it('parts a list or an option into words: each known id of it is a ref, nothing of the text is lost', () => {
+    const tree = para('blocked_by=[ALL/form-x,ABC-12]; done');
+    expect(tree).toEqual([
+      { t: 'text', text: 'blocked_by=[' },
+      { t: 'ref', kind: 'task', href: '#task=ALL/form-x', children: [{ t: 'text', text: 'ALL/form-x' }] },
+      { t: 'text', text: ',' },
+      { t: 'ref', kind: 'rule', href: '#view=reports&rule=ABC-12', children: [{ t: 'text', text: 'ABC-12' }] },
+      { t: 'text', text: ']; done' },
+    ]);
+  });
+
+  it('makes the known words of a code span refs and keeps the rest as code', () => {
+    expect(para('run `tasks done ALL/form-x --commits=ABC-12`')).toEqual([
+      { t: 'text', text: 'run ' },
+      { t: 'code', text: 'tasks done ' },
+      { t: 'ref', kind: 'task', href: '#task=ALL/form-x', children: [{ t: 'code', text: 'ALL/form-x' }] },
+      { t: 'code', text: ' --commits=' },
+      { t: 'ref', kind: 'rule', href: '#view=reports&rule=ABC-12', children: [{ t: 'code', text: 'ABC-12' }] },
+    ]);
+  });
+
   it('changes nothing without refs, and nothing for what the app does not know', () => {
     const source = 'see `ALL/form-x` and ABC-12 and [r](../x.md)';
     const plain = parseMarkdown(source);

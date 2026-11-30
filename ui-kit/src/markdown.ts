@@ -119,6 +119,15 @@ export function safeRefHref(href: unknown): string | null {
   return typeof href === 'string' && href.length <= MAX_REF_HREF && FRAGMENT.test(href) ? href : null;
 }
 
+/** A link address as a person reads it (percent escapes decoded); the address itself when it cannot be decoded. */
+function linkText(href: string): string {
+  try {
+    return md.normalizeLinkText(href);
+  } catch {
+    return href;
+  }
+}
+
 /** The app's target for `raw`, checked: `null` when there is none or its route is no fragment. */
 function refOf(ctx: Ctx, raw: string, where: RefWhere): RefTarget | null {
   if (!ctx.refs || ctx.inLink || raw === '') return null;
@@ -257,25 +266,44 @@ const TRAIL = /[)\]}>"'“”‘’«».,;:!?]+$/;
  * `ALL/xy` is none.
  */
 function textWithRefs(text: string, ctx: Ctx): Inline[] {
-  if (!ctx.refs || ctx.inLink) return [{ t: 'text', text }];
+  return withRefs(text, ctx, 'text');
+}
+
+/** What parts a text into words: blanks, and the `,` `;` `=` of a list or an option (`--commits=a@1,b@2`). */
+const SEPARATOR = /([\s,;=]+)/;
+
+/**
+ * A text or a code span with the references in it, word by word (`SEPARATOR`). A code span the app knows as a whole is
+ * one reference; else each known word of it is, and the rest stays code (`tasks done ALL/x` → code, ref, nothing lost).
+ */
+function withRefs(text: string, ctx: Ctx, where: 'text' | 'code'): Inline[] {
+  const piece = (s: string): Inline => (where === 'code' ? { t: 'code', text: s } : { t: 'text', text: s });
+  if (!ctx.refs || ctx.inLink) return [piece(text)];
+  if (where === 'code') {
+    const whole = refOf(ctx, text, 'code');
+    if (whole !== null) return [{ t: 'ref', kind: whole.kind, href: whole.href, children: [piece(text)] }];
+  }
   const out: Inline[] = [];
   let plain = '';
-  for (const part of text.split(/(\s+)/)) {
+  for (const part of text.split(SEPARATOR)) {
     const lead = LEAD.exec(part)?.[0] ?? '';
     const rest = part.slice(lead.length);
     const trail = TRAIL.exec(rest)?.[0] ?? '';
     const word = rest.slice(0, rest.length - trail.length);
-    const target = word === '' || /\s/.test(part) ? null : refOf(ctx, word, 'text');
+    const separator = part === '' || new RegExp(`^${SEPARATOR.source}$`).test(part);
+    // a code span that is one word was asked as a whole above
+    const asked = where === 'code' && word === text;
+    const target = word === '' || separator || asked ? null : refOf(ctx, word, where);
     if (target === null) {
       plain += part;
       continue;
     }
     plain += lead;
-    if (plain !== '') out.push({ t: 'text', text: plain });
-    out.push({ t: 'ref', kind: target.kind, href: target.href, children: [{ t: 'text', text: word }] });
+    if (plain !== '') out.push(piece(plain));
+    out.push({ t: 'ref', kind: target.kind, href: target.href, children: [piece(word)] });
     plain = trail;
   }
-  if (plain !== '') out.push({ t: 'text', text: plain });
+  if (plain !== '') out.push(piece(plain));
   return out;
 }
 
@@ -297,13 +325,10 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, ctx: 
       case 'hardbreak':
         out.push({ t: 'br' });
         break;
-      case 'code_inline': {
-        // a code span keeps its look and only becomes clickable
-        const code: Inline = { t: 'code', text: tok.content };
-        const target = refOf(ctx, tok.content, 'code');
-        out.push(target === null ? code : { t: 'ref', kind: target.kind, href: target.href, children: [code] });
+      case 'code_inline':
+        // a code span keeps its look and only becomes clickable, as a whole or word by word
+        out.push(...withRefs(tok.content, ctx, 'code'));
         break;
-      }
       case 'em_open':
         out.push({ t: 'em', children: readInline(tokens, c, 'em_close', ctx) });
         break;
@@ -315,8 +340,9 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, ctx: 
         break;
       case 'link_open': {
         const href = tok.attrs?.find(([k]) => k === 'href')?.[1] ?? '';
-        // the address as written is asked first: a relative link to another document of the app is its reference
-        const target = refOf(ctx, href, 'link');
+        // the address is asked first, as a person reads it: markdown-it keeps it percent-encoded (`%C3%9C`, `%20`),
+        // the app's table names the file as it is (`Ü`, a blank); a relative link to another document is its reference
+        const target = refOf(ctx, linkText(href), 'link');
         const children = readInline(tokens, c, 'link_close', { ...ctx, inLink: true });
         if (target !== null) {
           out.push({ t: 'ref', kind: target.kind, href: target.href, children });
