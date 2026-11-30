@@ -126,8 +126,13 @@ describe('APG menu pattern: context menu', () => {
   it('Tab closes the menu and is not taken (the focus moves on in the page, no trap)', async () => {
     await openByKey();
     const e = key('Tab');
+    // The browser moves the focus after the key's handlers: by then it must stand on the trigger, so that Tab goes on
+    // from there. The menu's own entry is gone with the menu, and a focus on it would fall to the body first (seen in
+    // Chrome: Tab out of the menu of a row left the focus on the body).
+    expect(document.activeElement).toBe(document.getElementById('card'));
     await settle();
     expect(e.defaultPrevented).toBe(false);
     expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(document.getElementById('card'));
   });
 });

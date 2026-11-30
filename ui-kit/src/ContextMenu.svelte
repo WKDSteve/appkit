@@ -151,7 +151,9 @@
       event.preventDefault();
       list[event.key === 'Home' ? 0 : list.length - 1]?.focus();
     } else if (event.key === 'Tab') {
-      close(false);
+      // Not taken: the browser moves the focus after this handler, from wherever it stands then. The entry with the
+      // focus goes with the menu, so the focus is put back on the trigger first, and Tab goes on from there.
+      close(true);
     } else if ([...event.key].length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && event.key !== ' ') {
       // A typed letter goes to the next entry that starts with it (a word, to the one it names).
       clearTimeout(typedTimer);
