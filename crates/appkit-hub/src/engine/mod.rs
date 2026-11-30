@@ -201,22 +201,23 @@ pub fn child_env(env: &Env, engine: Option<&EngineVars<'_>>) -> Vec<(OsString, O
         .iter()
         .filter_map(|name| env.get(name).map(|v| (OsString::from(name), v.clone())))
         .collect();
-    // the names the app passes on: not again what is there already, never an engine switch
-    let switch = |name: &str| {
-        let upper = name.to_ascii_uppercase();
-        upper == "LIB_NVIM_DIR"
-            || engine.is_some_and(|vars| {
-                upper == vars.dialect.vault_var.to_ascii_uppercase()
-                    || upper == vars.dialect.extra_areas_var.to_ascii_uppercase()
-            })
-    };
-    for name in env.passed() {
-        let taken = PASS.iter().any(|p| p.eq_ignore_ascii_case(name));
-        if !taken
-            && !switch(name)
-            && let Some(value) = env.get(name)
-        {
-            out.push((OsString::from(name), value.clone()));
+    // the names the app passes on, to an engine only (a probe of Neovim gets none): not again what is there already,
+    // never a name `valid_pass_name` keeps out, never one of the dialect's own switches (the prefix of its vault
+    // switch, `TASKS_` or `RULES_`: the vault, the extra areas, trust, marker docs, ... come from the settings alone)
+    if let Some(vars) = engine {
+        let vault = vars.dialect.vault_var.to_ascii_uppercase();
+        let prefix = vault.find('_').map_or(vault.as_str(), |at| &vault[..=at]);
+        for name in env.passed() {
+            let upper = name.to_ascii_uppercase();
+            let taken = PASS.iter().any(|p| p.eq_ignore_ascii_case(name));
+            if !taken
+                && crate::env::valid_pass_name(name)
+                && !upper.starts_with(prefix)
+                && upper != vars.dialect.extra_areas_var.to_ascii_uppercase()
+                && let Some(value) = env.get(name)
+            {
+                out.push((OsString::from(name), value.clone()));
+            }
         }
     }
     if let Some(vars) = engine {
@@ -437,6 +438,41 @@ mod dialect_tests {
         assert!(!got
             .iter()
             .any(|(k, _)| k == "UNSET_HERE" || k == "GONE" || k == "SECRET"));
+    }
+
+    #[test]
+    fn no_name_of_the_dialects_switches_and_nothing_without_an_engine_is_passed() {
+        // the env of the app's switches by prefix (RULES_ of the dialect RULES): none of them, whatever the list says
+        let env = Env::from_pairs([
+            ("RULES_TRUST", "1"),
+            ("rules_other", "x"),
+            ("KEPT_ONE", "k"),
+        ])
+        .pass(["RULES_TRUST", "rules_other", "KEPT_ONE"]);
+        let vars = EngineVars {
+            dialect: RULES,
+            vault: std::path::Path::new("/the/vault"),
+            lib_dir: None,
+            extra_areas: &[],
+        };
+        let names: Vec<String> = child_env(&env, Some(&vars))
+            .into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().any(|k| k == "KEPT_ONE"), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case("RULES_TRUST")
+                    || k.eq_ignore_ascii_case("rules_other")),
+            "{names:?}"
+        );
+        // a child that is no engine (the probe of Neovim) gets none of the list: no switch can be told apart there
+        let probe: Vec<String> = child_env(&env, None)
+            .into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert!(!probe.iter().any(|k| k == "KEPT_ONE"), "{probe:?}");
     }
 
     #[test]

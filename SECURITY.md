@@ -255,9 +255,11 @@ An engine (a Neovim script the app names) runs with an empty environment plus a 
 switches the hub sets from its own settings (the vault and the extra areas, under the names of the
 app's dialect, and `LIB_NVIM_DIR`). Besides them an app may pass on variables by name (`Env::pass`: a
 variable its engine reads, such as the rules-vault of tasks.nvim; the app's own list, which a person may change in
-its settings): only names of letters, digits and `_`, at most 32, with the value the hub's environment has; a name
-that is not set is not passed, and a passed name never stands in for one of the switches above. A settings page says
-whether such a variable is set, never its value. The request goes in on stdin as printable ASCII; nothing a person
+its settings): only names of letters, digits and `_`, at most 32, with the value the hub's environment has, and only
+to an engine (a probe of Neovim gets none). A name that is not set is not passed, and never one that changes how Neovim,
+its Lua or git start (`NVIM*`, `VIM*`, `MYVIMRC`, `EXINIT`, `LIB_NVIM_*`, `GIT_*`, `XDG_*`, `LUA_*`) nor one with the
+prefix of the app's own switches (`TASKS_` for tasks.nvim): those come from the settings alone. A settings page says
+whether such a variable is set, never its value; a person with a session can learn that much about any name. The request goes in on stdin as printable ASCII; nothing a person
 typed is put on a command line.
 
 A persistent engine process answers questions as lines (`<id>\t<method>\t<params>`, answered by
