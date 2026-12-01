@@ -10,6 +10,7 @@
 #[cfg(windows)]
 mod acl;
 pub mod authn;
+pub mod check_start;
 pub mod child;
 pub mod classes;
 pub mod code_ref;

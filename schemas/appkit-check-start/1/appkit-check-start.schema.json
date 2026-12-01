@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/WKDSteve/appkit/schemas/appkit-check-start/1/appkit-check-start.schema.json",
+  "title": "appkit-check-start/1",
+  "description": "The one line an app of the kit writes to stdout for `--check-start` (`appkit_core::check_start`): would it start? Answered without a window and without the work of its engine. The program runs, its configuration reads, its embedded assets are there, its engine and the WebView2 runtime are found. It proves no render: no WebView is made, no window shown, no start script and no IPC run (`proves`). Exit 0 every check holds, 1 one does not, 2 wrong usage (then no line). A reader ignores unknown fields and refuses a higher schema.",
+  "type": "object",
+  "required": ["schema", "ok", "version", "proves", "checks"],
+  "properties": {
+    "schema": { "const": "appkit-check-start/1" },
+    "ok": { "description": "Every check holds, and there is at least one.", "type": "boolean" },
+    "version": { "description": "The version of the app.", "type": "string" },
+    "proves": { "description": "What a green answer proves: that no window was made, so nothing about a render.", "const": "no window" },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "ok", "detail"],
+        "properties": {
+          "name": { "description": "What was checked: config, assets, engine, webview2, or a check of the app's own.", "type": "string", "minLength": 1 },
+          "ok": { "type": "boolean" },
+          "detail": { "description": "What was found (a path, a version, how many assets), or why it does not hold.", "type": "string" }
+        }
+      }
+    }
+  }
+}
