@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Run } from './highlight';
   import type { Block, ImageSource, RefInline } from './markdown';
   import { markHidden } from './text';
   import Blocks from './Blocks.svelte';
@@ -9,17 +10,28 @@
   // `images`: the app's way to the files below `assets/` of a text read with `parseMarkdown(…, { assets: true })`;
   // without it every image stays its description.
   // `onref`: what a plain click on a reference of the app does (`parseMarkdown(…, { refs })`, see `Inlines`).
+  // `highlight`: colours the text of a code block by the language of its fence (`highlight` of `appkit-ui/highlight`,
+  // which the app loads when it wants it); without it a code block is plain text.
   let {
     blocks,
     headingBase = 1,
     images,
     onref,
+    highlight,
   }: {
     blocks: Block[];
     headingBase?: number;
     images?: ImageSource;
     onref?: (ref: RefInline, event: MouseEvent) => void;
+    highlight?: (text: string, lang: string) => Run[][];
   } = $props();
+
+  /** The runs of a code block: its lines without the line break that ends the last one. */
+  function codeRuns(text: string, lang: string, colour: (text: string, lang: string) => Run[][]): Run[][] {
+    const lines = colour(text, lang);
+    const last = lines[lines.length - 1];
+    return lines.length > 1 && last !== undefined && last.length === 0 ? lines.slice(0, -1) : lines;
+  }
 
   const heading = (level: number) => Math.min(6, level + headingBase);
 </script>
@@ -35,15 +47,25 @@
   {:else if block.t === 'list'}
     <svelte:element this={block.ordered ? 'ol' : 'ul'} start={block.ordered ? block.start : undefined}>
       {#each block.items as item, j (j)}
-        <li><Blocks blocks={item} {headingBase} {images} {onref} /></li>
+        <li><Blocks blocks={item} {headingBase} {images} {onref} {highlight} /></li>
       {/each}
     </svelte:element>
   {:else if block.t === 'quote'}
-    <blockquote><Blocks blocks={block.children} {headingBase} {images} {onref} /></blockquote>
+    <blockquote><Blocks blocks={block.children} {headingBase} {images} {onref} {highlight} /></blockquote>
   {:else if block.t === 'pre'}
     <!-- A scrolling block is reached with the keyboard. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre tabindex="0" translate="no"><code>{markHidden(block.text)}</code></pre>
+    {#if highlight}
+      {@const lines = codeRuns(block.text, block.lang, highlight)}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <pre tabindex="0" translate="no" data-lang={block.lang || undefined}><code
+          >{#each lines as line, j (j)}{#each line as run, k (k)}{#if run.cls}<span class="tok-{run.cls}"
+                  >{markHidden(run.text)}</span
+                >{:else}{markHidden(run.text)}{/if}{/each}{#if j < lines.length - 1}{'\n'}{/if}{/each}</code
+        ></pre>
+    {:else}
+      <pre tabindex="0" translate="no"><code>{markHidden(block.text)}</code></pre>
+    {/if}
   {:else if block.t === 'hr'}
     <hr />
   {:else if block.t === 'table'}

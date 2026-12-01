@@ -1,6 +1,6 @@
 /* The base rules that come with the tokens: the box model, the page, the focus ring, the headings, the hint popup of
-   `tooltip.ts`, the info button of `Info.svelte`, the screen-reader-only text and the respect for reduced motion. An
-   app loads `tokens.css` first and this file second. */
+   `tooltip.ts`, the info button of `Info.svelte`, the colours of a coloured text (`.tok-*`), the screen-reader-only
+   text and the respect for reduced motion. An app loads `tokens.css` first and this file second. */
 * {
   box-sizing: border-box;
 }
@@ -113,6 +113,43 @@ pre {
 .field-error {
   display: block;
   color: var(--bad);
+}
+/* The runs of a coloured text (`highlight`): `CodeView.svelte` and the code blocks of the markdown reader. */
+.tok-string {
+  color: var(--tok-string);
+}
+.tok-number {
+  color: var(--tok-number);
+}
+.tok-literal {
+  color: var(--tok-literal);
+}
+.tok-key {
+  color: var(--tok-key);
+}
+.tok-keyword {
+  color: var(--tok-keyword);
+}
+.tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+.tok-punct {
+  color: var(--tok-punct);
+}
+.tok-time {
+  color: var(--tok-time);
+}
+.tok-error {
+  color: var(--tok-error);
+  font-weight: 600;
+}
+.tok-warn {
+  color: var(--tok-warn);
+  font-weight: 600;
+}
+.tok-info {
+  color: var(--tok-info);
 }
 .sr-only {
   position: absolute;

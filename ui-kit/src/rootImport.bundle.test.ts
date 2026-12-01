@@ -56,3 +56,23 @@ describe('a root import of appkit-ui', () => {
     expect(parserIn(code)).toBe(false);
   }, 120_000);
 });
+
+// `appkit-ui/highlight` is an entry of its own: an app loads it when it shows a file (`import()`), the reader takes it
+// only as a function the app hands over. Words that only its tokenizers carry (a log level, a keyword of Lua).
+const HIGHLIGHT = kitFile('highlight.ts');
+const BLOCKS = kitFile('Blocks.svelte');
+const highlighterIn = (code: string): boolean => code.includes('CRITICAL') && code.includes('elseif');
+
+describe('the highlighter', () => {
+  it('is in the bundle of an app that imports it (the check can see it)', async () => {
+    const code = await bundle(`import { highlight } from '${HIGHLIGHT}';\nconsole.log(highlight('a', 'log'));\n`);
+    expect(highlighterIn(code)).toBe(true);
+  }, 120_000);
+
+  it('is not in the bundle of an app that takes the root and the reader', async () => {
+    const code = await bundle(
+      `import { signOut } from '${ROOT}';\nimport Blocks from '${BLOCKS}';\nconsole.log(signOut, Blocks);\n`,
+    );
+    expect(highlighterIn(code)).toBe(false);
+  }, 120_000);
+});

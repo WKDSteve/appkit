@@ -71,6 +71,21 @@
   --area-7: light-dark(#b85c00, #f0a050);
   --area-8: light-dark(#b8327f, #f07ab8);
 
+  /* 4c. The colours of the text of a file (`highlight`, `CodeView`): one per class of a run, `--tok-<class>`. Each has
+     a contrast of at least 4.5:1 on --bg, --surface and --surface-2 in both themes (tokens.test.ts). The colour is
+     never the only sign: the text itself says what it is. A palette leaves them as they are. */
+  --tok-string: light-dark(#17692d, #8fd19e);
+  --tok-number: light-dark(#9a4700, #f0a868);
+  --tok-literal: light-dark(#7a3fb8, #c9a2ff);
+  --tok-key: light-dark(#0b5394, #8cc4ff);
+  --tok-keyword: light-dark(#a3215f, #f08cc0);
+  --tok-comment: light-dark(#5a5f66, #a3a8b0);
+  --tok-punct: light-dark(#4a5058, #b4b9c0);
+  --tok-time: light-dark(#00707a, #5fd0d6);
+  --tok-error: light-dark(#a3231f, #ff8a84);
+  --tok-warn: light-dark(#8a5a00, #f0c060);
+  --tok-info: light-dark(#1d5fae, #86b8ff);
+
   /* 5. Depth and marks: the shadow of a popup or menu, the smaller one of a hint, the shade behind a dialog, a
      marked piece of text (a search hit). */
   --shadow: 0 6px 20px rgb(0 0 0 / 0.25);

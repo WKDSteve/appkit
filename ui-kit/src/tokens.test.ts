@@ -3,6 +3,7 @@
 // person with red-green blindness (simulated, Machado et al. 2009, severity 1).
 import { describe, expect, it } from 'vitest';
 import css from './tokens.css?raw';
+import { TOKEN_CLASSES } from './highlight';
 
 type Pair = { light: string; dark: string };
 
@@ -116,6 +117,8 @@ describe('the colours of text', () => {
     ['ok', 4.5],
     ['warn', 4.5],
     ['bad', 4.5],
+    // The runs of a coloured text (`highlight.ts`): one token per class.
+    ...TOKEN_CLASSES.map((cls): [string, number] => [`tok-${cls}`, 4.5]),
   ];
   for (const [name, least] of texts) {
     it(`--${name} has at least ${least}:1 on the page and on both surfaces in both themes`, () => {

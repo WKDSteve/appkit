@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import base from './base.css?raw';
 import docsDialog from './DocsDialog.svelte?raw';
 import palette from './Palette.svelte?raw';
+import { TOKEN_CLASSES } from './highlight';
+import tokens from './tokens.css?raw';
 
 // A field is never smaller than 16 px: the rule for input, select and textarea comes after the one that
 // lets them inherit the size of the text, and it names the three of them.
@@ -49,5 +51,14 @@ describe('base.css: the info button', () => {
     expect(base).toMatch(
       /@media \(pointer: coarse\) \{\s*\.info \{[^}]*min-inline-size:\s*44px;[^}]*min-block-size:\s*44px/,
     );
+  });
+});
+
+describe('base.css: the runs of a coloured text', () => {
+  it('has a rule .tok-<class> with the colour of its token for every class of highlight', () => {
+    for (const cls of TOKEN_CLASSES) {
+      expect(base, cls).toMatch(new RegExp(String.raw`\.tok-${cls} \{[^}]*color: var\(--tok-${cls}\);`));
+      expect(tokens, cls).toMatch(new RegExp(String.raw`--tok-${cls}: light-dark\(`));
+    }
   });
 });
