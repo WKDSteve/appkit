@@ -67,6 +67,24 @@ describe('a reference drawn', () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
+  it('draws an external reference as a link to a new tab that the app is not asked about', () => {
+    const onref = vi.fn();
+    const href = 'https://github.com/octo-org/tasks.nvim/commit/abcdef1';
+    const blocks = parseMarkdown('Landed in tasks.nvim@abcdef1.', {
+      refs: (raw) => (raw === 'tasks.nvim@abcdef1' ? { kind: 'commit', href, external: true } : null),
+    });
+    app = mount(Blocks, { target: document.body, props: { blocks, onref } });
+    flushSync();
+    const a = document.querySelector<HTMLAnchorElement>('a[data-ref-kind="commit"]')!;
+    expect(a.getAttribute('href')).toBe(href);
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener noreferrer nofollow');
+    expect(a.textContent).toBe('tasks.nvim@abcdef1');
+    const event = click(a);
+    expect(onref).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('has nothing axe finds, in the light and the dark theme', async () => {
     show(() => {});
     for (const theme of ['light', 'dark'] as const) {

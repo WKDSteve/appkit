@@ -26,8 +26,10 @@ export interface RefInline {
   t: 'ref';
   /** The app's word for what it leads to (`task`, `rule`, `report`, …); the kit only hands it on. */
   kind: string;
-  /** A route of the app: a fragment `#…`, nothing else. */
+  /** A route of the app: a fragment `#…`; with `external`, an `https://` address outside the app (a new tab). */
   href: string;
+  /** The app asked for an address outside it (`RefTarget.external`): drawn as a link to a new tab, no `onref`. */
+  external?: true;
   children: Inline[];
 }
 
@@ -38,6 +40,11 @@ export type RefWhere = 'text' | 'code' | 'link';
 export interface RefTarget {
   kind: string;
   href: string;
+  /**
+   * The target is an address outside the app (a commit on its forge): `href` must then be an absolute `https://`
+   * address without user or password, else the reference is dropped. Without it, `href` must be a fragment.
+   */
+  external?: boolean;
 }
 
 /** How a text is read. */
@@ -52,7 +59,8 @@ export interface ParseOptions {
    * The references of the app: asked for each code span (`code`), each address of a link (`link`, the raw address,
    * before it is checked) and each word of the text (`text`: a run without blanks, without the brackets, quotes and
    * signs of a sentence around it). A target whose `href` is no fragment (`#…`) is dropped: the reader never makes a
-   * way out of the app. Text inside a link is not asked.
+   * way out of the app on its own; only a target marked `external` may name an `https://` address. Text inside a link
+   * is not asked.
    */
   refs?: (raw: string, where: RefWhere) => RefTarget | null;
 }
@@ -128,13 +136,33 @@ function linkText(href: string): string {
   }
 }
 
-/** The app's target for `raw`, checked: `null` when there is none or its route is no fragment. */
-function refOf(ctx: Ctx, raw: string, where: RefWhere): RefTarget | null {
+/**
+ * The address of an external reference when the reader takes it: absolute `https://` with a host, no user or
+ * password, at most 2048 signs, no blank or control sign; else `null`. Returned as written (the app built it).
+ */
+export function safeExternalRefHref(href: unknown): string | null {
+  if (typeof href !== 'string' || href.length > MAX_REF_HREF || !/^https:\/\/[^\s\u0000-\u001f\u007f]+$/.test(href)) {
+    return null;
+  }
+  try {
+    const url = new URL(href);
+    return url.hostname !== '' && url.username === '' && url.password === '' ? href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The app's target for `raw`, checked: `null` when there is none or its route is no fragment (no https address). */
+function refOf(ctx: Ctx, raw: string, where: RefWhere): RefInline | null {
   if (!ctx.refs || ctx.inLink || raw === '') return null;
   const target = ctx.refs(raw, where);
   if (!target || typeof target.kind !== 'string') return null;
+  if (target.external === true) {
+    const href = safeExternalRefHref(target.href);
+    return href === null ? null : { t: 'ref', kind: target.kind, href, external: true, children: [] };
+  }
   const href = safeRefHref(target.href);
-  return href === null ? null : { kind: target.kind, href };
+  return href === null ? null : { t: 'ref', kind: target.kind, href, children: [] };
 }
 
 /** Read Markdown into blocks. Text over the limit is one preformatted block. */
@@ -281,7 +309,7 @@ function withRefs(text: string, ctx: Ctx, where: 'text' | 'code'): Inline[] {
   if (!ctx.refs || ctx.inLink) return [piece(text)];
   if (where === 'code') {
     const whole = refOf(ctx, text, 'code');
-    if (whole !== null) return [{ t: 'ref', kind: whole.kind, href: whole.href, children: [piece(text)] }];
+    if (whole !== null) return [{ ...whole, children: [piece(text)] }];
   }
   const out: Inline[] = [];
   let plain = '';
@@ -300,7 +328,7 @@ function withRefs(text: string, ctx: Ctx, where: 'text' | 'code'): Inline[] {
     }
     plain += lead;
     if (plain !== '') out.push(piece(plain));
-    out.push({ t: 'ref', kind: target.kind, href: target.href, children: [piece(word)] });
+    out.push({ ...target, children: [piece(word)] });
     plain = trail;
   }
   if (plain !== '') out.push(piece(plain));
@@ -345,7 +373,7 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, ctx: 
         const target = refOf(ctx, linkText(href), 'link');
         const children = readInline(tokens, c, 'link_close', { ...ctx, inLink: true });
         if (target !== null) {
-          out.push({ t: 'ref', kind: target.kind, href: target.href, children });
+          out.push({ ...target, children });
           break;
         }
         const safe = safeHref(href);

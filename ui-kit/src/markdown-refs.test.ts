@@ -2,7 +2,7 @@
 // become a `ref` with the app's route; only whole words; a route that is no fragment is dropped; without `refs` the tree
 // is what it was.
 import { describe, expect, it } from 'vitest';
-import { parseMarkdown, safeRefHref, type Block, type Inline, type RefWhere } from './markdown';
+import { parseMarkdown, safeExternalRefHref, safeRefHref, type Block, type Inline, type RefWhere } from './markdown';
 
 const KNOWN: Record<string, string> = {
   'ALL/form-x': '#task=ALL/form-x',
@@ -123,5 +123,55 @@ describe('references of the app', () => {
     expect(parseMarkdown(source, {})).toEqual(plain);
     expect(parseMarkdown(source, { refs: () => null })).toEqual(plain);
     expect(JSON.stringify(plain)).not.toContain('"ref"');
+  });
+});
+
+describe('references outside the app', () => {
+  const commit = 'https://github.com/octo-org/tasks.nvim/commit/abcdef1';
+  const external = (href: string) => () => ({ kind: 'commit', href, external: true });
+
+  it('keeps an https address the app marks external, as a word, a code span and a link', () => {
+    const word = (raw: string) => (raw === 'tasks.nvim@abcdef1' ? external(commit)() : null);
+    expect(para('Landed in tasks.nvim@abcdef1.', { refs: word })).toEqual([
+      { t: 'text', text: 'Landed in ' },
+      { t: 'ref', kind: 'commit', href: commit, external: true, children: [{ t: 'text', text: 'tasks.nvim@abcdef1' }] },
+      { t: 'text', text: '.' },
+    ]);
+    expect(para('`tasks.nvim@abcdef1`', { refs: external(commit) })).toEqual([
+      { t: 'ref', kind: 'commit', href: commit, external: true, children: [{ t: 'code', text: 'tasks.nvim@abcdef1' }] },
+    ]);
+    const link = (_raw: string, where: RefWhere) => (where === 'link' ? external(commit)() : null);
+    expect(para('[it](x)', { refs: link })).toEqual([
+      { t: 'ref', kind: 'commit', href: commit, external: true, children: [{ t: 'text', text: 'it' }] },
+    ]);
+  });
+
+  it('drops an external target that is no https address of a host, or carries a user', () => {
+    for (const href of [
+      'http://github.com/x',
+      'javascript:alert(1)',
+      '#task=ALL/x',
+      '//github.com/x',
+      'https://',
+      'https://user:pw@github.com/x',
+      'https://user@github.com/x',
+      'https://github.com/a b',
+      'https://github.com/a' + String.fromCharCode(0),
+      'https://' + 'a'.repeat(3000),
+      '',
+    ]) {
+      expect(para('`ABC-12`', { refs: external(href) }), href).toEqual([{ t: 'code', text: 'ABC-12' }]);
+      expect(safeExternalRefHref(href), href).toBeNull();
+    }
+    expect(safeExternalRefHref(commit)).toBe(commit);
+  });
+
+  it('never takes an address outside the app that is not marked external', () => {
+    expect(para('`ABC-12`', { refs: () => ({ kind: 'commit', href: commit }) })).toEqual([
+      { t: 'code', text: 'ABC-12' },
+    ]);
+    expect(para('`ABC-12`', { refs: () => ({ kind: 'rule', href: '#rule=ABC-12', external: false }) })).toEqual([
+      { t: 'ref', kind: 'rule', href: '#rule=ABC-12', children: [{ t: 'code', text: 'ABC-12' }] },
+    ]);
   });
 });

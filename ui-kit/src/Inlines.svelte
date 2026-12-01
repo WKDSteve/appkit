@@ -45,9 +45,16 @@
     <del><Inlines items={item.children} {images} {inLink} {onref} /></del>
   {:else if item.t === 'ref'}
     {@const ref = item}
-    <a href={ref.href} class="ref" data-ref-kind={ref.kind} onclick={(e) => clickRef(ref, e)}
-      ><Inlines items={ref.children} {images} inLink={true} /></a
-    >
+    {#if ref.external}
+      <!-- an address outside the app: the browser opens it in a new tab, the app is not asked -->
+      <a href={ref.href} class="ref" data-ref-kind={ref.kind} target="_blank" rel="noopener noreferrer nofollow"
+        ><Inlines items={ref.children} {images} inLink={true} /></a
+      >
+    {:else}
+      <a href={ref.href} class="ref" data-ref-kind={ref.kind} onclick={(e) => clickRef(ref, e)}
+        ><Inlines items={ref.children} {images} inLink={true} /></a
+      >
+    {/if}
   {:else if item.t === 'link'}
     {#if item.href}
       <a href={item.href} rel="noopener noreferrer nofollow" target="_blank"
