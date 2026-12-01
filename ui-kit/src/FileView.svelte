@@ -4,7 +4,9 @@
   // HTML only as a link into a new tab (never inside the page: they could run script or ask for more than the page
   // may), and the rest as its name with "show in folder" when the app can do that. The module reads no file: the app
   // hands over the text (`text`, the first `limit` bytes; `truncated` when there is more) or a URL (`url`, for a
-  // picture, a PDF or an HTML file). A URL that is not http(s), blob: or a picture's data: is not used.
+  // picture, a PDF or an HTML file). A URL that is not http(s), blob: or a picture's data: is not used. The URL of a
+  // PDF or an HTML file is the app's to make safe: a document that cannot run script in the page's origin (a `blob:` of
+  // a PDF, an HTML text that starts with a CSP that allows no script, or a route that answers with a CSP `sandbox`).
   import type { Snippet } from 'svelte';
   import CodeView from './CodeView.svelte';
   import CsvTable from './CsvTable.svelte';
@@ -74,7 +76,14 @@
       <CsvTable
         {text}
         sep={kind.ext === 'tsv' ? '\t' : ','}
-        labels={{ name: base, raw: labels.raw, table: labels.table, hint: labels.tableHint, moreRows: labels.moreRows }}
+        labels={{
+          name: base,
+          raw: labels.raw,
+          table: labels.table,
+          hint: labels.tableHint,
+          moreRows: labels.moreRows,
+          moreColumns: labels.moreColumns,
+        }}
       />
     {:else}
       <CodeView {text} lang={kind.lang} {lineNumbers} label={base} />

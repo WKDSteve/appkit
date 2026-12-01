@@ -179,6 +179,43 @@ describe('highlight: the classes', () => {
     expect(clsOf(l, 2, 'debug')).toBe('comment');
   });
 
+  it('log: a dotted key, and a level before a full stop', () => {
+    const l = highlight('app.db-pool=3 ERROR. done', 'log');
+    expect(clsOf(l, 0, 'app.db-pool')).toBe('key');
+    expect(clsOf(l, 0, 'ERROR')).toBe('error');
+  });
+
+  it('toml: a # or a """ inside a one-line string hides no multi-line string', () => {
+    const hash = highlight('a = ["#", """x\ny"""]\nk = 1', 'toml');
+    expect(pairs(hash[1] as Run[])[0]).toEqual(['y"""', 'string']);
+    expect(clsOf(hash, 2, 'k')).toBe('key');
+    const quotes = highlight('a = [\'"""\', """x\ny"""]\nk = 1', 'toml');
+    expect(pairs(quotes[1] as Run[])[0]).toEqual(['y"""', 'string']);
+    expect(clsOf(quotes, 2, 'k')).toBe('key');
+  });
+
+  it('ini: a """ in a ; comment opens nothing', () => {
+    const l = highlight('; ex """\nkey = value', 'ini');
+    expect(clsOf(l, 0, '; ex """')).toBe('comment');
+    expect(clsOf(l, 1, 'key')).toBe('key');
+  });
+
+  it('yaml: a | in a comment opens no block', () => {
+    const l = highlight('# see: |\nkey: 1', 'yaml');
+    expect(clsOf(l, 1, 'key')).toBe('key');
+    const after = highlight('a: b # c: |\n  key: 1', 'yaml');
+    expect(clsOf(after, 1, 'key')).toBe('key');
+  });
+
+  it('an escaped U+2028, U+2029 or lone CR stays inside its string', () => {
+    for (const sep of ['\u2028', '\u2029', '\r']) {
+      const lua = highlight(`x = "\\${sep}[[" y\nz = 1`, 'lua');
+      expect(clsOf(lua, 1, '1'), JSON.stringify(sep)).toBe('number');
+      const json = highlight(`{"a\\${sep}b": 1}`, 'json');
+      expect(json[0]?.[1]?.cls, JSON.stringify(sep)).toBe('key');
+    }
+  });
+
   it('log: a level word in small letters in running text is no level', () => {
     const l = highlight('an error happened', 'log');
     expect(clsOf(l, 0, 'error')).toBe('missing');
@@ -237,6 +274,12 @@ describe('highlight: long lines take linear time', () => {
     ['lua', `"${'a'.repeat(N)}`],
     ['csv', '"'.repeat(N)],
     ['log', 'a'.repeat(N)],
+    // Dotted words without `=`: a lookahead for `=` would scan the rest of the run from every word in it.
+    ['log', 'a.'.repeat(N / 2)],
+    ['log', 'a-b '.repeat(N / 4)],
+    // Many multi-line strings on one line: the search for the next one starts where the last one ended.
+    ['toml', '"""a"""'.repeat(N / 7)],
+    ['ini', `k = ${"'''a''' ".repeat(N / 8)}`],
   ];
   for (const [lang, line] of cases) {
     it(`${lang}: ${JSON.stringify(line.slice(0, 6))}... (${line.length} characters)`, () => {

@@ -113,6 +113,7 @@ export const kitTexts = {
     'kit.file.table': 'Table',
     'kit.file.hint.table': 'Switches between the table and the text of the file as it is',
     'kit.file.more_rows': 'Only the first {n} rows are shown.',
+    'kit.file.more_columns': 'Only the first {n} columns are shown.',
   },
   de: {
     'kit.ago.seconds': '{n} s',
@@ -155,6 +156,7 @@ export const kitTexts = {
     'kit.file.table': 'Tabelle',
     'kit.file.hint.table': 'Wechselt zwischen der Tabelle und dem Text der Datei, wie er ist',
     'kit.file.more_rows': 'Nur die ersten {n} Zeilen werden gezeigt.',
+    'kit.file.more_columns': 'Nur die ersten {n} Spalten werden gezeigt.',
   },
 } as const satisfies Record<string, Dictionary>;
 

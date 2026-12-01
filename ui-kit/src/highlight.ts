@@ -167,8 +167,9 @@ function scan(line: string, rules: readonly Rule[], out: Run[], from = 0): void 
 }
 
 const SPACE = rule(/\s+/y, undefined);
-const DQ_STRING = /"(?:[^"\\]|\\.)*(?:"|\\?$)/y;
-const SQ_STRING = /'(?:[^'\\]|\\.)*(?:'|\\?$)/y;
+// `[^]`, not `.`: an escape may stand before any character a line can hold (U+2028, U+2029, a lone CR).
+const DQ_STRING = /"(?:[^"\\]|\\[^])*(?:"|\\?$)/y;
+const SQ_STRING = /'(?:[^'\\]|\\[^])*(?:'|\\?$)/y;
 
 // ---------------------------------------------------------------------------------------------------------------
 // JSON (also JSON with comments, and JSON lines).
@@ -176,7 +177,7 @@ const SQ_STRING = /'(?:[^'\\]|\\.)*(?:'|\\?$)/y;
 const JSON_RULES: readonly Rule[] = [
   SPACE,
   rule(/\/\/.*/y, 'comment'),
-  rule(/"(?:[^"\\]|\\.)*"(?=\s*:)/y, 'key'),
+  rule(/"(?:[^"\\]|\\[^])*"(?=\s*:)/y, 'key'),
   rule(DQ_STRING, 'string'),
   rule(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/y, 'number'),
   rule(/(?:true|false|null)\b/y, 'literal'),
@@ -272,7 +273,7 @@ function yaml(line: string, state: State, out: Run[]): State {
     rule(/(?:---|\.\.\.)(?=\s|$)/y, 'punct', (_l, i) => i === 0),
     // The lazy part stops at the first `:` and looks one character on: linear in the line. Spaces before the colon
     // belong to the key.
-    rule(/(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#:"'[\]{},][^#:]*?)(?=:(?:\s|$))/y, 'key', (_l, i) => i === keyAt),
+    rule(/(?:"(?:[^"\\]|\\[^])*"|'(?:[^']|'')*'|[^\s#:"'[\]{},][^#:]*?)(?=:(?:\s|$))/y, 'key', (_l, i) => i === keyAt),
     rule(DQ_STRING, 'string'),
     rule(/'(?:[^']|'')*(?:'|$)/y, 'string'),
     rule(/[&*][^\s,[\]{}]+/y, 'keyword'),
@@ -284,8 +285,15 @@ function yaml(line: string, state: State, out: Run[]): State {
       YAML_LITERAL.test(m) ? 'literal' : YAML_NUMBER.test(m) ? 'number' : undefined,
     ),
   ];
+  const start = out.length;
   scan(line, rules, out);
-  return YAML_BLOCK_START.test(line) ? { block: indent } : {};
+  // A `|` or `>` in a comment opens no block: the test sees the line without its comment.
+  const code = out
+    .slice(start)
+    .filter((r) => r.cls !== 'comment')
+    .map((r) => r.text)
+    .join('');
+  return YAML_BLOCK_START.test(code) ? { block: indent } : {};
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -353,7 +361,7 @@ function toml(ini: boolean) {
     }
     // A multi-line string that opens on this line and does not close on it.
     for (;;) {
-      const open = firstOpen(line, i);
+      const open = multiOpen(line, i, ini);
       if (open === undefined) break;
       scanSegment(line, i, open.at, rules, out);
       const close = line.indexOf(open.quote, open.at + 3);
@@ -369,37 +377,27 @@ function toml(ini: boolean) {
   };
 }
 
-/** The next `"""` or `'''` at or after `from` that is not inside a comment, or undefined. */
-function firstOpen(line: string, from: number): { at: number; quote: '"""' | "'''" } | undefined {
-  const d = line.indexOf('"""', from);
-  const s = line.indexOf("'''", from);
-  const hash = line.indexOf('#', from);
-  const candidates = [
-    { at: d, quote: '"""' as const },
-    { at: s, quote: "'''" as const },
-  ].filter((c) => c.at >= 0 && (hash < 0 || c.at < hash) && !insideString(line, from, c.at));
-  candidates.sort((a, b) => a.at - b.at);
-  return candidates[0];
-}
+const TOML_LITERAL = /'[^']*(?:'|$)/y;
 
-/** True when `at` lies inside a one-line string that starts at or after `from`. */
-function insideString(line: string, from: number, at: number): boolean {
+/**
+ * The next `"""` or `'''` at or after `from` that opens a string: one pass over the line, past the one-line strings, and
+ * none after the start of a comment (`#`, and `;` in INI). Undefined when there is none.
+ */
+function multiOpen(line: string, from: number, ini: boolean): { at: number; quote: '"""' | "'''" } | undefined {
   let i = from;
-  while (i < at) {
+  while (i < line.length) {
     const c = line[i];
+    if (c === '#' || (ini && c === ';')) return undefined;
     if (c === '"' || c === "'") {
-      if (line.startsWith(c.repeat(3), i)) return false;
-      const re = c === '"' ? DQ_STRING : /'[^']*(?:'|$)/y;
+      if (line.startsWith(c.repeat(3), i)) return { at: i, quote: c === '"' ? '"""' : "'''" };
+      const re = c === '"' ? DQ_STRING : TOML_LITERAL;
       re.lastIndex = i;
-      const m = re.exec(line);
-      const end = i + (m?.[0].length ?? 1);
-      if (end > at) return true;
-      i = end;
+      i += re.exec(line)?.[0].length ?? 1;
     } else {
       i += 1;
     }
   }
-  return false;
+  return undefined;
 }
 
 /** Scan only `line[from, to)`. */
@@ -546,8 +544,11 @@ const LOG_RULES: readonly Rule[] = [
     'time',
   ),
   rule(DQ_STRING, 'string'),
-  rule(/[A-Za-z_][\w.-]*(?==)/y, 'key'),
-  rule(/[A-Za-z_]\w*/y, logLevel),
+  // One pass over a word: a key when `=` follows it, else perhaps a level (a lookahead in the expression would scan a
+  // dotted run again from every word in it).
+  rule(/[A-Za-z_]\w*(?:[.-]\w+)*/y, (m, line, start, end) =>
+    line[end] === '=' ? 'key' : logLevel(m, line, start, end),
+  ),
   rule(/\d+(?:\.\d+)?/y, 'number', (l, i) => !/\w/.test(l[i - 1] ?? '')),
   rule(/[[\](){}=:,|]/y, 'punct'),
 ];

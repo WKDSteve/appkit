@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { fileKind, fileViewLabels, languageForPath, parseDelimited, safeFileUrl } from './files';
+import {
+  fileKind,
+  fileViewLabels,
+  isNumberCell,
+  languageForPath,
+  MAX_TABLE_CELLS,
+  MAX_TABLE_COLUMNS,
+  parseDelimited,
+  safeFileUrl,
+} from './files';
 import { kitTexts, lookup } from './i18n';
 
 describe('fileKind', () => {
@@ -86,6 +95,42 @@ describe('parseDelimited', () => {
   it('an empty text has no rows', () => {
     expect(parseDelimited('', ',').rows).toEqual([]);
   });
+
+  it('reads at most maxColumns fields of a row and says that a row had more', () => {
+    const r = parseDelimited('a,b,c\n1,2\n', ',', 10, 2);
+    expect(r.rows).toEqual([
+      ['a', 'b'],
+      ['1', '2'],
+    ]);
+    expect(r.columnsTruncated).toBe(true);
+    expect(parseDelimited('a,b\n', ',', 10, 2).columnsTruncated).toBe(false);
+  });
+
+  it('stops after maxCells cells, so a wide first row cannot make a huge table', () => {
+    const wide = `${','.repeat(250_000)}\n${'x\n'.repeat(5000)}`;
+    const r = parseDelimited(wide, ',');
+    expect(r.rows[0]).toHaveLength(MAX_TABLE_COLUMNS);
+    expect(r.columnsTruncated).toBe(true);
+    const cells = r.rows.reduce((n, row) => n + row.length, 0);
+    expect(cells).toBeLessThanOrEqual(MAX_TABLE_CELLS);
+    const tall = parseDelimited('a,b,c,d,e\n'.repeat(30_000), ',', 50_000, 100, 1000);
+    expect(tall.rows).toHaveLength(200);
+    expect(tall.truncated).toBe(true);
+  });
+});
+
+describe('isNumberCell', () => {
+  it.each(['1', ' -2.5 ', '3,5', '.5', '1e3', '12 %', '7%'])('%s is a number', (cell) => {
+    expect(isNumberCell(cell)).toBe(true);
+  });
+  it.each(['', 'x', '1 2', '1x', '%', '1.2.3'])('%s is none', (cell) => {
+    expect(isNumberCell(cell)).toBe(false);
+  });
+  it('takes linear time on a long cell of spaces', () => {
+    const start = performance.now();
+    expect(isNumberCell(`1${' '.repeat(200_000)}x`)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe('safeFileUrl', () => {
@@ -99,6 +144,12 @@ describe('safeFileUrl', () => {
     expect(safeFileUrl('data:image/png;base64,AAAA', 'image')).toBe('data:image/png;base64,AAAA');
     expect(safeFileUrl('data:image/png;base64,AAAA', 'pdf')).toBeUndefined();
     expect(safeFileUrl('data:text/html,<b>x</b>', 'image')).toBeUndefined();
+  });
+
+  it('refuses an address of another host without a scheme', () => {
+    for (const url of ['//evil.example/x.png', ' //evil.example/x.png', '/\\evil.example/x.png', '\\\\evil\\share\\x.png']) {
+      expect(safeFileUrl(url, 'image'), url).toBeUndefined();
+    }
   });
 
   it('refuses javascript: and other schemes', () => {

@@ -156,24 +156,34 @@ export const MAX_TABLE_ROWS = 5000;
 
 /**
  * The rows of a CSV (`,`) or TSV (`\t`) text: a field in `"` may hold the separator, a line break and `""` (a quote).
- * A final line break adds no row. At most `maxRows` rows; `truncated` says that there were more.
+ * A final line break adds no row. At most `maxRows` rows and `maxCells` cells (`truncated` says that there were
+ * more), at most `maxColumns` fields of a row (`columnsTruncated` says that a row had more).
  */
 export function parseDelimited(
   text: string,
   sep: ',' | '\t',
   maxRows = MAX_TABLE_ROWS,
-): { rows: string[][]; truncated: boolean } {
+  maxColumns = MAX_TABLE_COLUMNS,
+  maxCells = MAX_TABLE_CELLS,
+): { rows: string[][]; truncated: boolean; columnsTruncated: boolean } {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
   let i = 0;
   let quoted = false;
-  const endRow = (): boolean => {
-    row.push(field);
+  let cells = 0;
+  let columnsTruncated = false;
+  const endField = (): void => {
+    if (row.length < maxColumns) row.push(field);
+    else columnsTruncated = true;
     field = '';
+  };
+  const endRow = (): boolean => {
+    endField();
     rows.push(row);
+    cells += row.length;
     row = [];
-    return rows.length >= maxRows;
+    return rows.length >= maxRows || cells >= maxCells;
   };
   while (i < text.length) {
     const c = text[i] as string;
@@ -196,26 +206,41 @@ export function parseDelimited(
       quoted = true;
       i += 1;
     } else if (c === sep) {
-      row.push(field);
-      field = '';
+      endField();
       i += 1;
     } else if (c === '\n' || c === '\r') {
       i += c === '\r' && text[i + 1] === '\n' ? 2 : 1;
-      if (endRow()) return { rows, truncated: i < text.length };
+      if (endRow()) return { rows, truncated: i < text.length, columnsTruncated };
     } else {
       field += c;
       i += 1;
     }
   }
   if (field !== '' || row.length > 0 || quoted) endRow();
-  return { rows, truncated: false };
+  return { rows, truncated: false, columnsTruncated };
+}
+
+/** At most this many columns are read into a table; the fields after them are left out (`columnsTruncated`). */
+export const MAX_TABLE_COLUMNS = 100;
+/** At most this many cells: the rows after them are left out (`truncated`), so a wide table stays drawable. */
+export const MAX_TABLE_CELLS = 100_000;
+
+const NUMBER_CELL = /^\s*[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+-]?\d+)?\s*(?:%\s*)?$/;
+
+/** Whether a cell of a table holds one number (a decimal point or comma, an exponent, a `%`), spaces around it. */
+export function isNumberCell(cell: string): boolean {
+  return NUMBER_CELL.test(cell);
 }
 
 /**
  * The URL a page may use for a file of this kind, or undefined: http(s) and blob: (and a path on the page's own
- * origin) for every kind, a `data:image/...` only for a picture. Never `javascript:` or another scheme.
+ * origin, never one that starts with two slashes) for every kind, a `data:image/...` only for a picture. Never
+ * `javascript:` or another scheme.
  */
 export function safeFileUrl(url: string, kind: FileKindName): string | undefined {
+  // `//host/x` (or `/\host`, which a URL parser reads the same) is another host, and on a `file:` page a share of the
+  // network whose sign-in Windows would offer; only a path of the page itself is taken without a scheme.
+  if (/^\s*[/\\]{2}/.test(url)) return undefined;
   let parsed: URL;
   try {
     parsed = new URL(url, 'https://page.invalid/');
@@ -246,6 +271,8 @@ export interface FileViewLabels {
   tableHint: string;
   /** The note when rows of a table were left out; `{n}` is the number shown. */
   moreRows: string;
+  /** The note when columns of a table were left out; `{n}` is the number shown. */
+  moreColumns: string;
 }
 
 /** The labels of `FileView` from a dictionary that holds the `kit.file.*` keys of `kitTexts`. */
@@ -262,5 +289,6 @@ export function fileViewLabels(t: (key: string) => string): FileViewLabels {
     table: t('kit.file.table'),
     tableHint: t('kit.file.hint.table'),
     moreRows: t('kit.file.more_rows'),
+    moreColumns: t('kit.file.more_columns'),
   };
 }

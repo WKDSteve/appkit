@@ -1,8 +1,9 @@
 <script lang="ts">
   // A CSV or TSV text as a table (the first row is the head), with a switch to its raw text (coloured by `CodeView`).
-  // At most `MAX_TABLE_ROWS` rows are read; a note says when there were more. Every cell is set as text.
+  // At most `MAX_TABLE_ROWS` rows, `MAX_TABLE_COLUMNS` columns and `MAX_TABLE_CELLS` cells are read; a note says
+  // when there were more. Every cell is set as text.
   import CodeView from './CodeView.svelte';
-  import { parseDelimited, MAX_TABLE_ROWS } from './files';
+  import { isNumberCell, parseDelimited, MAX_TABLE_ROWS } from './files';
   import { fill } from './i18n';
   import { tooltip } from './tooltip';
 
@@ -17,6 +18,8 @@
     hint: string;
     /** The note when rows were left out; `{n}` is the number shown. */
     moreRows: string;
+    /** The note when columns were left out; `{n}` is the number shown. */
+    moreColumns: string;
   }
 
   let {
@@ -36,7 +39,6 @@
   const head = $derived(parsed.rows[0] ?? []);
   const body = $derived(parsed.rows.slice(1));
   const width = $derived(parsed.rows.reduce((n, row) => Math.max(n, row.length), 0));
-  const NUMBER = /^\s*[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:[eE][+-]?\d+)?\s*%?\s*$/;
 </script>
 
 <div class="csv-table">
@@ -65,7 +67,7 @@
           {#each body as row, j (j)}
             <tr>
               {#each Array.from({ length: width }, (_, k) => row[k] ?? '') as cell, k (k)}
-                <td class:num={NUMBER.test(cell)}>{cell}</td>
+                <td class:num={isNumberCell(cell)}>{cell}</td>
               {/each}
             </tr>
           {/each}
@@ -74,6 +76,9 @@
     </div>
     {#if parsed.truncated}
       <p class="csv-more">{fill(labels.moreRows, { n: Math.max(0, parsed.rows.length - 1) })}</p>
+    {/if}
+    {#if parsed.columnsTruncated}
+      <p class="csv-more">{fill(labels.moreColumns, { n: width })}</p>
     {/if}
   {/if}
 </div>

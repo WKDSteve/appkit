@@ -85,7 +85,7 @@ describe('CodeView', () => {
 });
 
 describe('CsvTable', () => {
-  const csvLabels = { name: 'data.csv', raw: 'Raw text', table: 'Table', hint: 'Switch', moreRows: 'Only {n} rows.' };
+  const csvLabels = { name: 'data.csv', raw: 'Raw text', table: 'Table', hint: 'Switch', moreRows: 'Only {n} rows.', moreColumns: 'Only {n} columns.' };
 
   it('shows the first row as the head and the cells as text, numbers to the right', () => {
     const body = show(CsvTable, { text: 'name,n\n"<b>x</b>",3\nshort\n', labels: csvLabels });
@@ -112,6 +112,12 @@ describe('CsvTable', () => {
     button.click();
     flushSync();
     expect(body.querySelector('table')).not.toBeNull();
+  });
+
+  it('says when columns were left out', () => {
+    const body = show(CsvTable, { text: `${'c,'.repeat(150)}c\n`, labels: csvLabels });
+    expect(body.querySelectorAll('th')).toHaveLength(100);
+    expect([...body.querySelectorAll('.csv-more')].map((p) => p.textContent)).toEqual(['Only 100 columns.']);
   });
 
   it('says when rows were left out', () => {
