@@ -1,9 +1,0 @@
-[
-  {
-    "crate": "cookie",
-    "version": "0.18.3",
-    "advisory": "RUSTSEC-2026-0594",
-    "reason": "the fix of the advisory (PrivateJar nonce reuse after fork); there is no older fixed version. Decided by Stefan 2026-11-23",
-    "until": "2026-11-30"
-  }
-]
