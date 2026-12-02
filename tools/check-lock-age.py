@@ -26,7 +26,8 @@ starts without it. A date without a time zone is no date this tool wrote: it is 
 
 A security fix can be younger than the week: the advisory (cargo audit, cargo deny) fails on the old version, this
 check on the new one. `lock-age-allow.json` beside the lock file (`--allow` names another) lets such a version through
-for a few days, each entry with its reason and an end:
+for a few days, each entry with its reason and an end. The `advisory` is a RUSTSEC id, or `yanked` where the old
+version is no advisory but yanked from the registry (cargo deny: `error[yanked]`) and the only valid one is young:
 
     [{"crate": "url", "version": "2.5.9", "advisory": "RUSTSEC-2026-0592",
       "reason": "fixes the advisory; no older fixed version", "until": "2026-11-27"}]
@@ -153,7 +154,8 @@ def too_young(age, min_days):
     return age < timedelta(days=min_days)
 
 
-ADVISORY = re.compile(r"^RUSTSEC-\d{4}-\d{4}$")
+# An advisory id, or the word for a yanked version (no id exists for it).
+ADVISORY = re.compile(r"^(RUSTSEC-\d{4}-\d{4}|yanked)$")
 DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ALLOW_FIELDS = ("crate", "version", "advisory", "reason", "until")
 # The farthest an allowance may reach: a week for the version to grow old, and a week to spare.
@@ -162,7 +164,7 @@ MAX_ALLOW_DAYS = 14
 
 def load_allow(path, today=None):
     """The entries of the allow-list of security fixes, or [] without the file. A file that is not a list of entries
-    with every field (`crate`, `version`, an advisory id `RUSTSEC-YYYY-NNNN`, a `reason`, an `until` day) raises
+    with every field (`crate`, `version`, an advisory id `RUSTSEC-YYYY-NNNN` or `yanked`, a `reason`, an `until` day) raises
     ValueError: a broken list lets nothing through by mistake. So does an `until` more than MAX_ALLOW_DAYS after
     `today` (default: the day of UTC now)."""
     today = today or datetime.now(timezone.utc).date()
@@ -177,7 +179,7 @@ def load_allow(path, today=None):
         if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) and entry[k].strip() for k in ALLOW_FIELDS):
             raise ValueError(f"entry {i}: needs {', '.join(ALLOW_FIELDS)}")
         if not ADVISORY.match(entry["advisory"]):
-            raise ValueError(f"entry {i}: advisory {entry['advisory']!r} is no RUSTSEC id")
+            raise ValueError(f"entry {i}: advisory {entry['advisory']!r} is no RUSTSEC id or 'yanked'")
         if not DAY.match(entry["until"]):
             raise ValueError(f"entry {i}: until {entry['until']!r} is no day YYYY-MM-DD")
         until = datetime.strptime(entry["until"], "%Y-%m-%d").date()

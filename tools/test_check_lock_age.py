@@ -293,6 +293,10 @@ class Allow(unittest.TestCase):
         self.assertEqual(self.run_main(self.young, None), 1)
         self.assertEqual(self.run_main(self.old, None), 0)
 
+    def test_a_yanked_version_may_be_let_through_like_an_advisory_fix(self):
+        entry = {**self.entry(self.today()), "advisory": "yanked"}
+        self.assertEqual(self.run_main(self.young, [entry]), 0)
+
     def test_a_broken_list_is_no_pass(self):
         for broken in (
             "{not json",
