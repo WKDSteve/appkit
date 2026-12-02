@@ -1,0 +1,25 @@
+[package]
+name = "appkit-check-start"
+version = "0.0.0"
+edition.workspace = true
+# Lower than the workspace: an app with an older minimum (takt: 1.90) takes this crate too, and the crate needs
+# nothing newer. The job rust of the kit's CI checks it with that version.
+rust-version = "1.90"
+license.workspace = true
+publish = false
+description = "`<app> --check-start`: would the app start? One line `appkit-check-start/1`, with no window and no work of its engine"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The version of the WebView2 runtime from the registry (src/lib.rs): the version the rest of the kit uses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
+[dev-dependencies]
+# The folders of the tests, removed also when a test fails.
+appkit-scratch = { path = "../appkit-scratch" }

@@ -44,9 +44,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "appkit-check-start"
+version = "0.0.0"
+dependencies = [
+ "appkit-scratch",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "appkit-core"
 version = "0.0.0"
 dependencies = [
+ "appkit-check-start",
  "appkit-scratch",
  "getrandom 0.4.3",
  "libc",

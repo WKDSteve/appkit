@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
+# `check_start`: the crate of its own, with the minimum Rust version of the oldest app.
+appkit-check-start = { path = "../appkit-check-start" }
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["io-util", "process", "time", "macros", "rt", "sync"] }
 
