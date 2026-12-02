@@ -29,8 +29,13 @@ not), and doing it by hand is what makes a small appkit fix cost an afternoon.
                                           `cargo update -p appkit-hub` and `pnpm install` rewrite the lock files
   cargo (pult)                            the workflows and the tag in Cargo.toml, no page and no release-kit.pin;
                                           `cargo update -p appkit-hub` rewrites Cargo.lock
-  workflows (takt, streamtap)             the workflows only: no crate of appkit, no page, no release-kit.pin; the tag
-                                          the app holds is the one its rolling.yml names for the release-kit
+  workflows (takt, streamtap)             the workflows and the tags of the crates of appkit its Cargo.toml files pin
+                                          (takt: apps/takt-player, streamtap: desktop/crates/*; found by search, the
+                                          folders target/ and node_modules/ left out), no page, no release-kit.pin;
+                                          then `cargo update -p <each crate of appkit>` in the folder of the nearest
+                                          Cargo.lock (takt: the root, streamtap: desktop/), and every crate of appkit
+                                          in that lock must carry the tag after it. The tag the app holds is the one
+                                          its rolling.yml names for the release-kit
 
 The tag must exist in this clone AND on origin, and name the same commit in both: a pin to a commit that GitHub
 does not know turns every build red. An app whose files to edit have uncommitted changes of their own is
@@ -318,6 +323,66 @@ def nested_pinned(app: Path) -> list[str]:
     return found
 
 
+# The folders the search for the crate pins of a workflows app does not enter: build output, packages of a page, git.
+SKIP_DIRS = {"target", "node_modules", ".git"}
+# The tag of one package of appkit in a Cargo.lock.
+LOCK_TAG = re.compile(r'^source = "git\+https://github\.com/WKDSteve/appkit\?tag=(v\d+\.\d+\.\d+)#', re.M)
+
+
+def workflow_manifests(app: Path) -> list[Path]:
+    """The Cargo.toml files of a workflows app that pin a crate of appkit by tag: takt's apps/takt-player
+    (appkit-uninstall, appkit-check-start), streamtap's desktop/crates/streamtap-app and -sink. The other crates of
+    the app (takt's fuzz/ and tools/) pin none and are not touched."""
+    found = []
+    for folder, dirs, files in os.walk(app):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        if "Cargo.toml" in files and CARGO_TAG.search(read_exact(Path(folder) / "Cargo.toml")):
+            found.append(Path(folder) / "Cargo.toml")
+    return sorted(found)
+
+
+def nearest_lock(app: Path, manifest: Path) -> Path | None:
+    """The Cargo.lock of the workspace a manifest belongs to: the nearest one above it, inside the app."""
+    for folder in manifest.parents:
+        if (folder / "Cargo.lock").is_file():
+            return folder / "Cargo.lock"
+        if folder == app:
+            return None
+    return None
+
+
+def workflow_locks(app: Path, mode: str, changes: dict[Path, str]) -> list[Path]:
+    """The Cargo.lock of each workspace whose manifests the bump of a workflows app edits (takt: the root, streamtap:
+    desktop/)."""
+    if mode != "workflows":
+        return []
+    locks: list[Path] = []
+    for path in changes:
+        lock = nearest_lock(app, path) if path.name == "Cargo.toml" else None
+        if lock is not None and lock not in locks:
+            locks.append(lock)
+    return locks
+
+
+def check_lock_tags(lock: Path, tag: str) -> None:
+    """Every crate of appkit in the lock carries `tag`; raise otherwise (a crate the refresh did not move)."""
+    held = sorted(set(LOCK_TAG.findall(read_exact(lock))))
+    if held and held != [tag]:
+        raise RuntimeError(f"{lock}: appkit at {', '.join(held)} after the refresh, not only {tag}")
+
+
+def refresh_workflow_lock(lock: Path, tag: str) -> None:
+    """A workflows app's Cargo.lock follows the new tag: `cargo update -p` for every package of appkit in it (the
+    crates of one tag move together), in the folder of the lock; then each of them must carry the tag."""
+    names = appkit_packages(read_exact(lock))
+    if names:
+        update = ["cargo", "update"]
+        for name in names:
+            update += ["-p", name]
+        run(update, lock.parent)
+    check_lock_tags(lock, tag)
+
+
 TOP_JOBS = re.compile(r"^jobs:\s*(?:#.*)?$")
 JOB_KEY = re.compile(r"^(\s+)([A-Za-z0-9_-]+):\s*(?:#.*)?$")
 PERMISSIONS = re.compile(r"^(\s*)permissions:\s*([^#]*?)\s*(?:#.*)?$")
@@ -447,6 +512,11 @@ def plan(app: Path, mode: str, tag: str, sha: str) -> tuple[dict[Path, str], lis
                 apply(app / sub / "Cargo.toml", bump_cargo, required=False)
         if page_dir:
             apply(app / page_dir / "package.json", bump_package_json, required=True)
+    if mode == "workflows":
+        for manifest in workflow_manifests(app):
+            apply(manifest, bump_cargo, required=True)
+            if nearest_lock(app, manifest) is None:
+                problems.append(f"{manifest}: pins appkit, but no Cargo.lock is above it in the app")
     return changes, problems
 
 
@@ -600,6 +670,7 @@ def lock_targets(app: Path, mode: str, changes: dict[Path, str]) -> list[Path]:
                 targets.append(app / sub / "Cargo.lock")
         if page_dir:
             targets.append(app / page_dir / "pnpm-lock.yaml")
+    targets += workflow_locks(app, mode, changes)
     return targets
 
 
@@ -684,13 +755,16 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             path.write_text(text, encoding="utf-8", newline="")
         try:
             crates = mode in LAYOUT
+            locks = workflow_locks(tree, mode, changes)
             if crates and not args.no_lock:
                 refresh_locks(tree, lockfile_only=True, **lock_refresh(mode))
+            for lock in locks if not args.no_lock else []:
+                refresh_workflow_lock(lock, tag)
             for check in pin_checks(tree, mode):
                 run(check, tree)
             if crates and not args.no_lock:
                 check_nested_pins(tree, changes)
-            if crates and not args.no_lock:
+            if (crates or locks) and not args.no_lock:
                 settle_lock_age(tree, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                                 Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
         except RuntimeError as err:
@@ -774,12 +848,16 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         path.write_text(text, encoding="utf-8", newline="")
     try:
         crates = mode in LAYOUT
+        locks = workflow_locks(app, mode, changes)
         if crates and not args.no_lock:
             refresh_locks(app, **lock_refresh(mode))
+        for lock in locks if not args.no_lock else []:
+            refresh_workflow_lock(lock, tag)
         for check in pin_checks(app, mode):
             run(check, app)
         if crates and not args.no_lock:
             check_nested_pins(app, changes)
+        if (crates or locks) and not args.no_lock:
             settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                             Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
     except RuntimeError as err:

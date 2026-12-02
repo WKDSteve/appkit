@@ -24,7 +24,10 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    `uses:` lines of its workflows, `tools/release-kit.pin`, and for the hub apps `Cargo.toml`,
    `ui/package.json` and both lock files; for docmap-desktop `src-tauri/Cargo.toml` (appkit-core),
    `web/package.json` (appkit-web) and their lock files; for pult, which has no page, `Cargo.toml` and
-   `Cargo.lock`; takt and streamtap pin only in their workflows).
+   `Cargo.lock`; takt and streamtap pin in their workflows and crates of appkit in `Cargo.toml`: takt's
+   `apps/takt-player` (`appkit-uninstall`, `appkit-check-start`, both for its Rust 1.90, never `appkit-core`) with
+   the root `Cargo.lock`, streamtap's `desktop/crates/streamtap-app` and `-sink` with `desktop/Cargo.lock`; after
+   their refresh every crate of appkit in that lock must carry the tag).
    `python tools/bump-apps.py vX.Y.Z` edits all of them in `ai-desktop`, `docmap-desktop`, `tasks-desktop`,
    `rules-desktop`, `testing-desktop`, `hub-desktop`, `pult`, `takt` and `streamtap` (`--apps a,b` for some,
    `--dry-run` to look first, `--commit` to also commit each app; it never pushes), refreshes the lock

@@ -126,6 +126,41 @@ def make_workflows_app(root: Path, name: str, checker: str = "scripts") -> Path:
     return app
 
 
+WF_CARGO = (
+    '[dependencies]\n'
+    'appkit-uninstall = { git = "https://github.com/WKDSteve/appkit", tag = "v0.23.1", version = "0.0.0" }\n'
+    'pollster = "0.4"\n'
+)
+WF_LOCK = (
+    'version = 4\n\n[[package]]\nname = "appkit-uninstall"\nversion = "0.0.0"\n'
+    'source = "git+https://github.com/WKDSteve/appkit?tag=v0.23.1#' + OLD_SHA + '"\n\n'
+    '[[package]]\nname = "pollster"\nversion = "0.4.0"\n'
+    'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+)
+
+
+def add_workflow_crates(app: Path, layout: str) -> list[Path]:
+    """The crates of appkit a workflows app pins in Cargo.toml, as takt (`takt`: apps/takt-player, the lock at the root)
+    or streamtap (`streamtap`: desktop/crates/*, the lock in desktop/); beside them a crate that pins nothing (fuzz/)
+    and a copy in target/ that the search must not enter. Returns the manifests that pin appkit."""
+    if layout == "takt":
+        lock_dir, manifests = app, [app / "apps" / "takt-player" / "Cargo.toml"]
+    else:
+        lock_dir = app / "desktop"
+        manifests = [lock_dir / "crates" / "streamtap-app" / "Cargo.toml",
+                     lock_dir / "crates" / "streamtap-sink" / "Cargo.toml"]
+    for manifest in manifests:
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(WF_CARGO, encoding="utf-8", newline="")
+    lock_dir.mkdir(exist_ok=True)
+    (lock_dir / "Cargo.lock").write_text(WF_LOCK, encoding="utf-8", newline="")
+    (app / "fuzz").mkdir()
+    (app / "fuzz" / "Cargo.toml").write_text('[dependencies]\nlibfuzzer-sys = "0.4"\n', encoding="utf-8")
+    (app / "target" / "package" / "x").mkdir(parents=True)
+    (app / "target" / "package" / "x" / "Cargo.toml").write_text(WF_CARGO, encoding="utf-8")
+    return manifests
+
+
 class BumpTextTest(unittest.TestCase):
     def test_workflow_moves_only_the_release_kit_lines(self) -> None:
         new, n = bump.bump_workflow(WORKFLOW, "v0.23.2", NEW_SHA)
@@ -242,6 +277,31 @@ class PlanTest(unittest.TestCase):
         # ci.yml takes ci-kit at v0.22.0, rolling.yml release-kit at v0.23.1: the release-kit one is what the app holds
         app = make_workflows_app(self.tmp, "takt")
         self.assertEqual(bump.pinned_tag(app, "workflows"), "v0.23.1")
+
+    def test_a_workflows_app_also_moves_the_crates_of_appkit_its_cargo_toml_files_pin(self) -> None:
+        for layout, lock in (("takt", Path("Cargo.lock")), ("streamtap", Path("desktop") / "Cargo.lock")):
+            with self.subTest(layout):
+                app = make_workflows_app(self.tmp, layout)
+                manifests = add_workflow_crates(app, layout)
+                changes, problems = bump.plan(app, "workflows", "v0.23.2", NEW_SHA)
+                self.assertEqual(problems, [])
+                self.assertEqual(
+                    set(changes),
+                    {app / ".github" / "workflows" / "rolling.yml", app / ".github" / "workflows" / "ci.yml",
+                     *manifests},
+                    "fuzz/ pins nothing, target/ is not searched",
+                )
+                for manifest in manifests:
+                    self.assertIn('tag = "v0.23.2", version = "0.0.0"', changes[manifest])
+                self.assertEqual(bump.workflow_locks(app, "workflows", changes), [app / lock])
+                self.assertIn(app / lock, bump.lock_targets(app, "workflows", changes))
+
+    def test_a_crate_pin_of_a_workflows_app_without_a_lock_above_it_is_a_problem(self) -> None:
+        app = make_workflows_app(self.tmp, "takt")
+        add_workflow_crates(app, "takt")
+        (app / "Cargo.lock").unlink()
+        _, problems = bump.plan(app, "workflows", "v0.23.2", NEW_SHA)
+        self.assertTrue(any("takt-player" in p and "no Cargo.lock" in p for p in problems), problems)
 
     def test_a_place_without_a_pin_is_a_problem_not_a_silent_skip(self) -> None:
         app = make_app(self.tmp, "tasks-desktop", full=True)
@@ -402,6 +462,47 @@ class BumpAppTest(unittest.TestCase):
                               (app / ".github" / "workflows" / "rolling.yml").read_text())
                 self.assertEqual(self.git(app, "status", "--porcelain").strip(), "")
                 self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 2)
+
+    def test_a_workflows_app_with_crates_refreshes_their_lock_and_commits_pins_and_lock(self) -> None:
+        for layout in ("takt", "streamtap"):
+            with self.subTest(layout):
+                app = make_workflows_app(self.tmp, layout)
+                add_workflow_crates(app, layout)
+                lock = app / "Cargo.lock" if layout == "takt" else app / "desktop" / "Cargo.lock"
+                self.git(app, "init", "-q")
+                self.git(app, "add", ".")
+                self.git(app, "commit", "-q", "-m", "start")
+                self.args.commit = True
+                calls = []
+
+                def fake_run(cmd: list[str], cwd: Path, *_: object, **__: object) -> None:
+                    calls.append((cmd, cwd))
+                    if cmd[:2] == ["cargo", "update"]:
+                        lock.write_text(WF_LOCK.replace("tag=v0.23.1#" + OLD_SHA, "tag=v0.23.2#" + NEW_SHA),
+                                        encoding="utf-8", newline="")
+
+                with mock.patch.object(bump, "run", side_effect=fake_run):
+                    self.assertTrue(bump.bump_app(layout, self.tmp, "v0.23.2", NEW_SHA, self.args))
+                self.assertEqual(calls[0], (["cargo", "update", "-p", "appkit-uninstall"], lock.parent))
+                self.assertIn("check-release-kit-copy.py", calls[-1][0][1])
+                self.assertIn("tag=v0.23.2#", lock.read_text())
+                self.assertEqual(self.git(app, "status", "--porcelain").strip(), "", "pins and lock are committed")
+                shown = self.git(app, "show", "--name-only", "--format=", "HEAD").split()
+                self.assertIn(lock.relative_to(app).as_posix(), shown)
+                self.assertNotIn("fuzz/Cargo.toml", shown)
+
+    def test_a_workflows_lock_the_refresh_left_on_the_old_tag_fails_and_commits_nothing(self) -> None:
+        app = make_workflows_app(self.tmp, "takt")
+        add_workflow_crates(app, "takt")
+        self.git(app, "init", "-q")
+        self.git(app, "add", ".")
+        self.git(app, "commit", "-q", "-m", "start")
+        self.args.commit = True
+        out = io.StringIO()
+        with mock.patch.object(bump, "run"), contextlib.redirect_stdout(out):
+            self.assertFalse(bump.bump_app("takt", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        self.assertIn("appkit at v0.23.1 after the refresh", out.getvalue())
+        self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 1)
 
     def test_a_workflows_app_without_a_copy_check_is_a_failure_and_commits_nothing(self) -> None:
         app = make_workflows_app(self.tmp, "takt", checker="")
