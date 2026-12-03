@@ -193,3 +193,4 @@ export {
   type QueueStore,
   type SendOutcome,
 } from './queue';
+export { applyChange, applyToField, formatMarkdown, formatOfKey, MD_FORMATS, type MdChange, type MdFormat } from './markdownEdit';
