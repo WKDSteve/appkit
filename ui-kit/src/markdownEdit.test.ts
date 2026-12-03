@@ -27,7 +27,7 @@ function run(marked: string, format: MdFormat): string {
 describe('marks around the selection', () => {
   it('bold, italic and code wrap the selection and keep it selected', () => {
     expect(run('a «word» b', 'bold')).toBe('a **«word»** b');
-    expect(run('a «word» b', 'italic')).toBe('a _«word»_ b');
+    expect(run('a «word» b', 'italic')).toBe('a *«word»* b');
     expect(run('a «word» b', 'code')).toBe('a `«word»` b');
   });
 
@@ -44,6 +44,53 @@ describe('marks around the selection', () => {
     expect(run('a «**word**» b', 'bold')).toBe('a «word» b');
     expect(run('a _«word»_ b', 'italic')).toBe('a «word» b');
     expect(run('a **|** b', 'bold')).toBe('a | b');
+  });
+
+  it('italic is written with *, which works inside a word too; an existing _x_ is still taken away', () => {
+    expect(run('foo«bar»baz', 'italic')).toBe('foo*«bar»*baz');
+    expect(run('a «_word_» b', 'italic')).toBe('a «word» b');
+    expect(run('a *«word»* b', 'italic')).toBe('a «word» b');
+    expect(run('a «*word*» b', 'italic')).toBe('a «word» b');
+  });
+
+  it('italic tells its one mark from the two of bold', () => {
+    expect(run('a **«word»** b', 'italic')).toBe('a ***«word»*** b');
+    expect(run('a __«x»__ b', 'italic')).toBe('a __*«x»*__ b');
+    expect(run('a «__x__» b', 'italic')).toBe('a *«__x__»* b');
+    expect(run('a ***«word»*** b', 'italic')).toBe('a **«word»** b');
+    expect(run('a ***«word»*** b', 'bold')).toBe('a *«word»* b');
+    expect(run('a *«word»* b', 'bold')).toBe('a ***«word»*** b');
+    expect(run('a __«word»__ b', 'bold')).toBe('a «word» b');
+  });
+
+  it('an _ inside a word is no emphasis and is not taken away', () => {
+    expect(run('foo_«bar»_baz', 'italic')).toBe('foo_*«bar»*_baz');
+  });
+
+  it('marks at both ends of the selection that belong to two spans stay', () => {
+    expect(run('«**a** b **c**»', 'bold')).toBe('**«**a** b **c**»**');
+    expect(run('«*a* b *c*»', 'italic')).toBe('*«*a* b *c*»*');
+    expect(run('«*a **b** c*»', 'italic')).toBe('«a **b** c»');
+  });
+});
+
+describe('inline code', () => {
+  it('a backtick inside takes a longer fence, a backtick at an end a space as well', () => {
+    expect(run('«a`b»', 'code')).toBe('``«a`b»``');
+    expect(run('«`a»', 'code')).toBe('`` «`a» ``');
+    expect(run('«a``b`»', 'code')).toBe('``` «a``b`» ```');
+  });
+
+  it('the same format again takes such a span away, outside or inside the selection', () => {
+    expect(run('``«a`b»``', 'code')).toBe('«a`b»');
+    expect(run('`` «`a» ``', 'code')).toBe('«`a»');
+    expect(run('«`` `a ``»', 'code')).toBe('«`a»');
+    expect(run('«`word`»', 'code')).toBe('«word»');
+    expect(run('`|`', 'code')).toBe('|');
+  });
+
+  it('two spans at the ends of the selection stay two', () => {
+    expect(run('«`a` b `c`»', 'code')).toBe('`` «`a` b `c`» ``');
   });
 });
 
@@ -63,6 +110,11 @@ describe('marks at the start of the lines', () => {
     expect(run('first\nsec|ond', 'heading')).toBe('first\n## sec|ond');
     expect(run('first\n## sec|ond', 'heading')).toBe('first\nsec|ond');
     expect(run('|', 'bullet')).toBe('- |');
+  });
+
+  it('a caret at the very start of a text that starts with a line break stays on the first line', () => {
+    expect(run('|\nsecond', 'bullet')).toBe('- |\nsecond');
+    expect(run('|\nsecond', 'codeblock')).toBe('```\n|\n```\nsecond');
   });
 
   it('the same format again takes the marks away; another list format replaces the old one', () => {

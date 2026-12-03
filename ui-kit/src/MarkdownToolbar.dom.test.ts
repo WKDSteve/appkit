@@ -66,10 +66,50 @@ describe('the Markdown toolbar', () => {
     expect(press('b')).toBe(true);
     expect(field.value).toBe('**word**');
     expect(press('i')).toBe(true);
-    expect(field.value).toBe('**_word_**');
+    expect(field.value).toBe('***word***');
     expect(press('x')).toBe(false);
     expect(press('b', {})).toBe(false);
-    expect(field.value).toBe('**_word_**');
+    expect(field.value).toBe('***word***');
+  });
+
+  it('a handled key stops in the field: a shortcut of the page on window does not fire too', () => {
+    const { field } = setup('word');
+    field.setSelectionRange(0, 4);
+    const seen: string[] = [];
+    const listener = (event: KeyboardEvent) => seen.push(event.key);
+    window.addEventListener('keydown', listener);
+    try {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(field.value).toBe('[word](https://)');
+      expect(seen).toEqual([]);
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', ctrlKey: true, bubbles: true, cancelable: true }));
+      expect(seen).toEqual(['x']);
+    } finally {
+      window.removeEventListener('keydown', listener);
+    }
+  });
+
+  it('pressing a button keeps the focus in the field (mousedown), and the click after it still applies', () => {
+    const { field, button } = setup('word');
+    field.focus();
+    field.setSelectionRange(0, 4);
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    button('Italic').dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    button('Italic').click();
+    expect(field.value).toBe('*word*');
+  });
+
+  it('the buttons with a key name it, and only while the keys are on', () => {
+    const { button } = setup('word');
+    expect(button('Bold').getAttribute('aria-keyshortcuts')).toBe('Control+B Meta+B');
+    expect(button('Link').getAttribute('aria-keyshortcuts')).toBe('Control+K Meta+K');
+    expect(button('Quote').hasAttribute('aria-keyshortcuts')).toBe(false);
+  });
+
+  it('without keys no button names one', () => {
+    const { button } = setup('word', { keys: false });
+    expect(button('Bold').hasAttribute('aria-keyshortcuts')).toBe(false);
   });
 
   it('without keys the field keeps Ctrl+B', () => {

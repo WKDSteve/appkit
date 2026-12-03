@@ -34,6 +34,12 @@
     link: '↗',
     quote: '❝',
   };
+  /** The keys of the formats that have one (`formatOfKey`), for `aria-keyshortcuts`. */
+  const SHORTCUTS: Partial<Record<MdFormat, string>> = {
+    bold: 'Control+B Meta+B',
+    italic: 'Control+I Meta+I',
+    link: 'Control+K Meta+K',
+  };
   /** The groups of the row: the text, the lines, the code, the rest. */
   const GROUPS: MdFormat[][] = [
     ['bold', 'italic', 'heading'],
@@ -59,6 +65,8 @@
       const format = formatOfKey(event);
       if (format === null) return;
       event.preventDefault();
+      // The key is the field's now: a shortcut of the page on window (Ctrl+K opens a palette) must not fire too.
+      event.stopPropagation();
       apply(format);
     };
     field.addEventListener('keydown', onkey);
@@ -100,9 +108,12 @@
           tabindex={index === active ? 0 : -1}
           data-md-format={format}
           onfocus={() => (active = index)}
-          onpointerdown={(e) => {
-            // The field keeps its selection and the focus: a click acts on what was selected there.
-            if (e.pointerType === 'mouse') e.preventDefault();
+          aria-keyshortcuts={keys ? SHORTCUTS[format] : undefined}
+          onmousedown={(e) => {
+            // The field keeps its selection and the focus: a click acts on what was selected there. Only the default
+            // of `mousedown` stops the focus from moving (that of `pointerdown` does not, in Chrome); a tap still gets
+            // its `click`, and the field keeps the on-screen keyboard.
+            e.preventDefault();
           }}
           onclick={() => apply(format)}><span aria-hidden="true">{GLYPHS[format]}</span></button
         >
