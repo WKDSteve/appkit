@@ -101,7 +101,7 @@ struct State {
 }
 
 /// The host of one engine. Calls are serialised by the caller; the lock here
-/// only keeps the state honest.
+/// only keeps the state accurate.
 pub struct Host {
     spec: HostSpec,
     state: tokio::sync::Mutex<State>,
