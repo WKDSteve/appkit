@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/appkit-check-start", "crates/appkit-core", "crates/appkit-hub", "crates/appkit-mobile", "crates/appkit-scratch", "crates/appkit-testkit", "crates/appkit-uninstall", "crates/sheet-driver"]
+members = ["crates/appkit-check-start", "crates/appkit-core", "crates/appkit-hub", "crates/appkit-keyring", "crates/appkit-mobile", "crates/appkit-scratch", "crates/appkit-testkit", "crates/appkit-uninstall", "crates/sheet-driver"]
 
 [workspace.package]
 edition = "2024"

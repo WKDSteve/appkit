@@ -1,0 +1,26 @@
+[package]
+name = "appkit-keyring"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "A secret per app and account in the keyring of the system: set, replace, delete, read for use only"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The API of the keyring stores without a store of its own and without a global default store (the `keyring` crate
+# itself is only the v1 wrapper and a CLI since 4.0; its docs tell a library to take keyring-core and the stores).
+keyring-core = "1.1"
+# The secret is wiped from memory when it is dropped (the Windows store already brings it).
+zeroize = "1"
+
+# Windows Credential Manager. Without `search` (it brings regex): the kit never searches the store.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1", default-features = false }
+
+# The login keychain of macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }

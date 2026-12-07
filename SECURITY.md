@@ -248,6 +248,26 @@ protected by the rights of your account:
 when the app is its own and the program on the port answers with the same instance id, so a stale
 file, or the file of another app, never makes it send the secret anywhere or stop a process.
 
+### Secrets of an app in the keyring
+
+A password an app keeps for a service of its own (the SMTP account of a hub, the link of a calendar) goes into the
+keyring of the system through `appkit-keyring`, never into a settings file: the Credential Manager on Windows (a
+generic credential named `appkit/<app>/<account>`, kept on this PC only, it does not roam with a domain profile), the
+login keychain on macOS (service `appkit/<app>`). Other systems get the error "not supported"; there is no fallback to
+a file.
+
+* A secret is stored, replaced, deleted, and read **for use** only (`Secret::expose_for_use`, to log in with it). It
+  never shows itself (`Debug` says `<redacted>`, no `Display`, no `Serialize`) and its memory is wiped on drop. A page
+  learns whether a password is set (`is_set`), never the password: no route answers with it.
+* An error is one fixed sentence: never the secret, the account (often a user name or an address), the app or a host,
+  and no `source`. The store's own error, which may name the entry or carry the bytes of an unreadable secret, is
+  dropped (the bytes are wiped).
+* The tests use `MemoryStore`. One test touches the real keyring, and only with `--ignored` and
+  `APPKIT_KEYRING_LIVE=1`, with an account of its own that it deletes again; CI never runs it.
+* On Windows every program of your account can read a generic credential of your account (macOS asks when a program
+  other than the one that stored it reads it). The keyring protects the secret on disk and from other accounts, not
+  from a program you run yourself.
+
 ## What an engine process gets
 
 An engine (a Neovim script the app names) runs with an empty environment plus a short list: `PATH`,
@@ -298,6 +318,10 @@ switch that turns the host off.
   (not `~/.cache`: there
   every job of every repository on a self-hosted runner could enter an old date for a young version), so a run asks
   only for versions it has not seen. A cached date without a time zone is asked again.
+* The keyring (`appkit-keyring`) takes `keyring-core` and one store per system (`windows-native-keyring-store`
+  without `search`, `apple-native-keyring-store` with `keychain`), not the crate `keyring` itself: since 4.0 that is
+  only a wrapper and a CLI that brings every store of every system. No store for Linux (Secret Service would bring the
+  whole `zbus` tree) until an app needs it.
 * `unsafe` is denied in the whole workspace. One module allows it: `appkit-core/src/handles.rs`
   (Windows only, `windows-sys`, the version tokio already brings) clears the inherit flag of the
   standard handles before a hub is started, so the hub does not hold a pipe of its caller. The
