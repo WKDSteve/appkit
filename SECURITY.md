@@ -262,6 +262,8 @@ a file.
 * An error is one fixed sentence: never the secret, the account (often a user name or an address), the app or a host,
   and no `source`. The store's own error, which may name the entry or carry the bytes of an unreadable secret, is
   dropped (the bytes are wiped).
+* `keyring-core` names the service and the account at the level `debug` of the `log` crate. No app of the family
+  installs a logger for `log` today; one that does keeps the target `keyring_core` and its stores below `debug`.
 * The tests use `MemoryStore`. One test touches the real keyring, and only with `--ignored` and
   `APPKIT_KEYRING_LIVE=1`, with an account of its own that it deletes again; CI never runs it.
 * On Windows every program of your account can read a generic credential of your account (macOS asks when a program
