@@ -827,8 +827,16 @@ mod scan_tests {
         }
     }
 
+    /// One window of these tests at a time: `open` finds it by this process and its title, so a second one (a test on
+    /// another thread) would be found instead, or one that is just going away.
+    static ONE_WINDOW: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Runs `body` against the test window, which goes away afterwards.
     fn with_window<T>(body: impl FnOnce(&mut Uia) -> T) -> T {
+        // A test that failed while it held the lock leaves it poisoned; the window is gone all the same.
+        let _one = ONE_WINDOW
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let owner = {
@@ -879,26 +887,16 @@ mod scan_tests {
 
     #[test]
     fn scan_reads_the_tree_and_checks_each_name_against_its_element() {
-        let stop = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let owner = {
-            let stop = stop.clone();
-            std::thread::spawn(move || window(stop, tx))
-        };
-        rx.recv_timeout(Duration::from_secs(10))
-            .expect("the window");
-        let mut uia = Uia::default();
-        let read = uia
-            .open(
+        let read = with_window(|uia| {
+            uia.open(
                 std::process::id(),
                 Some(TITLE),
                 420,
                 320,
                 Duration::from_secs(10),
             )
-            .and_then(|()| uia.tree(100));
-        stop.store(true, Ordering::SeqCst);
-        let _ = owner.join();
+            .and_then(|()| uia.tree(100))
+        });
         let tree = read.expect("the tree");
         assert_eq!(tree.title, TITLE);
         assert!(!tree.cut);
