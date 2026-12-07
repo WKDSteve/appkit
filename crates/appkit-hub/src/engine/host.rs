@@ -15,8 +15,13 @@
 //! * a host that ends or breaks after the question was written is
 //!   [`Failure::Died`]: the caller may ask again for a read, never for a
 //!   write (it may have been carried out);
-//! * a question that does not come back in time kills the host
-//!   ([`Failure::Timeout`]): it is not worth another 30 seconds;
+//! * a question that does not come back in time is answered with
+//!   [`Failure::Timeout`], but the host is kept with what it has read (a
+//!   first scan that waits for the disk is not thrown away): its late answer
+//!   is read in the background, known by its id and thrown away; the next
+//!   question waits behind it within its own time ([`Failure::Overdue`] when
+//!   that is not enough). Only when no answer comes within
+//!   [`HostSpec::overdue_limit`] of the question is the host ended;
 //! * a host that fails again and again is not tried for a while;
 //! * a host keeps the engine's Lua code it loaded: when the files of the
 //!   engine (or of lib.nvim) change on disk, as after a `git pull`, the host
@@ -29,6 +34,8 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
+
+use tokio::sync::{watch, Mutex as AsyncMutex, OwnedMutexGuard};
 
 use appkit_core::child::{self, Environment, Owned, Start};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -44,6 +51,9 @@ const MAX_FAILURES: u32 = 3;
 const COOLDOWN: Duration = Duration::from_secs(300);
 /// How much of the host's error output is kept for a message.
 const STDERR_KEEP: usize = 2048;
+/// How long the answer to a question that ran past its time is waited for before the host is
+/// ended after all (from the question on).
+pub const OVERDUE_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 /// What to start.
 #[derive(Debug, Clone)]
@@ -59,6 +69,9 @@ pub struct HostSpec {
     pub watch: Vec<PathBuf>,
     /// How often those folders are looked at.
     pub recheck: Duration,
+    /// How long, from the question on, the late answer of a question that ran past its time is
+    /// waited for before the host is ended ([`OVERDUE_LIMIT`]).
+    pub overdue_limit: Duration,
 }
 
 /// The most files that are looked at when the engine's code is fingerprinted.
@@ -73,8 +86,12 @@ pub enum Failure {
     /// The question may have reached the host, and the host ended or sent
     /// something that is no answer.
     Died(String),
-    /// No answer within the time; the host was killed.
+    /// No answer within the time. The host is kept and its late answer is thrown away when it
+    /// comes (or the host is ended at [`HostSpec::overdue_limit`]).
     Timeout,
+    /// An earlier question that ran past its time still holds the host, longer than this
+    /// question may wait. Nothing was sent.
+    Overdue,
     /// The answer line is larger than the limit; the host was killed.
     TooLarge,
 }
@@ -87,6 +104,9 @@ struct Running {
     next_id: u64,
     /// The end of what the host wrote to stderr.
     stderr: Arc<StdMutex<String>>,
+    /// What was read of an answer line so far: a reader that gives up in the middle of a long line
+    /// (the time of the question ran out) leaves it here for `drain`, which reads on.
+    partial: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -104,7 +124,11 @@ struct State {
 /// only keeps the state accurate.
 pub struct Host {
     spec: HostSpec,
-    state: tokio::sync::Mutex<State>,
+    /// Shared with the task that reads a late answer (`drain`), which holds it until then.
+    state: Arc<AsyncMutex<State>>,
+    /// Raised by `stop`, and dropped with the host: the late answer is not waited for any more and
+    /// the host is ended.
+    abort: watch::Sender<u64>,
 }
 
 impl Host {
@@ -112,8 +136,14 @@ impl Host {
     pub fn new(spec: HostSpec) -> Self {
         Self {
             spec,
-            state: tokio::sync::Mutex::new(State::default()),
+            state: Arc::new(AsyncMutex::new(State::default())),
+            abort: watch::Sender::new(0),
         }
+    }
+
+    /// Wait that long for a late answer before the host is ended (in place of [`OVERDUE_LIMIT`]).
+    pub fn set_overdue_limit(&mut self, limit: Duration) {
+        self.spec.overdue_limit = limit;
     }
 
     /// Ask one question. `params` is the JSON text of the request, or empty.
@@ -134,7 +164,20 @@ impl Host {
                 "the request does not fit the line protocol".to_owned(),
             ));
         }
-        let mut state = self.state.lock().await;
+        let asked = Instant::now();
+        // Taken before the wait: a `stop` from now on reaches the late answer this question may leave.
+        let abort = self.abort.subscribe();
+        // A question that ran past its time may still hold the host (`drain`): this one waits behind
+        // it, within its own time.
+        let Ok(mut state) =
+            tokio::time::timeout(timeout, Arc::clone(&self.state).lock_owned()).await
+        else {
+            return Err(Failure::Overdue);
+        };
+        let timeout = timeout.saturating_sub(asked.elapsed());
+        if timeout.is_zero() {
+            return Err(Failure::Overdue);
+        }
         if state
             .left_alone_until
             .is_some_and(|until| Instant::now() < until)
@@ -196,7 +239,13 @@ impl Host {
                 state.failures = 0;
                 Ok(text)
             }
-            Err(mut failure) => {
+            Err(Missed::Late(id)) => {
+                // The engine is still at it (a first scan that waits for the disk): the host and what
+                // it read are kept, the answer is thrown away when it comes.
+                self.drain(state, id, asked + self.spec.overdue_limit, abort);
+                Err(Failure::Timeout)
+            }
+            Err(Missed::Failed(mut failure)) => {
                 // Whatever went wrong, the next question gets a fresh host:
                 // after a timeout or a broken line this one cannot be
                 // trusted to be in step.
@@ -225,6 +274,40 @@ impl Host {
         }
     }
 
+    /// Read the late answer to question `id` on a task of its own, which holds the host until then:
+    /// the answer is thrown away and the host is in step again. No answer by `deadline`, a broken
+    /// line, a `stop` or the end of the host: the process is ended.
+    fn drain(
+        &self,
+        mut state: OwnedMutexGuard<State>,
+        id: u64,
+        deadline: Instant,
+        mut abort: watch::Receiver<u64>,
+    ) {
+        let max = self.spec.max_reply_bytes;
+        tokio::spawn(async move {
+            let in_step = {
+                let Some(running) = state.running.as_mut() else {
+                    return;
+                };
+                tokio::select! {
+                    late = tokio::time::timeout_at(
+                        tokio::time::Instant::from_std(deadline),
+                        read_answer(running, id, max),
+                    ) => matches!(late, Ok(Ok(_))),
+                    _ = abort.changed() => false,
+                }
+            };
+            if in_step {
+                return;
+            }
+            if let Some(mut late) = state.running.take() {
+                eprintln!("engine host: no answer to question {id} in time, ending the host");
+                late.child.end().await;
+            }
+        });
+    }
+
     /// A number that changes when the engine's code changes.
     async fn fingerprint(&self) -> u64 {
         if self.spec.watch.is_empty() {
@@ -236,13 +319,17 @@ impl Host {
             .unwrap_or(0)
     }
 
-    /// Whether a host process is running right now (for tests and status).
+    /// Whether a host process is running right now (for tests and status). A host that is busy
+    /// with a question counts as running.
     pub async fn running(&self) -> bool {
-        self.state.lock().await.running.is_some()
+        self.state
+            .try_lock()
+            .map_or(true, |state| state.running.is_some())
     }
 
-    /// End the host (the next question starts another).
+    /// End the host (the next question starts another), also one whose late answer is waited for.
     pub async fn stop(&self) {
+        self.abort.send_modify(|n| *n = n.wrapping_add(1));
         let mut state = self.state.lock().await;
         if let Some(mut running) = state.running.take() {
             running.child.end().await;
@@ -273,6 +360,7 @@ impl Host {
             stdout: BufReader::new(stdout),
             next_id: 1,
             stderr: kept,
+            partial: Vec::new(),
         };
 
         let mut line = Vec::new();
@@ -335,6 +423,14 @@ fn fingerprint_of(dirs: &[PathBuf]) -> u64 {
     hasher.finish()
 }
 
+/// Why `exchange` brought no answer.
+enum Missed {
+    /// The question was written whole and its answer did not come in time: it may still come.
+    Late(u64),
+    /// Anything else: the host cannot be trusted to be in step.
+    Failed(Failure),
+}
+
 /// Write the question and read its answer.
 async fn exchange(
     running: &mut Running,
@@ -342,7 +438,7 @@ async fn exchange(
     params: &str,
     timeout: Duration,
     max_reply: usize,
-) -> Result<String, Failure> {
+) -> Result<String, Missed> {
     let id = running.next_id;
     running.next_id += 1;
     let line = format!("{id}\t{method}\t{params}\n");
@@ -356,27 +452,32 @@ async fn exchange(
     })
     .await;
     match sent {
-        Err(_) => return Err(Failure::Timeout),
+        // A part of the line may be in the pipe: the host is out of step.
+        Err(_) => return Err(Missed::Failed(Failure::Timeout)),
         Ok(Err(e)) => {
-            return Err(Failure::Unavailable(format!(
+            return Err(Missed::Failed(Failure::Unavailable(format!(
                 "the host's pipe is closed: {e}"
-            )));
+            ))));
         }
         Ok(Ok(())) => {}
     }
+    match tokio::time::timeout(timeout, read_answer(running, id, max_reply)).await {
+        Err(_) => Err(Missed::Late(id)),
+        Ok(answer) => answer.map_err(Missed::Failed),
+    }
+}
 
-    let mut buf = Vec::new();
-    let read = tokio::time::timeout(
-        timeout,
-        read_line(&mut running.stdout, &mut buf, max_reply + 32),
-    )
-    .await;
+/// Read the answer line to question `id`. A line for another question, or none, is a host out of
+/// step. Cancel safe: what was read of the line stays in `Running::partial`, so a caller that gives
+/// up hands the host on to `drain`, which reads on for the same answer.
+async fn read_answer(running: &mut Running, id: u64, max_reply: usize) -> Result<String, Failure> {
+    let read = read_line(&mut running.stdout, &mut running.partial, max_reply + 32).await;
+    let buf = std::mem::take(&mut running.partial);
     match read {
-        Err(_) => Err(Failure::Timeout),
-        Ok(Err(e)) => Err(Failure::Died(format!("the host's pipe failed: {e}"))),
-        Ok(Ok(false)) if buf.len() > max_reply => Err(Failure::TooLarge),
-        Ok(Ok(false)) => Err(Failure::Died("the host ended without an answer".to_owned())),
-        Ok(Ok(true)) => {
+        Err(e) => Err(Failure::Died(format!("the host's pipe failed: {e}"))),
+        Ok(false) if buf.len() > max_reply => Err(Failure::TooLarge),
+        Ok(false) => Err(Failure::Died("the host ended without an answer".to_owned())),
+        Ok(true) => {
             let text = String::from_utf8(buf)
                 .map_err(|_| Failure::Died("the answer is not UTF-8".to_owned()))?;
             let text = text.trim_end_matches(['\r', '\n']);

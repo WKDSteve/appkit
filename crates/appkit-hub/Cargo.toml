@@ -50,6 +50,12 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The persistent engine host against a host of the test's own: the test program is that host, so it
+# writes nothing to stdout before the host says `ready` (no libtest harness).
+[[test]]
+name = "engine_host"
+harness = false
+
 [dev-dependencies]
 appkit-scratch = { path = "../appkit-scratch" }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros"] }

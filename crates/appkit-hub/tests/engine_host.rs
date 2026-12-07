@@ -1,0 +1,268 @@
+//! The persistent engine host under a question that runs past its time, against a host of the test's
+//! own: this program, started by `CliEngine` as its "Neovim" with the host script of the dialect,
+//! speaks the line protocol (it knows the call by that script in its arguments; its environment is
+//! the engine's allow-list, so no variable of the test can tell it).
+//!
+//! The harness is the program's own (`harness = false`): libtest would write to stdout before the
+//! host could say `ready`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use appkit_hub::engine::{
+    CliEngine, CliEngineConfig, Engine, EngineDialect, EngineError, Method, MethodSpec,
+};
+use appkit_hub::env::Env;
+use serde_json::{json, Value};
+
+const HOST_SCRIPT: &str = "fake-host.lua";
+const VAULT_VAR: &str = "FAKEHOST_VAULT";
+/// What a process per question leaves in the vault.
+const PROCESS_MARK: &str = "a-process-ran";
+
+static HELLO: MethodSpec = MethodSpec::bare("hello", "fake.hello");
+/// A read that may take its time (`{"sleep_ms": n}`), under the limit the test gives it.
+static SCAN: MethodSpec = MethodSpec::read("scan", "fake.scan");
+/// A read under the engine's own limit.
+static QUICK: MethodSpec = MethodSpec::read("quick", "fake.quick");
+
+const DIALECT: EngineDialect = EngineDialect {
+    schema: 1,
+    schema_tag: None,
+    error_kind: "fake.error",
+    host_script: HOST_SCRIPT,
+    vault_var: VAULT_VAR,
+    extra_areas_var: "FAKEHOST_EXTRA_AREAS",
+    required_capabilities: &[],
+    hello: Method::new(&HELLO),
+    engine_name: "the fake host",
+};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a.ends_with(HOST_SCRIPT)) {
+        serve_as_host();
+        return;
+    }
+    if args.iter().any(|a| a == "call") {
+        // One process per question: what the engine falls back to when the host is gone. The tests
+        // tell it by `process`, and by the mark it leaves in the vault.
+        if let Some(vault) = std::env::var_os(VAULT_VAR) {
+            let _ = std::fs::write(Path::new(&vault).join(PROCESS_MARK), "");
+        }
+        let method = args.iter().skip_while(|a| *a != "call").nth(1).cloned();
+        let kind = format!("fake.{}", method.unwrap_or_default());
+        println!(
+            "{}",
+            json!({"schema": 1, "kind": kind, "pid": std::process::id(), "served": 0, "process": true})
+        );
+        return;
+    }
+    // `cargo test` hands its filter and switches on: a filter runs only the tests whose name holds it.
+    let filter = args.iter().skip(1).find(|a| !a.starts_with('-')).cloned();
+    let tests: [(&str, fn()); 3] = [
+        (
+            "a_late_answer_is_thrown_away_and_the_host_is_kept_warm",
+            a_late_answer_is_thrown_away_and_the_host_is_kept_warm,
+        ),
+        (
+            "the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit",
+            the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit,
+        ),
+        (
+            "a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out",
+            a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out,
+        ),
+    ];
+    for (name, test) in tests {
+        if filter.as_deref().is_some_and(|f| !name.contains(f)) {
+            continue;
+        }
+        print!("test {name} ... ");
+        test();
+        println!("ok");
+    }
+}
+
+/// The host: `ready`, then one answer line per question, each after the `sleep_ms` it asks for. It
+/// counts what it served, so a test can tell a warm host (the same process, the count goes on) from
+/// a new one.
+fn serve_as_host() {
+    use std::io::{BufRead, Write};
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "ready\t1").unwrap();
+    out.flush().unwrap();
+    let mut served = 0u64;
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { return };
+        let mut parts = line.splitn(3, '\t');
+        let (Some(id), Some(method)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        let params: Value = parts
+            .next()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| serde_json::from_str(p).ok())
+            .unwrap_or(Value::Null);
+        if let Some(ms) = params.get("sleep_ms").and_then(Value::as_u64) {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+        served += 1;
+        let doc = json!({
+            "schema": 1,
+            "kind": format!("fake.{method}"),
+            "pid": std::process::id(),
+            "served": served,
+            "process": false,
+        });
+        writeln!(out, "{id}\t{doc}").unwrap();
+        out.flush().unwrap();
+    }
+}
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("appkit-engine-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tasks.lua"), "").unwrap();
+        std::fs::write(dir.join(HOST_SCRIPT), "").unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn engine(dir: &Path, timeout: Duration) -> CliEngine {
+    CliEngine::with_host(CliEngineConfig {
+        dialect: DIALECT,
+        nvim: std::env::current_exe().unwrap(),
+        script: dir.join("tasks.lua"),
+        vault: dir.to_path_buf(),
+        lib_dir: None,
+        extra_areas: Vec::new(),
+        env: Env::from_process(),
+        timeout,
+        max_queue: 8,
+        max_reply_bytes: 64 * 1024,
+    })
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// The answer of the host: its process and how many questions it served.
+fn served_by(reply: Result<appkit_hub::engine::Reply, EngineError>) -> (u64, u64) {
+    let reply = reply.expect("an answer");
+    let doc: Value = serde_json::from_str(&reply.text).unwrap();
+    assert_eq!(doc["process"], false, "answered by the host: {doc}");
+    (
+        doc["pid"].as_u64().unwrap(),
+        doc["served"].as_u64().unwrap(),
+    )
+}
+
+fn sleep_ms(ms: u64) -> Value {
+    json!({ "sleep_ms": ms })
+}
+
+/// A scan past its limit is answered with a timeout, but the host lives on with what it read: its
+/// late answer is known by its id and thrown away, and the next question gets its own answer from
+/// the same (warm) process.
+fn a_late_answer_is_thrown_away_and_the_host_is_kept_warm() {
+    let dir = Folder::new("late");
+    runtime().block_on(async {
+        let engine = engine(&dir.0, Duration::from_secs(10))
+            .with_call_timeout(Method::new(&SCAN), Duration::from_millis(300));
+        let (pid, served) = served_by(engine.call(Method::new(&QUICK), None).await);
+        assert_eq!(served, 1);
+
+        let late = engine.call(Method::new(&SCAN), Some(&sleep_ms(1000))).await;
+        assert!(matches!(late, Err(EngineError::Timeout)), "{late:?}");
+        assert!(engine.host_running().await, "the host is kept");
+
+        // Waits behind the late answer, then gets its own (not the late one: that was question 2).
+        let next = engine.call(Method::new(&QUICK), None).await;
+        let doc: Value = serde_json::from_str(&next.as_ref().unwrap().text).unwrap();
+        assert_eq!(doc["kind"], "fake.quick");
+        assert_eq!(served_by(next), (pid, 3), "the same process, warm");
+    });
+}
+
+/// No answer within the overdue limit (from the question on): the host is ended after all, and the
+/// next question starts another.
+fn the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit() {
+    let dir = Folder::new("overdue");
+    runtime().block_on(async {
+        let engine = engine(&dir.0, Duration::from_secs(10))
+            .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200))
+            .with_overdue_limit(Duration::from_millis(1200));
+        let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
+
+        let asked = Instant::now();
+        let late = engine
+            .call(Method::new(&SCAN), Some(&sleep_ms(30_000)))
+            .await;
+        assert!(matches!(late, Err(EngineError::Timeout)), "{late:?}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            engine.host_running().await,
+            "kept while the late answer may come"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while engine.host_running().await {
+            assert!(Instant::now() < deadline, "the host was never ended");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            asked.elapsed() >= Duration::from_millis(1100),
+            "not before the limit: {:?}",
+            asked.elapsed()
+        );
+        let (again, served) = served_by(engine.call(Method::new(&QUICK), None).await);
+        assert_ne!(again, pid, "a new host");
+        assert_eq!(served, 1);
+    });
+}
+
+/// A question behind an overdue one waits within its own limit; when that runs out first it is a
+/// timeout and was never sent (the host does not answer it later), and no process runs beside the
+/// host.
+fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
+    let dir = Folder::new("behind");
+    runtime().block_on(async {
+        let engine = Arc::new(
+            engine(&dir.0, Duration::from_millis(400))
+                .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200)),
+        );
+        let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
+        let late = engine.call(Method::new(&SCAN), Some(&sleep_ms(1500))).await;
+        assert!(matches!(late, Err(EngineError::Timeout)), "{late:?}");
+
+        let behind = engine.call(Method::new(&QUICK), None).await;
+        assert!(
+            !dir.0.join(PROCESS_MARK).exists(),
+            "no process ran beside the host"
+        );
+        assert!(matches!(behind, Err(EngineError::Timeout)), "{behind:?}");
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            served_by(engine.call(Method::new(&QUICK), None).await),
+            (pid, 3),
+            "the first, the late one, this one: the one behind was not sent"
+        );
+    });
+}

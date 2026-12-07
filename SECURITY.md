@@ -289,7 +289,10 @@ typed is put on a command line.
 A persistent engine process answers questions as lines (`<id>\t<method>\t<params>`, answered by
 `<id>\t<document>`) with the same environment, request and limits. A read that loses its host is
 asked again by a process of its own; a write that was sent and not answered is an unknown outcome,
-never asked again; a question that does not come back in time kills the host; a host is replaced when
+never asked again; a question that does not come back in time is answered with a timeout, the host is
+kept and its late answer, known by its id, is thrown away (the questions after it wait behind it within
+their own time, never in a second process beside it), and a host whose late answer has not come 15
+minutes after the question is ended; a host is replaced when
 the code of the engine changed; the answer of a question is checked against its id. An app may offer a
 switch that turns the host off.
 

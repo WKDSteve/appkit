@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{oneshot, Mutex};
 
-use super::host::{Failure, Host, HostSpec};
+use super::host::{Failure, Host, HostSpec, OVERDUE_LIMIT};
 use super::wire::ascii_json;
 use super::{
     child_env, CallFuture, Engine, EngineDialect, EngineError, EngineRefusal, Method, Reply,
@@ -257,6 +257,10 @@ impl Inner {
                         EngineError::Timeout
                     });
                 }
+                // An earlier question that ran past its time still holds the host: this one was not
+                // sent, also not a write, and the host stays the one place of the engine (no process
+                // beside it).
+                Err(Failure::Overdue) => return Err(EngineError::Timeout),
                 Err(Failure::TooLarge) => {
                     let e = EngineError::Protocol("the answer is larger than the limit".to_owned());
                     return Err(if writes { e.for_write() } else { e });
@@ -392,6 +396,7 @@ impl CliEngine {
                     max_reply_bytes: cfg.max_reply_bytes,
                     watch: watched_folders(&cfg),
                     recheck,
+                    overdue_limit: OVERDUE_LIMIT,
                 })
             });
         Self {
@@ -407,8 +412,9 @@ impl CliEngine {
 
     /// Give `method` its own time limit in place of `CliEngineConfig::timeout`: a call that reads every file of the
     /// vault (the snapshot) can take far longer the first time (files never read before, a virus scanner, a busy
-    /// machine) than a question takes, and a call past its limit ends the persistent host with what it has read so far.
+    /// machine) than a question takes, and a call past its limit was answered with a timeout.
     /// The others keep the short limit: a call that hangs blocks every other one behind it.
+    /// A call past its limit keeps the host (see [`CliEngine::with_overdue_limit`]).
     ///
     /// # Panics
     ///
@@ -419,6 +425,24 @@ impl CliEngine {
             .expect("a call timeout is set before the engine is shared");
         inner.call_timeouts.retain(|(m, _)| *m != method);
         inner.call_timeouts.push((method, timeout));
+        self
+    }
+
+    /// How long the late answer of a call that ran past its limit is waited for before the
+    /// persistent host is ended after all (15 minutes from the question unless set here). Until
+    /// then the host and what it has read are kept; the calls after it wait behind it within their
+    /// own limit.
+    ///
+    /// # Panics
+    ///
+    /// When the engine was shared already (called after the engine was cloned into the hub).
+    #[must_use]
+    pub fn with_overdue_limit(mut self, limit: Duration) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("the overdue limit is set before the engine is shared");
+        if let Some(host) = inner.host.as_mut() {
+            host.set_overdue_limit(limit);
+        }
         self
     }
 
