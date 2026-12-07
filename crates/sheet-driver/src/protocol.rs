@@ -33,6 +33,8 @@ pub struct Want {
     /// `on` or `off`.
     pub state: Option<bool>,
     pub value: Option<f64>,
+    /// The text of a field (its value as UI Automation's ValuePattern reads it), whole.
+    pub text: Option<String>,
     /// A part of the title of another program's window to look in instead of the app's: the
     /// driver only reads there; the one thing it does to such a window is the `close` step.
     pub window: Option<String>,
@@ -43,6 +45,8 @@ pub struct Want {
 pub struct Seen {
     pub state: Option<bool>,
     pub value: Option<f64>,
+    /// The text of a field.
+    pub text: Option<String>,
 }
 
 /// One element of the window's tree (the control view), in document order: the window itself first.
@@ -98,6 +102,8 @@ pub trait Desktop {
     fn toggle(&mut self, name: &str) -> Result<(), String>;
     fn click(&mut self, name: &str) -> Result<(), String>;
     fn set(&mut self, name: &str, value: f64) -> Result<(), String>;
+    /// Puts `text` into the field called `name`, as a whole (what a screen reader's edit does, no keys).
+    fn fill(&mut self, name: &str, text: &str) -> Result<(), String>;
     /// Writes a picture of the window to `file`.
     fn shot(&mut self, file: &str) -> Result<(), String>;
     /// The elements of the window, at most `max` of them.
@@ -132,6 +138,9 @@ impl Desktop for NoDesktop {
         Err(UNSUPPORTED.to_owned())
     }
     fn set(&mut self, _: &str, _: f64) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn fill(&mut self, _: &str, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
     }
     fn shot(&mut self, _: &str) -> Result<(), String> {
@@ -180,6 +189,11 @@ fn want(value: &Value) -> Result<Want, String> {
         by,
         state,
         value: value.get("value").and_then(Value::as_f64),
+        text: match value.get("text") {
+            None => None,
+            Some(Value::String(t)) => Some(t.clone()),
+            Some(_) => return Err("text is the whole text of a field, a string".to_owned()),
+        },
         window,
     })
 }
@@ -203,6 +217,11 @@ fn holds(want: &Want, seen: Option<&Seen>) -> Result<(), String> {
             Some(got) if (got - value).abs() < 0.01 => {}
             got => return Err(format!("{:?} has the value {got:?}", want.name)),
         }
+    }
+    if let Some(text) = &want.text
+        && seen.text.as_ref() != Some(text)
+    {
+        return Err(format!("{:?} has the text {:?}", want.name, seen.text));
     }
     Ok(())
 }
@@ -280,6 +299,12 @@ fn step(desktop: &mut dyn Desktop, sheet: &Sheet, step: &Value) -> Result<Option
             .and_then(Value::as_f64)
             .ok_or_else(|| "set needs a value".to_owned())?;
         desktop.set(name, value)?;
+    } else if let Some(name) = step.get("fill").and_then(Value::as_str) {
+        let text = step
+            .get("value")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "fill needs a value, the text".to_owned())?;
+        desktop.fill(name, text)?;
     } else if let Some(name) = step.get("shot").and_then(Value::as_str) {
         let file = sheet.shot_file(name)?;
         desktop.shot(&file)?;
@@ -611,6 +636,17 @@ mod tests {
             self.elements.get_mut(name).ok_or("unknown")?.value = Some(value);
             Ok(())
         }
+        fn fill(&mut self, name: &str, text: &str) -> Result<(), String> {
+            let field = self
+                .elements
+                .get_mut(name)
+                .ok_or_else(|| format!("no element is called {name:?}"))?;
+            if field.text.is_none() {
+                return Err(format!("{name:?} takes no text"));
+            }
+            field.text = Some(text.to_owned());
+            Ok(())
+        }
         fn shot(&mut self, file: &str) -> Result<(), String> {
             self.shots.push(file.to_owned());
             Ok(())
@@ -634,6 +670,7 @@ mod tests {
             Seen {
                 state: Some(false),
                 value: None,
+                text: None,
             },
         );
         f.elements.insert(
@@ -641,6 +678,7 @@ mod tests {
             Seen {
                 state: None,
                 value: Some(-3.0),
+                text: None,
             },
         );
         f
@@ -980,6 +1018,57 @@ mod tests {
             matches,
             is_it,
         }
+    }
+
+    #[test]
+    fn fill_puts_the_text_into_the_field_and_expect_reads_it() {
+        let mut f = fake();
+        f.elements.insert(
+            "Note".to_owned(),
+            Seen {
+                text: Some(String::new()),
+                ..Seen::default()
+            },
+        );
+        let a = run(&mut f, &json!({ "fill": "Note", "value": "Grün & more" }));
+        assert_eq!(a["ok"], true, "{a}");
+        let a = run(
+            &mut f,
+            &json!({ "expect": { "name": "Note", "text": "Grün & more" } }),
+        );
+        assert_eq!(a["ok"], true, "{a}");
+        let a = run(
+            &mut f,
+            &json!({ "expect": { "name": "Note", "text": "Grün" } }),
+        );
+        assert!(
+            a["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("has the text")),
+            "{a}"
+        );
+        // a field is filled with text, a control without one says so, a name that is not there never acts
+        let a = run(&mut f, &json!({ "fill": "Note" }));
+        assert!(
+            a["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("needs a value")),
+            "{a}"
+        );
+        let a = run(&mut f, &json!({ "fill": "mute", "value": "x" }));
+        assert!(
+            a["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("takes no text")),
+            "{a}"
+        );
+        let a = run(&mut f, &json!({ "fill": "nope", "value": "x" }));
+        assert_eq!(a["ok"], false);
+        let a = run(&mut f, &json!({ "expect": { "name": "Note", "text": 1 } }));
+        assert!(
+            a["reason"].as_str().is_some_and(|r| r.contains("a string")),
+            "{a}"
+        );
     }
 
     #[test]

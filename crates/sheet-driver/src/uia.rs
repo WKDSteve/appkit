@@ -21,9 +21,10 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-    IUIAutomationTreeWalker, IUIAutomationWindowPattern, ToggleState_On, TreeScope_Descendants,
-    UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId, UIA_RangeValuePatternId,
-    UIA_SelectionItemPatternId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_WindowPatternId,
+    IUIAutomationTreeWalker, IUIAutomationValuePattern, IUIAutomationWindowPattern, ToggleState_On,
+    TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
+    UIA_RangeValuePatternId, UIA_SelectionItemPatternId, UIA_TextControlTypeId,
+    UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowPatternId,
 };
 use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -175,6 +176,20 @@ impl Uia {
             n => Err(format!("{n} elements are called {name:?}")),
         }
     }
+
+    /// The text of the one element called `name` that takes text (as `fill` finds it), for a test.
+    #[cfg(test)]
+    fn field_text(&mut self, name: &str) -> Option<String> {
+        let found = self.elements(name, By::Name).ok()?;
+        // SAFETY: counted references.
+        found.iter().find_map(|e| unsafe {
+            e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .ok()
+                .filter(|p| p.CurrentIsReadOnly().is_ok_and(|r| !r.as_bool()))
+                .and_then(|p| p.CurrentValue().ok())
+                .map(|v| v.to_string())
+        })
+    }
 }
 
 /// The control types from `UIA_ButtonControlTypeId` (50000) on, in English and lower case: the localized name of a
@@ -278,7 +293,12 @@ fn seen(mut found: Vec<IUIAutomationElement>, name: &str, by: By) -> Result<Opti
             .GetCurrentPatternAs::<IUIAutomationRangeValuePattern>(UIA_RangeValuePatternId)
             .ok()
             .and_then(|p| p.CurrentValue().ok());
-        Ok(Some(Seen { state, value }))
+        let text = element
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()
+            .and_then(|p| p.CurrentValue().ok())
+            .map(|v| v.to_string());
+        Ok(Some(Seen { state, value, text }))
     }
 }
 
@@ -426,6 +446,32 @@ impl Desktop for Uia {
                 .and_then(|p| p.SetValue(value))
         }
         .map_err(|e| format!("{name:?} cannot be set: {}", text(&e)))
+    }
+
+    fn fill(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let found = self.elements(name, By::Name)?;
+        if found.is_empty() {
+            return Err(format!("no element is called {name:?}"));
+        }
+        // A Win32 field takes the name of its label, so two elements share it: the one that takes text is meant.
+        // SAFETY: counted references; an element without the pattern, or a read-only one, takes no text.
+        let mut fields: Vec<IUIAutomationValuePattern> = found
+            .iter()
+            .filter_map(|e| unsafe {
+                e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .ok()
+                    .filter(|p| p.CurrentIsReadOnly().is_ok_and(|r| !r.as_bool()))
+            })
+            .collect();
+        let field = match fields.len() {
+            0 => return Err(format!("{name:?} takes no text")),
+            1 => fields.remove(0),
+            n => return Err(format!("{n} elements called {name:?} take text")),
+        };
+        // SAFETY: a counted reference and a string that outlives the call. SetValue is what egui's TextEdit (0.37 on)
+        // and a Win32 edit take from a screen reader: the whole text, no keys, no focus needed.
+        unsafe { field.SetValue(&BSTR::from(value)) }
+            .map_err(|e| format!("{name:?} cannot be filled: {}", text(&e)))
     }
 
     fn tree(&mut self, max: usize) -> Result<Tree, String> {
@@ -764,6 +810,9 @@ mod scan_tests {
             child(w!("BUTTON"), w!("Save"), 10);
             child(w!("STATIC"), w!("Twice"), 40);
             child(w!("STATIC"), w!("Twice"), 70);
+            // a field with a label before it, as a dialog lays it out: its name is the label's text
+            child(w!("STATIC"), w!("Note:"), 100);
+            child(w!("EDIT"), w!("old"), 130);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = ready.send(());
             let mut msg = MSG::default();
@@ -776,6 +825,56 @@ mod scan_tests {
             }
             let _ = DestroyWindow(hwnd);
         }
+    }
+
+    /// Runs `body` against the test window, which goes away afterwards.
+    fn with_window<T>(body: impl FnOnce(&mut Uia) -> T) -> T {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let owner = {
+            let stop = stop.clone();
+            std::thread::spawn(move || window(stop, tx))
+        };
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the window");
+        let mut uia = Uia::default();
+        let out = body(&mut uia);
+        stop.store(true, Ordering::SeqCst);
+        let _ = owner.join();
+        out
+    }
+
+    #[test]
+    fn fill_puts_the_whole_text_into_a_real_field() {
+        let (name, seen) = with_window(|uia| {
+            uia.open(
+                std::process::id(),
+                Some(TITLE),
+                420,
+                320,
+                Duration::from_secs(10),
+            )
+            .expect("open");
+            let tree = uia.tree(100).expect("the tree");
+            let field = tree
+                .nodes
+                .iter()
+                .find(|n| n.role == "edit")
+                .expect("the field")
+                .name
+                .clone();
+            let filled = uia.fill(&field, "Grün & more");
+            let seen = uia.field_text(&field);
+            let refused = uia.fill("Save", "x");
+            assert!(filled.is_ok(), "{filled:?}");
+            assert!(
+                refused.as_ref().is_err_and(|e| e.contains("takes no text")),
+                "a button takes no text: {refused:?}"
+            );
+            (field, seen)
+        });
+        assert!(!name.is_empty(), "the field has a name");
+        assert_eq!(seen.as_deref(), Some("Grün & more"));
     }
 
     #[test]
