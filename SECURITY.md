@@ -273,7 +273,9 @@ a file.
 ## What an engine process gets
 
 An engine (a Neovim script the app names) runs with an empty environment plus a short list: `PATH`,
-`PATHEXT`, `REPOS_DIR`, `SystemRoot`, `windir`, `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, and the
+`PATHEXT`, `REPOS_DIR`, `SystemRoot`, `windir`, `TEMP`, `TMP`, `TMPDIR`, `HOME`, `USERPROFILE`, the folders
+of the user's state, data and cache (`XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `LOCALAPPDATA`: where Neovim's
+`stdpath()` lie, so the engine reads the state the runs of the hub write; `XDG_CONFIG_HOME` stays out), and the
 switches the hub sets from its own settings (the vault and the extra areas, under the names of the
 app's dialect, and `LIB_NVIM_DIR`). Besides them an app may pass on variables by name (`Env::pass`: a
 variable its engine reads, such as the rules-vault of tasks.nvim; the app's own list, which a person may change in

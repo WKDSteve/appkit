@@ -178,7 +178,11 @@ pub trait Engine: Send + Sync {
 /// The variables a child process gets, and nothing else (concept 5.5 Nr. 11).
 ///
 /// `PATH`, the system root and the temp and home variables are what any
-/// program needs. The three engine switches are set from the hub's own
+/// program needs. The folders of the user's state, data and cache (`XDG_STATE_HOME`, `XDG_DATA_HOME`,
+/// `XDG_CACHE_HOME`, `LOCALAPPDATA` on Windows) are where Neovim's `stdpath('state'|'data'|'cache')` lie, as `HOME`
+/// says where home is: without them the engine looked for the state somewhere else than the runs the hub starts with
+/// its whole environment (the results of `testing sheets run`, 2026-12-07). `XDG_CONFIG_HOME` stays out: it names the
+/// files Neovim starts with. The three engine switches are set from the hub's own
 /// settings, never copied from whatever the environment holds; every other
 /// switch of the engine beyond them (trust, marker docs, files) is left out on purpose, unless the app passes it by
 /// name ([`Env::pass`]: a variable the engine reads that the app knows of, a list a person may change). A passed name
@@ -196,6 +200,11 @@ pub fn child_env(env: &Env, engine: Option<&EngineVars<'_>>) -> Vec<(OsString, O
         "TMPDIR",
         "HOME",
         "USERPROFILE",
+        // where the state, data and cache of the user's Neovim are: the engine reads them as the runs do
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "LOCALAPPDATA",
     ];
     let mut out: Vec<(OsString, OsString)> = PASS
         .iter()
@@ -438,6 +447,50 @@ mod dialect_tests {
         assert!(!got
             .iter()
             .any(|(k, _)| k == "UNSET_HERE" || k == "GONE" || k == "SECRET"));
+    }
+
+    #[test]
+    fn the_child_finds_the_users_state_data_and_cache_but_not_the_config() {
+        let env = Env::from_pairs([
+            ("PATH", "/bin"),
+            ("XDG_STATE_HOME", "/u/.local/state"),
+            ("XDG_DATA_HOME", "/u/.local/share"),
+            ("XDG_CACHE_HOME", "/u/.cache"),
+            ("XDG_CONFIG_HOME", "/u/.config"),
+            ("LOCALAPPDATA", "C:/Users/u/AppData/Local"),
+        ]);
+        let vars = EngineVars {
+            dialect: RULES,
+            vault: std::path::Path::new("/the/vault"),
+            lib_dir: None,
+            extra_areas: &[],
+        };
+        for got in [child_env(&env, Some(&vars)), child_env(&env, None)] {
+            let got: Vec<(String, String)> = got
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect();
+            for (k, v) in [
+                ("XDG_STATE_HOME", "/u/.local/state"),
+                ("XDG_DATA_HOME", "/u/.local/share"),
+                ("XDG_CACHE_HOME", "/u/.cache"),
+                ("LOCALAPPDATA", "C:/Users/u/AppData/Local"),
+            ] {
+                assert!(got.contains(&(k.to_owned(), v.to_owned())), "{k}: {got:?}");
+            }
+            // the files Neovim starts with are not the hub's to hand on
+            assert!(!got.iter().any(|(k, _)| k == "XDG_CONFIG_HOME"), "{got:?}");
+        }
+        // an app cannot pass the config folder by name either
+        let passed = Env::from_pairs([("XDG_CONFIG_HOME", "/u/.config")]).pass(["XDG_CONFIG_HOME"]);
+        assert!(!child_env(&passed, Some(&vars))
+            .iter()
+            .any(|(k, _)| k == "XDG_CONFIG_HOME"));
     }
 
     #[test]
