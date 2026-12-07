@@ -22,7 +22,7 @@ use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedReceiver;
-use tokio::sync::{broadcast, Mutex as AsyncMutex, Notify};
+use tokio::sync::{broadcast, watch, Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 
 use crate::engine::{Engine, EngineError, Method};
@@ -207,6 +207,13 @@ pub struct SnapshotStore {
     /// The cause of the last scan asked for and not done yet: the event of the read that does it names it, also when
     /// that read was started by a request.
     pending_cause: Mutex<Option<&'static str>>,
+    /// Set by `stop`: the app put another runtime in place of this one. No read asks the engine from then on, and
+    /// the one under way is given up (its engine call is dropped).
+    stopped: watch::Sender<bool>,
+    /// How many reads failed so far, and the error of the last one: a read that waited at the gate behind a read that
+    /// failed gets that error instead of asking the engine once more.
+    failures: AtomicU64,
+    last_failure: Mutex<Option<EngineError>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -248,7 +255,24 @@ impl SnapshotStore {
             me: me.clone(),
             wanted: AtomicU64::new(0),
             pending_cause: Mutex::new(None),
+            stopped: watch::Sender::new(false),
+            failures: AtomicU64::new(0),
+            last_failure: Mutex::new(None),
         })
+    }
+
+    /// The runtime this store belongs to is being replaced (another vault, the hub stops): the reads that run on
+    /// tasks of their own (`current`, `refresh`, `refresh_soon`) would otherwise go on asking the engine, and keep it
+    /// alive, beside the store that takes its place. From now on every read fails without asking the engine, and the
+    /// one under way is given up.
+    pub fn stop(&self) {
+        self.stopped.send_replace(true);
+    }
+
+    /// Was the store stopped?
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        *self.stopped.borrow()
     }
 
     /// Is there an engine to ask?
@@ -323,14 +347,39 @@ impl SnapshotStore {
             })
     }
 
-    /// Under the gate: the snapshot held when it is fresh (whoever held the gate may have done it), else one fetch.
+    /// Under the gate: the snapshot held when it is fresh (whoever held the gate may have done it), the error of a
+    /// read that failed while this one waited, else one fetch. Given up when the store is stopped.
     async fn read_gated(&self, cause: &'static str) -> Result<Arc<Cached>, EngineError> {
-        let _gate = self.fetching.lock().await;
-        if let Some(c) = self.cached().filter(|c| self.fresh_enough(c)) {
-            return Ok(c);
+        let mut stopped = self.stopped.subscribe();
+        if *stopped.borrow_and_update() {
+            return Err(stopped_error());
         }
-        let cause = lock(&self.pending_cause).take().unwrap_or(cause);
-        self.fetch_and_install(cause).await
+        // Taken before the wait at the gate: a failure after this is one this read waited for.
+        let failures_before = self.failures.load(Ordering::Acquire);
+        let read = async {
+            let _gate = self.fetching.lock().await;
+            if let Some(c) = self.cached().filter(|c| self.fresh_enough(c)) {
+                return Ok(c);
+            }
+            if self.failures.load(Ordering::Acquire) != failures_before
+                && let Some(e) = lock(&self.last_failure).clone()
+            {
+                return Err(e);
+            }
+            let cause = lock(&self.pending_cause).take().unwrap_or(cause);
+            let result = self.fetch_and_install(cause).await;
+            if let Err(e) = &result {
+                *lock(&self.last_failure) = Some(e.clone());
+                self.failures.fetch_add(1, Ordering::AcqRel);
+                // The scan asked for is still not done: the read that does it names it.
+                lock(&self.pending_cause).get_or_insert(cause);
+            }
+            result
+        };
+        tokio::select! {
+            result = read => result,
+            _ = stopped.wait_for(|s| *s) => Err(stopped_error()),
+        }
     }
 
     async fn fetch_text(&self) -> Result<String, EngineError> {
@@ -497,6 +546,11 @@ impl SnapshotStore {
     }
 }
 
+/// What a read of a stopped store answers: nothing was asked.
+fn stopped_error() -> EngineError {
+    EngineError::Spawn("the store was stopped".to_owned())
+}
+
 /// A digest is a header value: letters, digits and a colon, nothing else.
 fn plain_digest(digest: &str) -> bool {
     !digest.is_empty()
@@ -595,6 +649,9 @@ pub fn spawn_refresher(
         );
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            if store.is_stopped() {
+                return;
+            }
             let cause = tokio::select! {
                 hint = hints.recv() => match hint {
                     None => return,
@@ -681,6 +738,10 @@ mod tests {
     struct Slow {
         delay: Duration,
         calls: AtomicU64,
+        /// Calls that ran to their answer (a call whose future was dropped does not).
+        answered: AtomicU64,
+        /// The answers from now on are failures (a scan past its limit).
+        failing: std::sync::atomic::AtomicBool,
     }
 
     impl Slow {
@@ -688,10 +749,18 @@ mod tests {
             Arc::new(Self {
                 delay,
                 calls: AtomicU64::new(0),
+                answered: AtomicU64::new(0),
+                failing: std::sync::atomic::AtomicBool::new(false),
             })
         }
         fn calls(&self) -> u64 {
             self.calls.load(Ordering::Acquire)
+        }
+        fn answered(&self) -> u64 {
+            self.answered.load(Ordering::Acquire)
+        }
+        fn fail(&self, failing: bool) {
+            self.failing.store(failing, Ordering::Release);
         }
     }
 
@@ -704,6 +773,10 @@ mod tests {
             Box::pin(async move {
                 let n = self.calls.fetch_add(1, Ordering::AcqRel) + 1;
                 tokio::time::sleep(self.delay).await;
+                self.answered.fetch_add(1, Ordering::AcqRel);
+                if self.failing.load(Ordering::Acquire) {
+                    return Err(EngineError::Timeout);
+                }
                 Ok(crate::engine::Reply {
                     kind: method.reply_kind().to_owned(),
                     text: format!(
@@ -783,6 +856,81 @@ mod tests {
             3,
             "the first read, the scan under way, one after it"
         );
+    }
+
+    /// A vault is changed while the first scan of the old one runs: the store of the old runtime is stopped, the read
+    /// under way is given up (its engine call is dropped) and no read after it asks the engine.
+    #[tokio::test]
+    async fn a_stopped_store_gives_up_the_read_under_way_and_asks_no_more() {
+        let engine = Slow::new(Duration::from_millis(300));
+        let store = slow_store(&engine);
+        let under_way = tokio::spawn({
+            let store = Arc::clone(&store);
+            async move { store.current().await.map(|_| ()) }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(engine.calls(), 1, "the read is under way");
+        let stopped_at = Instant::now();
+        store.stop();
+        let given_up = under_way.await.unwrap();
+        assert!(given_up.is_err(), "the read under way ends with the stop");
+        assert!(
+            stopped_at.elapsed() < Duration::from_millis(200),
+            "without waiting for the engine"
+        );
+        assert!(store.current().await.is_err());
+        assert!(store.refresh("fs").await.is_err());
+        store.refresh_soon("ops");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(engine.calls(), 1, "nothing asked after the stop");
+        assert_eq!(engine.answered(), 0, "the call under way was dropped");
+        assert!(store.latest().is_none());
+    }
+
+    /// A scan fails (past its limit): those that waited at the gate behind it get its error instead of scanning once
+    /// more each; the next question after it asks again.
+    #[tokio::test]
+    async fn reads_that_waited_for_a_failed_read_get_its_error() {
+        let engine = Slow::new(Duration::from_millis(150));
+        engine.fail(true);
+        let store = slow_store(&engine);
+        let first = tokio::spawn({
+            let store = Arc::clone(&store);
+            async move { store.current().await.map(|_| ()) }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let waiting: Vec<_> = (0..3)
+            .map(|_| {
+                let store = Arc::clone(&store);
+                tokio::spawn(async move { store.current().await.map(|_| ()) })
+            })
+            .collect();
+        assert!(matches!(first.await.unwrap(), Err(EngineError::Timeout)));
+        for w in waiting {
+            assert!(
+                matches!(w.await.unwrap(), Err(EngineError::Timeout)),
+                "the error of the read it waited for"
+            );
+        }
+        assert_eq!(engine.calls(), 1, "one scan, not one per waiting read");
+        engine.fail(false);
+        assert_eq!(store.current().await.unwrap().rev.as_deref(), Some("rev:2"));
+        assert_eq!(engine.calls(), 2, "the next question asks again");
+    }
+
+    /// A scan asked for by a write fails: the read that does it later still names the write as its cause.
+    #[tokio::test]
+    async fn the_cause_of_a_failed_scan_is_kept_for_the_read_that_does_it() {
+        let engine = Slow::new(Duration::from_millis(10));
+        let store = slow_store(&engine);
+        store.current().await.unwrap();
+        let (mut rx, _, _) = store.subscribe();
+        engine.fail(true);
+        assert!(store.refresh("ops").await.is_err());
+        engine.fail(false);
+        store.current().await.unwrap();
+        let change = rx.recv().await.unwrap();
+        assert_eq!(change.cause, "ops");
     }
 
     /// An engine in the test that keeps what it was asked with.

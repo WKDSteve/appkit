@@ -103,7 +103,7 @@ pub struct EngineRefusal {
 }
 
 /// Why a call produced no answer.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum EngineError {
     /// The engine answered with a `tasks.error` document.
     Refused(EngineRefusal),
