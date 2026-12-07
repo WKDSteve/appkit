@@ -11,9 +11,11 @@
 //!   be able to share this seam);
 //! * every process has a watchdog: past its time it is killed;
 //! * the child gets the allow-listed environment and nothing else;
-//! * a question runs to its end even when the caller gives up, so a client
-//!   that disconnects never kills a write half way; a read that nobody waits
-//!   for any more is dropped before it starts;
+//! * a write runs to its end even when the caller gives up, so a client
+//!   that disconnects never kills it half way; a read that nobody waits for
+//!   any more is dropped, before it starts or while it runs (its process is
+//!   ended; the host keeps going and its late answer is thrown away), so a
+//!   runtime that was replaced does not keep the engine busy;
 //! * a write that does not end with a document is reported as
 //!   [`EngineError::OutcomeUnknown`], never as a plain failure.
 
@@ -29,7 +31,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{oneshot, Mutex};
 
-use super::host::{Failure, Host, HostSpec, OVERDUE_LIMIT};
+use super::host::{Failure, GaveUp, Host, HostSpec, OVERDUE_LIMIT};
 use super::wire::ascii_json;
 use super::{
     child_env, CallFuture, Engine, EngineDialect, EngineError, EngineRefusal, Method, Reply,
@@ -118,6 +120,16 @@ pub struct CliEngine {
     inner: Arc<Inner>,
 }
 
+/// What a read whose caller gave up ends with (nobody reads it).
+fn gave_up_error() -> EngineError {
+    EngineError::Process("the caller gave up".to_owned())
+}
+
+/// A question that runs to its end whatever its caller does.
+fn never_given_up() -> GaveUp {
+    Box::pin(std::future::pending())
+}
+
 /// How many times the usual time a check may take (it reads every file and asks git).
 const CHECK_TIMEOUT_FACTOR: u32 = 10;
 
@@ -199,6 +211,7 @@ impl Inner {
         stdin: Option<String>,
         writes: bool,
         abandoned: impl Fn() -> bool,
+        mut gave_up: GaveUp,
     ) -> Result<Reply, EngineError> {
         // The check reads every task file and may ask git: it takes minutes where a question takes a moment. It runs
         // as a process of its own, outside the place and the persistent host, so that a write, a task and a question
@@ -213,7 +226,7 @@ impl Inner {
         // is a dry run: it changes nothing). A write is always carried out:
         // its caller may be gone, its client knows it by `client_op_id`.
         if !writes && abandoned() {
-            return Err(EngineError::Process("the caller gave up".to_owned()));
+            return Err(gave_up_error());
         }
 
         let vars = EngineVars {
@@ -225,7 +238,12 @@ impl Inner {
         if let Some(host) = self.host.as_ref().filter(|_| !aside) {
             let params = stdin.as_deref().unwrap_or("");
             match host
-                .ask(method.as_str(), params, self.timeout_of(method))
+                .ask(
+                    method.as_str(),
+                    params,
+                    self.timeout_of(method),
+                    &mut gave_up,
+                )
                 .await
             {
                 Ok(text) => {
@@ -286,7 +304,11 @@ impl Inner {
             // What an engine call started on purpose stays, as before.
             leftovers: Leftovers::Keep,
         };
-        let result = child::run(run).await;
+        // A read whose caller gave up ends its process (`child::run` ends it when dropped).
+        let result = tokio::select! {
+            result = child::run(run) => result,
+            () = &mut gave_up => return Err(gave_up_error()),
+        };
         drop(permit);
 
         let out = result.map_err(|e| match e {
@@ -517,16 +539,28 @@ impl CliEngine {
         // leaving it to run on beside a new one.
         if method.is_aside() {
             let _place = place;
-            return self.inner.execute(method, stdin, false, || false).await;
+            return self
+                .inner
+                .execute(method, stdin, false, || false, never_given_up())
+                .await;
         }
         let (tx, rx) = oneshot::channel();
+        // Dropped with the caller's future: a read is given up then, also while it runs.
+        let (_caller, gone) = oneshot::channel::<()>();
+        let gave_up: GaveUp = if writes {
+            never_given_up()
+        } else {
+            Box::pin(async move {
+                let _ = gone.await;
+            })
+        };
         let inner = Arc::clone(&self.inner);
         // The work runs on its own task: dropping the caller's future does
         // not kill a child that may be writing task files.
         tokio::spawn(async move {
             let _place = place;
             let result = inner
-                .execute(method, stdin, writes, || tx.is_closed())
+                .execute(method, stdin, writes, || tx.is_closed(), gave_up)
                 .await;
             let _ = tx.send(result);
         });

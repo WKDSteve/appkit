@@ -30,8 +30,10 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
+use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -76,6 +78,12 @@ pub struct HostSpec {
 
 /// The most files that are looked at when the engine's code is fingerprinted.
 const MAX_WATCHED_FILES: usize = 5000;
+
+/// Resolves when the caller of a question gave up on it (`CliEngine`: a read nobody waits for any
+/// more). It is only looked at while the answer is awaited: the question was written whole, and its
+/// late answer is thrown away as one past its time. A question that may not be given up passes
+/// one that never resolves.
+pub type GaveUp = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// Why a question did not get its answer from the host.
 #[derive(Debug)]
@@ -157,6 +165,7 @@ impl Host {
         method: &str,
         params: &str,
         timeout: Duration,
+        gave_up: &mut GaveUp,
     ) -> Result<String, Failure> {
         // The line protocol has one question per line.
         if params.contains(['\n', '\r']) || method.contains(['\t', '\n']) {
@@ -232,7 +241,7 @@ impl Host {
         let max = self.spec.max_reply_bytes;
         let outcome = {
             let running = state.running.as_mut().expect("started above");
-            exchange(running, method, params, timeout, max).await
+            exchange(running, method, params, timeout, max, gave_up).await
         };
         match outcome {
             Ok(text) => {
@@ -438,6 +447,7 @@ async fn exchange(
     params: &str,
     timeout: Duration,
     max_reply: usize,
+    gave_up: &mut GaveUp,
 ) -> Result<String, Missed> {
     let id = running.next_id;
     running.next_id += 1;
@@ -461,9 +471,13 @@ async fn exchange(
         }
         Ok(Ok(())) => {}
     }
-    match tokio::time::timeout(timeout, read_answer(running, id, max_reply)).await {
-        Err(_) => Err(Missed::Late(id)),
-        Ok(answer) => answer.map_err(Missed::Failed),
+    // A caller that gave up leaves the answer to come late, as one past its time does.
+    tokio::select! {
+        answer = tokio::time::timeout(timeout, read_answer(running, id, max_reply)) => match answer {
+            Err(_) => Err(Missed::Late(id)),
+            Ok(answer) => answer.map_err(Missed::Failed),
+        },
+        () = gave_up => Err(Missed::Late(id)),
     }
 }
 

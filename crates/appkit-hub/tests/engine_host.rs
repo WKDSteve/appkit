@@ -20,6 +20,8 @@ const HOST_SCRIPT: &str = "fake-host.lua";
 const VAULT_VAR: &str = "FAKEHOST_VAULT";
 /// What a process per question leaves in the vault.
 const PROCESS_MARK: &str = "a-process-ran";
+/// What the host counts up in the vault while it lives.
+const HEARTBEAT: &str = "heartbeat";
 
 static HELLO: MethodSpec = MethodSpec::bare("hello", "fake.hello");
 /// A read that may take its time (`{"sleep_ms": n}`), under the limit the test gives it.
@@ -61,7 +63,7 @@ fn main() {
     }
     // `cargo test` hands its filter and switches on: a filter runs only the tests whose name holds it.
     let filter = args.iter().skip(1).find(|a| !a.starts_with('-')).cloned();
-    let tests: [(&str, fn()); 3] = [
+    let tests: [(&str, fn()); 4] = [
         (
             "a_late_answer_is_thrown_away_and_the_host_is_kept_warm",
             a_late_answer_is_thrown_away_and_the_host_is_kept_warm,
@@ -73,6 +75,10 @@ fn main() {
         (
             "a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out",
             a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out,
+        ),
+        (
+            "a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it",
+            a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it,
         ),
     ];
     for (name, test) in tests {
@@ -90,6 +96,17 @@ fn main() {
 /// a new one.
 fn serve_as_host() {
     use std::io::{BufRead, Write};
+    if let Some(vault) = std::env::var_os(VAULT_VAR) {
+        let beat = Path::new(&vault).join(HEARTBEAT);
+        std::thread::spawn(move || {
+            let mut n = 0u64;
+            loop {
+                n += 1;
+                let _ = std::fs::write(&beat, n.to_string());
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        });
+    }
     let mut out = std::io::stdout().lock();
     writeln!(out, "ready\t1").unwrap();
     out.flush().unwrap();
@@ -264,5 +281,34 @@ fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
             (pid, 3),
             "the first, the late one, this one: the one behind was not sent"
         );
+    });
+}
+
+fn heartbeat(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(HEARTBEAT)).unwrap_or_default()
+}
+
+/// A read whose caller gives up while it runs (a store of a runtime that was replaced) does not keep
+/// the engine: its place is free at once, and the host ends when the engine is dropped, not when the
+/// answer would have come.
+fn a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it() {
+    let dir = Folder::new("gaveup");
+    runtime().block_on(async {
+        let engine = engine(&dir.0, Duration::from_secs(10));
+        served_by(engine.call(Method::new(&QUICK), None).await);
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(200),
+            engine.call(Method::new(&SCAN), Some(&sleep_ms(3000))),
+        )
+        .await;
+        assert!(gave_up.is_err(), "the caller gave up");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(engine.queued(), 0, "the place of the read is free");
+
+        drop(engine);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let before = heartbeat(&dir.0);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(heartbeat(&dir.0), before, "the host ended with the engine");
     });
 }
