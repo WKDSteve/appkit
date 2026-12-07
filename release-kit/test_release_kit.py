@@ -1189,6 +1189,18 @@ class InstallPs1Test(unittest.TestCase):
                     self.assertEqual(started.get("nonewwindow"), "False")
                     self.assertEqual(self.out_text(), "", "the real setup did not run")
 
+    def test_a_setup_turned_down_at_its_start_says_so(self) -> None:
+        # SmartScreen's "Don't run" or a cancelled question for administrator rights: Start-Process fails as a whole.
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        refuse = ("function Start-Process { param($FilePath, $ArgumentList, [switch] $Wait, [switch] $PassThru, "
+                  "[switch] $NoNewWindow) throw 'The operation was canceled by the user' }; ")
+        for shell in self.each_shell():
+            res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind nsis", silent=False, prelude=refuse)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("install.ps1: the setup did not start (The operation was canceled by the user): nothing was "
+                          "installed", flat(res.stdout + res.stderr))
+
     def test_more_arguments_go_to_the_wizard_too(self) -> None:
         setup = self.fake("demo-setup.cmd")
         write_sums(self.tmp, setup)
@@ -2335,7 +2347,7 @@ class NoConsoleWindowTest(unittest.TestCase):
         starts = [line.strip() for line in text.splitlines() if "Start-Process" in line and not line.strip().startswith("#")]
         self.assertTrue(starts, "install.ps1 starts the setup with Start-Process")
         for line in starts:
-            if line == "$proc = Start-Process @start":
+            if line == "try { $proc = Start-Process @start }":
                 continue
             self.assertIn("-NoNewWindow", line, "a console setup would open a window of its own")
         self.assertIn("$env:GITHUB_ACTIONS -ceq 'true'", text)

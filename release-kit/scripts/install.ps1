@@ -421,7 +421,10 @@ Parameters (all optional):
                 # first. Start-Process refuses an empty -ArgumentList.
                 $start = @{ FilePath = $path; Wait = $true; PassThru = $true }
                 if ($flags.Count -gt 0) { $start['ArgumentList'] = $flags }
-                $proc = Start-Process @start
+                # Turned down at SmartScreen or at the question for administrator rights, the start fails as a whole:
+                # said as such, not as the bare error of Start-Process.
+                try { $proc = Start-Process @start }
+                catch { Exit-Install "the setup did not start ($($_.Exception.Message)): nothing was installed" }
             }
             if ($proc.ExitCode -ne 0) {
                 # The usual cause: the app still runs and locks the files the setup replaces. A silent Inno Setup
