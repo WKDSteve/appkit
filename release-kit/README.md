@@ -8,7 +8,7 @@ install script that installs exactly that build.
 |---|---|
 | `prepare/` | A GitHub Action: which commit is built: the newest one of `main` with a green CI run (or one named by hand). Makes the pre-release `latest` once. |
 | `publish/` | A GitHub Action: puts the built files, the stamped install scripts and `SHA256SUMS` on `latest` (and moves it) or on a release draft, and attests them (see "Attestation"). Its steps are `publish.sh`. |
-| `scripts/install.ps1` | Windows: downloads the build, checks it against `SHA256SUMS`, installs it for the current user. |
+| `scripts/install.ps1` | Windows, for a build machine or a copy you keep: downloads the build (marked as from the internet), checks it against `SHA256SUMS`, installs it for the current user. A person installs from the browser instead (see "How a person installs on Windows"). |
 | `scripts/install.sh` | Linux and macOS: the same. |
 | `stamp.py` | Writes the repository, the app and the channel into a copy of an install script. |
 | `version_json.py` | Writes `version.json`, which `publish.sh` puts on every build (see below). |
@@ -83,71 +83,94 @@ with it, instead of reading the release API of each app:
 - A later minor version only adds keys; a reader ignores what it does not know. A file of the name
   `version.json` among the built or extra files is refused: the name is the kit's.
 
+## How a person installs on Windows
+
+Download, check, start: no line that downloads and runs a script, no switched-off execution policy, no
+silent setup.
+
+1. Open the release page (`https://github.com/OWNER/NAME/releases/latest` for the newest release,
+   `https://github.com/OWNER/NAME/releases/tag/latest` for the rolling build) and download the Windows
+   file (the setup, or the program of a hub) and `SHA256SUMS`. The browser marks both as coming from the
+   internet (Mark-of-the-Web).
+2. Check the file against `SHA256SUMS` in a PowerShell session (Windows PowerShell 5.1 or PowerShell 7),
+   in the folder you downloaded to; `$f` is the name of the file:
+
+   ```powershell
+   $f = 'demo-setup.exe'; if ((Get-Content .\SHA256SUMS) -match "^$((Get-FileHash .\$f).Hash)\s+\*?$f$") { 'checksum ok' } else { 'checksum WRONG: delete the file' }
+   ```
+
+   With the GitHub CLI, check the attestation too (see "Attestation"):
+   `gh attestation verify .\demo-setup.exe -R OWNER/NAME`.
+3. Start the setup with a double click and answer its wizard. It installs for the current user, without
+   administrator rights. An unsigned setup is stopped by SmartScreen first ("Windows protected your PC":
+   "More info", then "Run anyway"); a signed one names its publisher instead. A hub has no setup: in the
+   same folder, `& .\<program> install` copies it to its place (unpack a `.zip` in the Explorer first, which
+   keeps the mark on the files).
+
+Why this way. The checksum proves that the file is whole and the one of the release, not who made the
+release: it is no signature, and it replaces none. The mark leaves Windows its own checks (SmartScreen,
+the signature, on a managed machine what its policy allows), the same as for any setup from the browser,
+so a later signed setup is installed the same way. A line that pipes a download into `Invoke-Expression`
+goes around both the mark and the execution policy, the pattern an EDR reads as an attack; until
+2026-11-14 the pages of the kit wrapped it in a new `powershell.exe` with the execution policy switched off,
+and Microsoft Defender reported that command line as `Trojan:Win32/Commando.B!ml` (a verdict of its cloud
+model on the command line alone, not on the script or the setup, which both scan clean; the person saw only a
+misleading parser error). Until 2026-12-07 they gave the line typed into a session, and a silent setup. Neither
+is a way a page of the kit or of an app names any more: `test_release_kit.py` fails when one comes back into
+this page or the script, and `publish` checks the notes and the README of an app (see "Using it in an app").
+
 ## The install scripts
 
 Each release carries `install.ps1` (and `install.sh` where there is a Linux or macOS build). The copy
 on a release is **stamped**: it knows its repository, its app and its channel. The script of
 `v1.2.0` installs v1.2.0, the script of `latest` installs the rolling build, both without options.
-The first line is typed into a PowerShell session (Windows PowerShell 5.1 or PowerShell 7), the second
-into a POSIX shell:
+`install.ps1` is for a build machine (the jobs of an app that install what was just published) and for a
+copy you keep; a person installs from the browser (above). `install.sh` is the line of a POSIX shell:
 
 ```
-irm https://github.com/OWNER/NAME/releases/download/latest/install.ps1 | iex
 curl -fsSL https://github.com/OWNER/NAME/releases/download/latest/install.sh | sh
 ```
 
-**A private repository** answers these addresses with 404. Set `GH_TOKEN` (or `GITHUB_TOKEN`; a token
-with read access to the repository is enough) and the script downloads through the API instead, from
-a copy you saved first (the one-liner cannot send the token for its own download):
+A job saves `install.ps1` first and runs it from its own shell:
 
 ```
-gh release download latest -R OWNER/NAME -p install.ps1   # or install.sh
-$env:GH_TOKEN = '<token>'; .\install.ps1
+gh release download latest -R OWNER/NAME -p install.ps1
+& .\install.ps1 -Silent
 ```
 
+**A private repository** answers an anonymous download with 404. Set `GH_TOKEN` (or `GITHUB_TOKEN`; a
+token with read access to the repository is enough) and the script downloads through the API instead.
 The token goes only to `api.github.com`, never on to the storage host the API redirects to.
 
-Why a script and not only the setup: a file the browser downloads is marked as coming from the
-internet (Mark-of-the-Web), and SmartScreen stops an unsigned setup with that mark; on a managed
-workstation it may not be run at all. A file the script downloads carries no mark. What the script
-checks is that the file is the one `SHA256SUMS` of the same release lists, and it runs nothing when
-it does not match. That proves the file is whole and belongs to that release, not who made the
-release: it is no signature, and it replaces none. `| iex` is used because a script downloaded by the
-browser is marked as well; text handed to `iex` is no script file, so the execution policy does not
-apply to it (tried under `Restricted`). It does not help against AppLocker or WDAC: what those forbid
-stays forbidden.
+A file the script downloads is marked as coming from the internet, as the browser marks it (the
+`Zone.Identifier` stream, zone 3, with the address it came from), so Windows checks it as it checks a
+setup from the browser; a file system without alternate streams cannot hold the mark, and the script says
+so and goes on. A file given with `-File` keeps the mark it has. Before anything runs, the file must be the
+one `SHA256SUMS` of the same release lists; it runs nothing when it does not match.
 
-**Do not wrap the line in a new PowerShell.** Until 2026-11-14 this page gave it as
-`powershell -ExecutionPolicy Bypass -c "<the line>"`. Microsoft Defender reports that command line as
-`Trojan:Win32/Commando.B!ml`: a verdict of its cloud model on the command line alone (a new
-`powershell.exe` with the bypass switch and a download piped into `Invoke-Expression`), not on the
-script and not on the setup, which both scan clean. Nothing is installed then, and what the person sees
-is a misleading parser error ("the multi-line comment is missing its terminator `#>`"): after the
-report the script reaches `Invoke-Expression` line by line, and its first line is `<#`. Typed into a
-session there is no such command line. From `cmd.exe` or the Run dialog, the same line without the
-bypass switch (`powershell -c "<the line>"`) was not reported on that day; a model's verdict can change,
-so the session is the way this page names. `test_release_kit.py` fails when the wrapped form comes back
-into this page or the script, and `publish` refuses to send a page whose notes have it, or whose app has it
-in its README (see "Using it in an app").
+An NSIS or Inno setup starts with its wizard, as a double click starts it, so that Windows checks the mark
+and the signature first. Without the wizard (`-Silent`) only where nobody could answer one: a build
+machine. `INSTALL_SILENT=1` in the environment does the same, and so does any GitHub Actions job
+(`GITHUB_ACTIONS=true`, self-hosted runners too), where a wizard would wait until the job times out.
 
 The scripts install **for the current user, without administrator rights**, and refuse an elevated
 session (`-AllowElevated` / `--allow-root` for a build machine): elevated, the app would be installed
-into the profile of the administrator account. The one-liner takes no parameters; a CI job that runs it as
-it is on an elevated machine (a GitHub-hosted Windows runner is one) sets `INSTALL_ALLOW_ELEVATED=1` in the
-environment instead, which `install.ps1` reads as `-AllowElevated` (only the value `1` counts).
+into the profile of the administrator account. A CI job that cannot pass a parameter on an elevated
+machine (a GitHub-hosted Windows runner is one) sets `INSTALL_ALLOW_ELEVATED=1` in the environment
+instead, which `install.ps1` reads as `-AllowElevated` (only the value `1` counts).
 
 | Kind | Script | Install step |
 |---|---|---|
 | `hub` | both | The program (bare, or the only thing in a `.zip`/`.tar.gz`) runs `<program> install ARGS`, which copies itself to its fixed place. |
-| `nsis` | `install.ps1` | The NSIS setup runs with `/S`. It installs for the current user only when the setup is built so (Tauri's default `installMode: "currentUser"`); a per-machine setup asks for administrator rights. |
-| `inno` | `install.ps1` | The Inno setup runs with `/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART`. It installs for the current user when the setup has `PrivilegesRequired=lowest` (or allows the override on the command line, `PrivilegesRequiredOverridesAllowed=commandline`). |
+| `nsis` | `install.ps1` | The NSIS setup starts with its wizard; with `-Silent` it runs with `/S`. It installs for the current user only when the setup is built so (Tauri's default `installMode: "currentUser"`); a per-machine setup asks for administrator rights. |
+| `inno` | `install.ps1` | The Inno setup starts with its wizard and `/CURRENTUSER`; with `-Silent` it runs with `/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART`. It installs for the current user when the setup has `PrivilegesRequired=lowest` (or allows the override on the command line, `PrivilegesRequiredOverridesAllowed=commandline`). |
 | `appimage` | `install.sh` | The AppImage is copied to `${XDG_BIN_HOME:-~/.local/bin}/<program>`. |
 | `app` | `install.sh` (macOS) | A macOS app bundle packed as `.app.tar.gz` with the app folder at the top (`<program>` is that folder, `Demo.app`): checked, unpacked beside the target in `${APPLICATIONS_DIR:-~/Applications}` (the user's own folder, no root) and swapped in for an earlier copy by two renames. An archive with anything outside the folder, or a path that leaves it, is refused before anything is written. The build is for Apple silicon (an Intel Mac stops with no build). The app is not signed: curl sets no quarantine flag, so it starts; a copy downloaded in a browser needs a right click, Open. |
 
 A setup that fails while the app still runs (its files locked; a silent Inno setup answers its own
 Abort/Retry/Ignore box with Abort, exit code 5) is named as such: `install.ps1` looks for a running process of the
 program (`-Program`, else `<app>.exe`) and says its pid and path, and to stop it, and whatever starts it again, before
-running the line once more. It does not refuse up front: a build of the same name running from a checkout locks
+running the script once more. It does not refuse up front: a build of the same name running from a checkout locks
 nothing of the installed copy.
 
 The install step also tells the other apps of the family that the app is installed: it writes
@@ -159,21 +182,14 @@ it: an uninstall from Settings > Apps never runs them, and would leave the entry
 Options of both scripts: another release (`-Version vX.Y.Z` / `--version`), the rolling build
 (`-Rolling` / `--rolling`), a file you already have (`-File` / `--file`, with `-Sums` / `-Sha256`),
 more arguments for the install step (`-InstallArgs '--autostart'` / `-- --autostart`), a stop without a
-verified attestation (`-RequireAttestation` / `--require-attestation`, see "Attestation"). An unstamped
-copy (the one in this folder) takes the stamped values as options (`-Repo`, `-Kind`, ...).
+verified attestation (`-RequireAttestation` / `--require-attestation`, see "Attestation"), and for
+`install.ps1` a setup without its wizard (`-Silent`). An unstamped copy (the one in this folder) takes the
+stamped values as options (`-Repo`, `-Kind`, ...).
 
-The `irm ... | iex` line takes no arguments. To pass some without saving the file, make a script block
-of the text, which takes them (tried in PowerShell 7 and Windows PowerShell 5.1):
-
-```
-& ([scriptblock]::Create((irm https://github.com/OWNER/NAME/releases/download/latest/install.ps1))) -InstallArgs '--autostart'
-```
-
-A saved `install.ps1` runs as `powershell -ExecutionPolicy Bypass -File .\install.ps1 ...`. Through
-`powershell -File` a command line cannot carry an array: `-InstallArgs 'a','b'` arrives as one string,
-so pass one value there, or call the script from a PowerShell session (`& .\install.ps1 -InstallArgs 'a','b'`),
-where arrays are arrays. A silent setup does not run the optional steps of its wizard (an Inno `unchecked`
-task such as "add to PATH") unless they are named in `-InstallArgs` (`/TASKS=addtopath`).
+Call the script from a PowerShell session (`& .\install.ps1 -InstallArgs 'a','b'`), where arrays are arrays;
+through `powershell -File` a command line cannot carry one. A silent setup does not run the optional steps of
+its wizard (an Inno `unchecked` task such as "add to PATH") unless they are named in `-InstallArgs`
+(`/TASKS=addtopath`).
 
 ## Using it in an app
 
@@ -281,16 +297,24 @@ the second set. The asset of a macOS build need not name `{triple}`: it is Apple
 `extra` attaches more files of the repository (an `uninstall.ps1`), checked like the rest.
 
 The release page of a tag: `title` is its title (default: the tag; one line), and `{tag}` in the file of
-`notes-file` is replaced by the tag, so the notes can show the install line of exactly that release
-(`…/releases/download/{tag}/install.ps1`). The rolling build names its commit in its title itself. A draft
+`notes-file` is replaced by the tag, so the notes can link the files of exactly that release
+(`…/releases/tag/{tag}`). The rolling build names its commit in its title itself. A draft
 that is there already gets the title and the notes of this run.
 
 Before anything is staged or sent, `publish` reads the notes file and the README of the app (`README.md` and
-`README.<lang>.md` in the folder the action runs in, the checkout when there is one) and stops when one of
-them wraps the install line in a new PowerShell that switches the execution policy off (the bypass switch,
-also as `-ep` or `-ex`, and a pipe into `iex` or `Invoke-Expression` on the same line): Microsoft Defender
-reports that command line as a trojan (see "The install scripts"). The error names the file and the line.
-A sentence that only names the wrapper, without the pipe on the same line, passes.
+`README.<lang>.md` in the folder the action runs in, the checkout when there is one):
+
+- It **stops** when one of them wraps a download piped into `iex` in a new PowerShell that switches the execution
+  policy off (the bypass switch, also as `-ep` or `-ex`, and a pipe into `iex` or `Invoke-Expression` on the same
+  line): Microsoft Defender reports that command line as a trojan (see "How a person installs on Windows").
+- It **warns** (a `::warning::` in the job, the publish goes on) when one of them pipes a download into `iex`
+  (`irm`, `iwr`, `Invoke-RestMethod` or `Invoke-WebRequest` and a pipe into `iex` or `Invoke-Expression` on the
+  same line), or makes a script block of a download (`[scriptblock]::Create(` around one): the way a person installs is the
+  browser, the checksum and the wizard. A warning and not yet a stop, so that an app whose pages still have the
+  line can take a newer kit first and change its pages after.
+
+The message names the file and the line. A sentence that only names the wrapper, without the pipe on the same
+line, passes.
 
 ### A Windows-only app, a self-hosted Windows runner
 
@@ -406,9 +430,9 @@ channel: `rolling.yml` for `latest`, `release.yml` for a release). A file whose 
 installed; that takes gh's verdict that it is wrong (verification failed, a mismatch). Without `gh`, or when gh cannot
 check (a build from before attestations, gh not signed in, no network), they say so with gh's first line and go on;
 `-RequireAttestation` / `--require-attestation` makes either a stop. The publish job says at once when attestation is on
-but the job has no OIDC token (`id-token: write` missing). Mind where the script came from: the
-one-liner takes `install.ps1` from the same release as the file, so a swapped release brings a swapped script that
-checks nothing. The check protects a copy of the script you keep, or got elsewhere, and a file you verify by hand.
+but the job has no OIDC token (`id-token: write` missing). Mind where the script came from: a copy
+of `install.ps1` taken from the same release as the file comes with it, so a swapped release brings a swapped script
+that checks nothing. The check protects a copy of the script you keep, or got elsewhere, and a file you verify by hand.
 
 ## The entry in Settings > Apps of an app with an install script of its own
 

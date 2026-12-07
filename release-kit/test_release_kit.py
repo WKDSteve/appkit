@@ -856,8 +856,8 @@ class InstallShTest(unittest.TestCase):
         self.assertEqual(self.out.read_text().strip(), "install")
 
 
-FAKE_GH_CMD = "@echo off\r\necho %*> \"%GH_ARGS%\"\r\necho %FAKE_GH_SAY% 1>&2\r\nexit /b %FAKE_GH_EXIT%\r\n"
-FAKE_CMD = "@echo off\r\nif \"%~1\"==\"--version\" (echo fake-hub 1.0& exit /b 0)\r\necho %*> \"%OUT%\"\r\nexit /b %FAKE_EXIT%\r\n"
+FAKE_GH_CMD = "@echo off\necho %*> \"%GH_ARGS%\"\necho %FAKE_GH_SAY% 1>&2\nexit /b %FAKE_GH_EXIT%\n"
+FAKE_CMD = "@echo off\nif \"%~1\"==\"--version\" (echo fake-hub 1.0& exit /b 0)\necho %*> \"%OUT%\"\nexit /b %FAKE_EXIT%\n"
 
 
 def flat(text: str) -> str:
@@ -1019,10 +1019,17 @@ class InstallPs1Test(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     def run_ps(self, shell: str, script: Path, args: str, fake_exit: str = "0", prelude: str = "",
-               cwd: Path | None = None, allow_elevated: bool = True, after: str = "",
+               cwd: Path | None = None, allow_elevated: bool = True, after: str = "", silent: bool = True,
                **env: str) -> subprocess.CompletedProcess[str]:
-        # No real gh: a test that wants one passes INSTALL_GH (the fake below).
+        # No real gh: a test that wants one passes INSTALL_GH (the fake below). A setup runs silently unless the test
+        # asks for the wizard (silent=False, with FAKE_START in front): a wizard waits for a person, and a console setup
+        # started as a person would start it opens a window of its own. GITHUB_ACTIONS is taken away either way, so a
+        # test sees the same on a runner as on a desk.
         full = dict(os.environ, OUT=str(self.out), FAKE_EXIT=fake_exit, INSTALL_GH="no-such-gh-for-the-tests")
+        full.pop("GITHUB_ACTIONS", None)
+        full.pop("INSTALL_SILENT", None)
+        if silent:
+            full["INSTALL_SILENT"] = "1"
         full.update(env)
         command = f"{prelude}& '{script}' {args}" + (" -AllowElevated" if allow_elevated else "") + after
         # errors="replace": a PowerShell on a German system writes its messages in the OEM code page, and a
@@ -1130,14 +1137,66 @@ class InstallPs1Test(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(self.out_text(), "install")
 
-    def test_nsis_and_inno_run_silently(self) -> None:
+    SILENT_FLAGS = (("nsis", "/S"), ("inno", "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART"))
+
+    def test_nsis_and_inno_run_silently_where_nobody_answers_a_wizard(self) -> None:
+        # The switch, the variable of a build machine, and any GitHub Actions job (self-hosted runners too).
         setup = self.fake("demo-setup.cmd")
         write_sums(self.tmp, setup)
-        for kind, flags in (("nsis", "/S"), ("inno", "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART")):
+        for how, extra, env in (("switch", " -Silent", {}), ("variable", "", {"INSTALL_SILENT": "1"}),
+                                ("actions", "", {"GITHUB_ACTIONS": "true"})):
+            for kind, flags in self.SILENT_FLAGS:
+                for shell in self.each_shell():
+                    with self.subTest(how=how, kind=kind, shell=shell):
+                        if self.out.exists():
+                            self.out.unlink()
+                        res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind {kind}{extra}", silent=False, **env)
+                        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                        self.assertEqual(self.out_text(), flags)
+                        self.assertIn("running the setup silently", res.stdout)
+
+    # Start-Process as a function: it wins over the cmdlet inside the script, starts nothing, and writes down how it
+    # was called and the mark the file carries (Mark-of-the-Web, the Zone.Identifier stream).
+    FAKE_START = (
+        "function Start-Process { param($FilePath, $ArgumentList, [switch] $Wait, [switch] $PassThru, [switch] $NoNewWindow) "
+        "$mark = Get-Content -LiteralPath $FilePath -Stream Zone.Identifier -ErrorAction SilentlyContinue; "
+        "Set-Content -LiteralPath $env:START_LOG -Value @(('args=' + ($ArgumentList -join ' ')), "
+        "('nonewwindow=' + $NoNewWindow), ('mark=' + ($mark -join '|'))); "
+        "[pscustomobject]@{ ExitCode = 0 } }; "
+    )
+
+    def started(self) -> dict[str, str]:
+        log = self.tmp / "start.log"
+        if not log.exists():
+            return {}
+        lines = log.read_text(encoding="utf-8-sig").splitlines()
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def test_a_person_gets_the_wizard_of_the_setup(self) -> None:
+        # Without -Silent the setup starts as a double click starts it (no -NoNewWindow, so the shell checks the mark
+        # and the signature first), without /S; Inno keeps /CURRENTUSER, so it still installs for this user.
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        for kind, flags in (("nsis", ""), ("inno", "/CURRENTUSER")):
             for shell in self.each_shell():
-                res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind {kind}")
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                self.assertEqual(self.out_text(), flags)
+                with self.subTest(kind=kind, shell=shell):
+                    res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind {kind}", silent=False,
+                                      prelude=self.FAKE_START, START_LOG=str(self.tmp / "start.log"))
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertIn("answer its wizard", res.stdout)
+                    started = self.started()
+                    self.assertEqual(started.get("args"), flags)
+                    self.assertEqual(started.get("nonewwindow"), "False")
+                    self.assertEqual(self.out_text(), "", "the real setup did not run")
+
+    def test_more_arguments_go_to_the_wizard_too(self) -> None:
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        for shell in self.each_shell():
+            res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind nsis -InstallArgs '/DIR=x y'", silent=False,
+                              prelude=self.FAKE_START, START_LOG=str(self.tmp / "start.log"))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self.started().get("args"), '"/DIR=x y"')
 
     def test_the_environment_stands_for_allow_elevated(self) -> None:
         # `irm ... | iex` takes no parameters: on an elevated CI machine INSTALL_ALLOW_ELEVATED=1 says what
@@ -1246,7 +1305,7 @@ class InstallPs1Test(unittest.TestCase):
         write_sums(self.tmp, self.tmp / "demo-hub.cmd")
         old = self.tmp / "old"
         old.mkdir()
-        (old / "demo-hub.cmd").write_bytes(b"@echo off\r\necho OLD %*> \"%OUT%\"\r\n")
+        (old / "demo-hub.cmd").write_bytes(b"@echo off\necho OLD %*> \"%OUT%\"\n")
         for shell in self.each_shell():
             res = self.run_ps(shell, PS1, "-File demo-hub.cmd -Kind hub -Program demo-hub.cmd", cwd=self.tmp,
                               PATH=f"{old}{os.pathsep}{os.environ['PATH']}")
@@ -1290,6 +1349,33 @@ class InstallPs1Test(unittest.TestCase):
         script = self.tmp / "install.ps1"
         script.write_text(stamp.stamp(PS1.read_text(encoding="utf-8"), ".ps1", values(**over)), encoding="utf-8")
         return script
+
+    def test_a_download_carries_the_mark_of_the_web(self) -> None:
+        # Marked as a browser marks it: zone 3 (internet) and where it came from, so SmartScreen and the signature
+        # check see the setup as one from the browser. The mark is no part of the file: its checksum still matches.
+        self.fixtures("demo-1.2.3-setup.cmd")
+        script = self.stamped(channel="v1.2.3", kind="nsis", program="", release_asset="demo-{version}-setup.cmd")
+        for shell in self.each_shell():
+            with self.subTest(shell=shell):
+                res = self.run_ps(shell, script, "", prelude=self.FAKE_WEB + self.FAKE_START, silent=False,
+                                  FIXTURES=str(self.tmp / "fixtures"), WEB_LOG=str(self.tmp / "web.log"),
+                                  START_LOG=str(self.tmp / "start.log"))
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("checksum ok", res.stdout)
+                self.assertEqual(
+                    self.started().get("mark"),
+                    "[ZoneTransfer]|ZoneId=3|HostUrl=https://github.com/Owner/app-repo/releases/download/v1.2.3/"
+                    "demo-1.2.3-setup.cmd")
+
+    def test_a_file_you_have_keeps_the_mark_it_has(self) -> None:
+        # -File marks nothing: a setup from the browser has its mark already, a build of your own has none.
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        for shell in self.each_shell():
+            res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind nsis", silent=False,
+                              prelude=self.FAKE_START, START_LOG=str(self.tmp / "start.log"))
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self.started().get("mark"), "")
 
     def test_the_stamped_release_downloads_its_own_version(self) -> None:
         self.fixtures("demo-1.2.3-setup.cmd")
@@ -1433,25 +1519,88 @@ class InstallPs1Test(unittest.TestCase):
 
 
 class InstallLineTest(unittest.TestCase):
-    """The line the documents of the kit tell a person to type."""
+    """What the documents of the kit tell a person to type."""
 
     # A new powershell.exe whose command line switches the execution policy off and pipes a download into
     # Invoke-Expression is reported by Microsoft Defender as Trojan:Win32/Commando.B!ml (2026-11-14: a verdict on
-    # the command line alone), and the script then reaches Invoke-Expression line by line. The line is typed into
-    # a session instead (README, "The install scripts").
+    # the command line alone). The same as WRAPPED_INSTALL_LINE of publish.sh, which stops on it.
     WRAPPED = re.compile(r"(?i)-(?:ExecutionPolicy|ep|ex)\s+Bypass[^\n]*\|\s*(?:iex|Invoke-Expression)\b")
+    # A download piped into Invoke-Expression, or made a script block: it goes around the mark of the browser and the
+    # execution policy. A person downloads in the browser, checks SHA256SUMS and starts the setup (README, "How a
+    # person installs on Windows"). The same as PIPED_INSTALL_LINE of publish.sh, which warns on it.
+    PIPED = re.compile(
+        r"(?i)(?:^|[^\w-])(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\s[^\n]*\|\s*(?:iex|Invoke-Expression)(?![\w-])"
+        r"|\[scriptblock\]::Create\(\s*\(\s*(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)(?![\w-])")
+
+    def documents(self) -> list[Path]:
+        return [KIT / "README.md", PS1]
 
     def test_no_document_wraps_the_download_in_a_bypass_command_line(self) -> None:
-        for path in (KIT / "README.md", PS1):
+        for path in self.documents():
             with self.subTest(path=path.name):
                 found = self.WRAPPED.search(path.read_text(encoding="utf-8"))
                 self.assertIsNone(found, found and found.group(0))
 
-    def test_the_pattern_finds_the_reported_line(self) -> None:
-        reported = 'powershell -ExecutionPolicy Bypass -c "irm https://github.com/OWNER/NAME/releases/download/latest/install.ps1 | iex"'
+    def test_no_document_pipes_a_download_into_iex(self) -> None:
+        for path in self.documents():
+            with self.subTest(path=path.name):
+                found = self.PIPED.search(path.read_text(encoding="utf-8"))
+                self.assertIsNone(found, found and found.group(0))
+
+    def test_the_patterns_find_the_lines_of_before(self) -> None:
+        url = "https://github.com/OWNER/NAME/releases/download/latest/install.ps1"
+        reported = f'powershell -ExecutionPolicy Bypass -c "irm {url} | iex"'
         self.assertIsNotNone(self.WRAPPED.search(reported))
-        self.assertIsNone(self.WRAPPED.search("irm https://github.com/OWNER/NAME/releases/download/latest/install.ps1 | iex"))
+        self.assertIsNone(self.WRAPPED.search(f"irm {url} | iex"))
         self.assertIsNone(self.WRAPPED.search(r"powershell -ExecutionPolicy Bypass -File .\install.ps1"))
+        for line in (f"irm {url} | iex", f"Invoke-RestMethod {url} | Invoke-Expression", f"IWR -useb {url}|IEX",
+                     f"& ([scriptblock]::Create((irm {url}))) -InstallArgs '--autostart'", reported):
+            with self.subTest(line=line):
+                self.assertIsNotNone(self.PIPED.search(line))
+        for line in ("Get-Content .\\SHA256SUMS | Select-String demo", "the setup confirm | iex-free",
+                     "a download piped into `Invoke-Expression`", f"gh release download latest -R OWNER/NAME -p install.ps1",
+                     "firm stuff | iex"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.PIPED.search(line))
+
+    def check_line(self) -> str:
+        """The line of "How a person installs on Windows" that checks a download against SHA256SUMS."""
+        text = (KIT / "README.md").read_text(encoding="utf-8")
+        section = text.split("## How a person installs on Windows", 1)[1].split("\n## ", 1)[0]
+        blocks = re.findall(r"```powershell\n\s*(.+?)\n\s*```", section, re.S)
+        self.assertEqual(len(blocks), 1, "one check line in the section")
+        return blocks[0].strip()
+
+    def test_the_check_line_of_the_readme_tells_a_good_file_from_a_bad_one(self) -> None:
+        # Run as it stands in the README, in each PowerShell, in a folder with the file and SHA256SUMS as the browser
+        # leaves them. A changed file, a file not listed and a missing SHA256SUMS all say WRONG.
+        line = self.check_line()
+        self.assertIn("$f = 'demo-setup.exe'", line)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        setup = tmp / "demo-setup.exe"
+        other = tmp / "other-setup.exe"
+        other.write_bytes(b"other")
+
+        def run(shell: str) -> str:
+            res = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", line], capture_output=True,
+                                 text=True, encoding="utf-8", errors="replace", cwd=tmp, **HIDDEN)
+            return res.stdout.strip()
+
+        for shell in POWERSHELLS:
+            with self.subTest(shell=shell):
+                setup.write_bytes(b"the setup")
+                write_sums(tmp, setup)
+                (tmp / "SHA256SUMS").write_text((tmp / "SHA256SUMS").read_text() +
+                                                hashlib.sha256(b"other").hexdigest() + "  other-setup.exe\n")
+                self.assertEqual(run(shell), "checksum ok")
+                setup.write_bytes(b"the setup, changed")
+                self.assertEqual(run(shell), "checksum WRONG: delete the file")
+                setup.write_bytes(b"the setup")
+                (tmp / "SHA256SUMS").write_text(hashlib.sha256(b"other").hexdigest() + "  other-setup.exe\n")
+                self.assertEqual(run(shell), "checksum WRONG: delete the file")
+                (tmp / "SHA256SUMS").unlink()
+                self.assertTrue(run(shell).endswith("checksum WRONG: delete the file"))
 
 
 FAKE_GH = r"""#!/usr/bin/env bash
@@ -1633,8 +1782,9 @@ class PublishTest(unittest.TestCase):
                 self.assertIn(f"{name}:2 wraps the install line", res.stderr)
                 self.assertEqual(self.calls(), [])
 
-    def test_the_line_as_it_is_typed_and_the_words_about_the_wrapper_pass(self) -> None:
-        # What the apps write since 2026-11-14: the plain line, and a sentence that names the wrapper without a pipe.
+    def test_the_line_as_it_is_typed_and_the_words_about_the_wrapper_pass_with_a_warning(self) -> None:
+        # What the apps wrote from 2026-11-14 on: the plain line, and a sentence that names the wrapper without a pipe.
+        # It passes, so that an app can take a newer kit before it changes its pages, and is warned about in each.
         notes = self.tmp / "notes.md"
         notes.write_text(
             "irm https://github.com/Owner/demo/releases/download/{tag}/install.ps1 | iex\n\n"
@@ -1644,6 +1794,27 @@ class PublishTest(unittest.TestCase):
         (self.tmp / "README.md").write_text(notes.read_text(encoding="utf-8"), encoding="utf-8")
         res = self.publish(NOTES_FILE=notes.as_posix())
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("::warning::release-kit publish: README.md:1 pipes a download into iex", res.stderr)
+        self.assertIn("notes.md:1 pipes a download into iex", res.stderr)
+
+    def test_a_script_block_of_a_download_is_warned_about_too(self) -> None:
+        (self.tmp / "README.de.md").write_text(
+            "# demo\n\n& ([scriptblock]::Create((irm https://x/install.ps1))) -InstallArgs '--shortcut'\n",
+            encoding="utf-8")
+        res = self.publish()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("README.de.md:3 pipes a download into iex", res.stderr)
+
+    def test_the_way_through_the_browser_passes_without_a_warning(self) -> None:
+        # The check line of the kit's README, and words about the line of before.
+        (self.tmp / "README.md").write_text(
+            "Download the setup and SHA256SUMS, then:\n\n"
+            "$f = 'demo-setup.exe'; if ((Get-Content .\\SHA256SUMS) -match \"^$((Get-FileHash .\\$f).Hash)\") { 'ok' }\n"
+            "No line that pipes a download into `Invoke-Expression` any more.\n",
+            encoding="utf-8")
+        res = self.publish()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("::warning::release-kit publish: README.md", res.stderr)
 
     def uploads(self) -> list[str]:
         return [c for c in self.calls() if c.startswith("gh release upload")]
@@ -2158,11 +2329,16 @@ class NoConsoleWindowTest(unittest.TestCase):
         self.assertEqual(bare, [], "subprocess calls without **HIDDEN (a console window on the runner)")
 
     def test_install_ps1_starts_the_setup_without_a_new_console(self) -> None:
+        # The silent start shares the console. The start with the wizard is for a person at a desk and opens what a
+        # double click opens; it never runs in a job: GITHUB_ACTIONS (set on every runner) means silent.
         text = (KIT / "scripts" / "install.ps1").read_text(encoding="utf-8")
         starts = [line.strip() for line in text.splitlines() if "Start-Process" in line and not line.strip().startswith("#")]
         self.assertTrue(starts, "install.ps1 starts the setup with Start-Process")
         for line in starts:
+            if line == "$proc = Start-Process @start":
+                continue
             self.assertIn("-NoNewWindow", line, "a console setup would open a window of its own")
+        self.assertIn("$env:GITHUB_ACTIONS -ceq 'true'", text)
 
     def test_hidden_is_create_no_window_on_windows(self) -> None:
         if sys.platform == "win32":

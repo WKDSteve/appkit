@@ -3,29 +3,29 @@
 Install an app for the current user on Windows, without administrator rights (release-kit of appkit).
 
 .DESCRIPTION
-Downloads the Windows build of the app from its GitHub release, checks it against the SHA256SUMS of
-that release, and installs it in the way the app is built:
+Downloads the Windows build of the app from its GitHub release (or takes one you downloaded
+yourself, -File), checks it against the SHA256SUMS of that release, and installs it in the way the
+app is built:
 
   hub    a program with its own `install` command (a .zip with the program, or the bare program):
          runs `<program> install`, which copies it to its fixed place
-  nsis   an NSIS setup: runs it silently (/S)
-  inno   an Inno Setup: runs it silently (/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART)
+  nsis   an NSIS setup: starts it, and its wizard asks as usual
+  inno   an Inno Setup: starts it for the current user (/CURRENTUSER), and its wizard asks as usual
 
-A file this script downloads carries no Mark-of-the-Web, so SmartScreen does not stop the setup.
-What is checked instead is that the file is the one the release lists in SHA256SUMS: nothing runs
+A person installs without this script: the setup and SHA256SUMS downloaded in the browser, the
+checksum checked with Get-FileHash, the setup started with a double click (release-kit README, "How
+a person installs"). This script is for a build machine, and for a copy of it you keep.
+
+A file this script downloads is marked as coming from the internet (Mark-of-the-Web, as a browser
+marks it), so SmartScreen and the signature check of Windows see the setup as they see one from the
+browser. Before anything runs, the file must be the one the release lists in SHA256SUMS: nothing runs
 when it does not match. (That proves the file is whole and the one of the release, not who made the
 release.)
 
 The copy attached to a release is stamped by the release workflow: it knows its repository, its app
 and its channel (the release it came with, or the rolling build `latest`) and runs without
-parameters, also through Invoke-Expression, typed into a PowerShell session:
-
-  irm https://github.com/OWNER/NAME/releases/download/latest/install.ps1 | iex
-
-Run it in your own PowerShell, not elevated: the apps install for one user, and an elevated session
-belongs to the administrator account, whose profile would get the app. Type the line into the session
-as it is: started as a new powershell.exe with the execution policy switched off, Microsoft Defender
-reports the command line as a trojan (release-kit README, "The install scripts").
+parameters. Run it in your own PowerShell, not elevated: the apps install for one user, and an
+elevated session belongs to the administrator account, whose profile would get the app.
 
 Parameters (all optional):
 
@@ -36,9 +36,12 @@ Parameters (all optional):
   -Sums PATH          a SHA256SUMS file ("<hash>  <file>" per line)
   -Sha256 HEX         the expected SHA-256 of the file
   -InstallArgs A,B    more arguments for the install step (`<program> install ...` or the setup)
+  -Silent             run an NSIS or Inno setup without its wizard (/S, or /VERYSILENT
+                      /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART), for a build machine; INSTALL_SILENT=1
+                      in the environment does the same, and so does a GitHub Actions job
+                      (GITHUB_ACTIONS=true), where nobody could answer a wizard
   -AllowElevated      install although the session is elevated (a build machine); where no parameter
-                      can be passed (`irm ... | iex` on an elevated CI machine), INSTALL_ALLOW_ELEVATED=1
-                      in the environment does the same
+                      can be passed, INSTALL_ALLOW_ELEVATED=1 in the environment does the same
   -RequireAttestation stop unless the GitHub CLI `gh` confirms the file's attestation (without it a
                       missing `gh` or a build without attestation is only noted; a file whose
                       attestation does not verify is never installed)
@@ -51,12 +54,15 @@ Parameters (all optional):
                       GH_TOKEN is sent to this address and nowhere else.
 
 .EXAMPLE
-.\install.ps1 -InstallArgs '--autostart'
+& .\install.ps1 -File "$HOME\Downloads\demo-setup.exe"
+
+.EXAMPLE
+& .\install.ps1 -Silent -InstallArgs '--autostart'
 #>
 
-# Everything runs in a script block of its own, which takes the parameters: run through
-# Invoke-Expression, the script sets no variable, strict mode or preference of the session of the
-# person who runs it. `@args` hands named parameters and switches on as they were given.
+# Everything runs in a script block of its own, which takes the parameters: also when the text is run
+# by Invoke-Expression (older CI jobs of the apps do), the script sets no variable, strict mode or
+# preference of the session that runs it. `@args` hands named parameters and switches on as they were given.
 & {
     param(
         [string] $Version = '',
@@ -65,6 +71,7 @@ Parameters (all optional):
         [string] $Sums = '',
         [string] $Sha256 = '',
         [string[]] $InstallArgs = @(),
+        [switch] $Silent,
         [switch] $AllowElevated,
         [switch] $RequireAttestation,
         [string] $Repo = '',
@@ -185,8 +192,8 @@ Parameters (all optional):
     }
 
     # The app belongs to one user: elevated, it would be the administrator account. A build machine says it means
-    # it with -AllowElevated, or with INSTALL_ALLOW_ELEVATED=1 where the line typed by a person is run as it is
-    # (`irm ... | iex` takes no parameters; the published jobs of the apps run it so on an elevated VM).
+    # it with -AllowElevated, or with INSTALL_ALLOW_ELEVATED=1 where no parameter can be passed (the published jobs
+    # of the apps run the text of the script through Invoke-Expression on an elevated VM).
     $allowElevated = $AllowElevated -or $env:INSTALL_ALLOW_ELEVATED -ceq '1'
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $allowElevated -and $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -248,6 +255,14 @@ Parameters (all optional):
             Write-Output "downloading $name ($channel)"
             $path = Join-Path $work $name
             Get-ReleaseFile -From $repo -Channel $channel -Name $name -OutFile $path
+            # Marked as a browser marks a download (Mark-of-the-Web, zone 3 = internet): SmartScreen and the signature
+            # check of Windows then see the setup as one from the browser, and a signed setup shows its publisher. A
+            # file system without alternate streams (FAT) cannot hold the mark: said, not a stop.
+            try {
+                Set-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Ascii -Value @(
+                    '[ZoneTransfer]', 'ZoneId=3', "HostUrl=https://github.com/$repo/releases/download/$channel/$name")
+            }
+            catch { Write-Output "the download could not be marked as coming from the internet: $($_.Exception.Message)" }
             try {
                 Get-ReleaseFile -From $repo -Channel $channel -Name 'SHA256SUMS' -OutFile (Join-Path $work 'SHA256SUMS')
             }
@@ -376,20 +391,38 @@ Parameters (all optional):
             Write-Output "installed $newVersion"
         }
         else {
+            # A person sees the wizard of the setup (and SmartScreen, for a file with the mark); without a wizard only
+            # where nobody could answer one: -Silent, INSTALL_SILENT=1, or a GitHub Actions job.
+            $quiet = $Silent -or $env:INSTALL_SILENT -ceq '1' -or $env:GITHUB_ACTIONS -ceq 'true'
             if ($kind -eq 'nsis') {
-                $flags = @('/S')
+                if ($quiet) { $flags = @('/S') } else { $flags = @() }
+            }
+            elseif ($quiet) {
+                $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART')
             }
             else {
-                $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART')
+                $flags = @('/CURRENTUSER')
             }
             # Start-Process joins the arguments with spaces: one with a space in it is quoted here.
             foreach ($arg in $InstallArgs) {
                 if ($arg -match '\s') { $flags += '"' + $arg + '"' } else { $flags += $arg }
             }
-            Write-Output "running the setup silently ($($flags -join ' '))"
-            # -NoNewWindow: a console program here (a wrapper script) shares this console instead of opening a
-            # window of its own that takes the focus; the usual GUI setup has no console either way.
-            $proc = Start-Process -FilePath $path -ArgumentList $flags -Wait -PassThru -NoNewWindow
+            if ($quiet) {
+                Write-Output "running the setup silently ($($flags -join ' '))"
+                # -NoNewWindow: a console program here (a wrapper script) shares this console instead of opening a
+                # window of its own that takes the focus; the usual GUI setup has no console either way.
+                $proc = Start-Process -FilePath $path -ArgumentList $flags -Wait -PassThru -NoNewWindow
+            }
+            else {
+                $shown = ''
+                if ($flags.Count -gt 0) { $shown = " ($($flags -join ' '))" }
+                Write-Output "starting the setup${shown}: answer its wizard"
+                # Started as the shell starts a double-clicked file, so Windows checks the mark and the signature
+                # first. Start-Process refuses an empty -ArgumentList.
+                $start = @{ FilePath = $path; Wait = $true; PassThru = $true }
+                if ($flags.Count -gt 0) { $start['ArgumentList'] = $flags }
+                $proc = Start-Process @start
+            }
             if ($proc.ExitCode -ne 0) {
                 # The usual cause: the app still runs and locks the files the setup replaces. A silent Inno Setup
                 # answers its Abort/Retry/Ignore box itself with Abort (exit code 5), and the bare code says

@@ -57,16 +57,23 @@ esac
 if [ "$STEP" = stage ] && [ "${ATTEST:-}" = true ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
     fail "attest is on, but this job has no OIDC token: give the publish job 'id-token: write' and 'attestations: write', or set attest: false"
 fi
-# The install line is typed into a PowerShell session, never wrapped in a new powershell.exe that switches the
-# execution policy off: Microsoft Defender reports that command line as Trojan:Win32/Commando.B!ml and nothing is
-# installed (README, "The install scripts"). Checked before anything is staged or sent, in the words of the page and in
-# the README of the app (README.md and its translations, README.<lang>.md, in the folder the action runs in), the two
-# places that line was written down. The same pattern as InstallLineTest.WRAPPED of test_release_kit.py.
+# No page tells a person to run a download: a person downloads the setup in the browser, checks SHA256SUMS and starts
+# it (README, "How a person installs on Windows"). Checked before anything is staged or sent, in the words of the page
+# and in the README of the app (README.md and its translations, README.<lang>.md, in the folder the action runs in),
+# the two places the install line was written down. A download piped into iex inside a new powershell.exe that
+# switches the execution policy off stops the publish: Microsoft Defender reports that command line as
+# Trojan:Win32/Commando.B!ml and nothing is installed. A download piped into iex alone, or made a script block, is
+# warned about: an app whose pages still have it can take a newer kit first and change its pages after. The same
+# patterns as InstallLineTest of test_release_kit.py.
 WRAPPED_INSTALL_LINE='-(executionpolicy|ep|ex)[[:space:]]+bypass.*\|[[:space:]]*(iex|invoke-expression)([^[:alnum:]_-]|$)'
+PIPED_INSTALL_LINE='(^|[^[:alnum:]_-])(irm|iwr|invoke-restmethod|invoke-webrequest)[[:space:]].*\|[[:space:]]*(iex|invoke-expression)([^[:alnum:]_-]|$)|\[scriptblock\]::create\([[:space:]]*\([[:space:]]*(irm|iwr|invoke-restmethod|invoke-webrequest)([^[:alnum:]_-]|$)'
 for doc in ${NOTES_FILE:+"$NOTES_FILE"} README.md README.*.md; do
     [ -f "$doc" ] || continue
     if hit="$(grep -Ein -m 1 -e "$WRAPPED_INSTALL_LINE" "$doc")"; then
-        fail "$doc:${hit%%:*} wraps the install line in a new powershell with the execution policy switched off, which Microsoft Defender reports as a trojan; write it as it is typed into a PowerShell session (irm ... | iex): ${hit#*:}"
+        fail "$doc:${hit%%:*} wraps the install line in a new powershell with the execution policy switched off, which Microsoft Defender reports as a trojan; name the way through the browser: download the setup and SHA256SUMS, check it, start it: ${hit#*:}"
+    fi
+    if hit="$(grep -Ein -m 1 -e "$PIPED_INSTALL_LINE" "$doc")"; then
+        printf '::warning::release-kit publish: %s:%s pipes a download into iex; name the way through the browser instead (download the setup and SHA256SUMS, check it, start it; release-kit README, "How a person installs on Windows"): %s\n' "$doc" "${hit%%:*}" "${hit#*:}" >&2
     fi
 done
 

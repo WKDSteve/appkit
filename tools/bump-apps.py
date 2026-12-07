@@ -164,6 +164,13 @@ BY_HAND = [
      "github.event.workflow_run.event == 'push'`, no `conclusion == 'success'`), and the prepare job gets "
      "`actions: read` beside `contents: write`; `wait-for-descendants: false` on prepare builds every green state "
      "instead; the model is release-kit/README.md"),
+    ("v0.99.0", ("full", "kit", "cargo", "core"),
+     "install pages without a download piped into iex: the README and the release and rolling notes name the way "
+     "through the browser (download the setup or program and SHA256SUMS, the check line, a double click or "
+     "`<program> install`; the model is release-kit/README.md, 'How a person installs on Windows'), and publish "
+     "warns on every page that still pipes one; install.ps1 now starts an NSIS or Inno setup with its wizard, "
+     "silent only with -Silent, INSTALL_SILENT=1 or inside GitHub Actions, so a job that runs it elsewhere passes "
+     "-Silent"),
 ]
 
 
