@@ -81,6 +81,8 @@ pub struct Core<R: Runtime> {
     pub switching: tokio::sync::Mutex<()>,
     /// The paired devices, when the app keeps them (`GuardRules::with_devices`).
     pub devices: Option<crate::devices::DeviceStore>,
+    /// Who is here (see [`Presence`]): a revoked device is nobody from then on.
+    pub presence: Presence,
 }
 
 impl<R: Runtime> Core<R> {
@@ -256,11 +258,12 @@ where
         vaults: parts.vaults,
         switching: tokio::sync::Mutex::new(()),
         devices,
+        presence: Presence::new(),
     });
 
     let app = router(&core, routes(&core));
     let (stop, stop_rx) = watch::channel(false);
-    let presence = Presence::new();
+    let presence = core.presence.clone();
     let task = tokio::spawn(accept_loop(
         listener,
         app,
@@ -581,6 +584,7 @@ mod tests {
             vaults: Some(Arc::new(TwoVaults)),
             switching: tokio::sync::Mutex::new(()),
             devices: None,
+            presence: Presence::new(),
         })
     }
 

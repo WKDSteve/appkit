@@ -71,7 +71,8 @@ fn detached_var(app: &Background<'_>) -> String {
     app.identity().var("DETACHED")
 }
 
-/// Whether this process is a hub that `start` put in the background.
+/// Whether this process is a hub that `start` put in the background. The mark is this process's
+/// own: [`left_alone`] keeps it from the programs the hub starts.
 #[must_use]
 pub fn runs_detached(app: &Background<'_>, env: &Env) -> bool {
     env.get(&detached_var(app)).is_some()
@@ -127,11 +128,16 @@ pub async fn left_alone<F: Fn() -> bool>(
     if !runs_detached(app, env) {
         return presence.asked_to_end().await;
     }
+    // A program the hub starts (a terminal in which a person runs `<program> serve`) is not a hub
+    // that `start` put in the background, and must not end itself as one.
+    child::withhold_from_children(detached_var(app));
     presence.left_alone(alone_grace(app, env), stay).await;
 }
 
 /// Whether what `start` (or [`start_from`]) printed says that it started a hub now, as opposed to
 /// finding one that ran already. Who started a hub for a window ends it when the window never opens.
+/// `start` says so only when the hub that answers is the process it started (the process of
+/// `hub.json`): a hub that a start at the same time put up is another's, and is never stopped by it.
 #[must_use]
 pub fn started_now(printed: &str) -> bool {
     printed.starts_with(STARTED)
@@ -202,10 +208,7 @@ pub async fn start_as(
     let env = Env::from_process();
     let dir = instance::config_folder(&env, app.identity())?;
     if let Some(record) = instance::running_hub(&dir, app.identity()).await {
-        return Ok(format!(
-            "a hub is already running (port {}, process {})\n",
-            record.port, record.pid
-        ));
+        return Ok(already_running(&record));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create the config folder: {e}"))?;
     if let Some(warning) = private_storage_warning(&env, &dir) {
@@ -215,6 +218,14 @@ pub async fn start_as(
     remove_old_start_script(&dir);
     let (child, log_from) = spawn_detached(app, &exe, &dir, verb, program)?;
     wait_for_hub(app, &dir, child, log_from, start_limit(app, &env)).await
+}
+
+/// What `start` prints when the hub that runs is not one it started.
+fn already_running(record: &appkit_core::registry::HubRecord) -> String {
+    format!(
+        "a hub is already running (port {}, process {})\n",
+        record.port, record.pid
+    )
 }
 
 /// How long `start` waits for the hub to come up: 20 seconds, or what `<APP>_START_SECS` names (1 to 3600;
@@ -248,6 +259,12 @@ async fn wait_for_hub(
     let mut failed = None;
     loop {
         if let Some(record) = instance::running_hub(dir, app.identity()).await {
+            // Only the process this call started is "started": a start at the same time (the start
+            // with the login and a click, a second double click) may have put up the hub that
+            // answers, and the caller stops what it started when its window does not open.
+            if record.pid != child.id() {
+                return Ok(already_running(&record));
+            }
             return Ok(format!(
                 "{STARTED} (port {}, process {})\n",
                 record.port, record.pid
@@ -3120,6 +3137,110 @@ mod tests {
             "a hub is already running (port 1, process 2)\n"
         ));
         assert!(!started_now(""));
+    }
+
+    /// A hub of this app on a port of the test: it answers `hello` with `instance`, as often as asked.
+    async fn answering_hub(instance: &str) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = serde_json::json!({ "app": IDENTITY.app, "instance": instance }).to_string();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut head = [0u8; 4096];
+                    let _ = stream.read(&mut head).await;
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        port
+    }
+
+    /// A child that ends at once: what `start` started, for `wait_for_hub`.
+    fn ended_child() -> std::process::Child {
+        #[cfg(windows)]
+        let mut command = {
+            let mut c = Command::new("cmd");
+            c.args(["/d", "/c", "exit /b 0"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut c = Command::new("sh");
+            c.args(["-c", "exit 0"]);
+            c
+        };
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// `start` says it started the hub only when the hub that answers is the process it started: a hub that
+    /// another start at the same time put up (the start with the login and a click, a second double click) is
+    /// not stopped by a caller whose window did not open.
+    #[tokio::test]
+    async fn start_says_started_only_for_the_process_it_started() {
+        let scratch = Scratch::new("bg-start-own");
+        let dir = scratch.path().to_path_buf();
+        let instance = "ab".repeat(16);
+        let port = answering_hub(&instance).await;
+        let record = |pid: u32| appkit_core::registry::HubRecord {
+            app: IDENTITY.app.to_owned(),
+            port,
+            pid,
+            version: "1.0.0".to_owned(),
+            instance: instance.clone(),
+        };
+
+        let own = ended_child();
+        appkit_core::registry::write_record(&dir, &record(own.id())).unwrap();
+        let said = wait_for_hub(&APP, &dir, own, 0, Duration::from_secs(10))
+            .await
+            .unwrap();
+        assert!(started_now(&said), "{said}");
+
+        let ours = ended_child();
+        let another = std::process::id();
+        assert_ne!(ours.id(), another);
+        appkit_core::registry::write_record(&dir, &record(another)).unwrap();
+        let said = wait_for_hub(&APP, &dir, ours, 0, Duration::from_secs(10))
+            .await
+            .unwrap();
+        assert!(!started_now(&said), "another's hub: {said}");
+        assert!(said.starts_with("a hub is already running"), "{said}");
+    }
+
+    /// The mark of a hub in the background is its own: the programs it starts (a terminal in which a person runs
+    /// `<program> serve`) do not get it, so they do not end themselves as a hub in the background would.
+    #[tokio::test]
+    async fn a_hub_in_the_background_keeps_its_mark_from_the_programs_it_starts() {
+        let env = Env::from_pairs([
+            ("RULES_DESKTOP_DETACHED", "1"),
+            ("RULES_DESKTOP_ALONE_SECS", "3600"),
+        ]);
+        let presence = Presence::new();
+        let waiting = left_alone(&APP, &env, &presence, || true);
+        assert!(tokio::time::timeout(Duration::from_millis(50), waiting)
+            .await
+            .is_err());
+        assert!(
+            child::withheld_from_children()
+                .iter()
+                .any(|n| n == "RULES_DESKTOP_DETACHED"),
+            "{:?}",
+            child::withheld_from_children()
+        );
     }
 
     #[tokio::test]

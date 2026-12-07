@@ -12,7 +12,7 @@
 //! does not hold against that: the person at the terminal said so just now.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// How long a hub that was told to stay waits before it asks again whether that still holds. Long: the answer may
@@ -25,6 +25,8 @@ struct State {
     /// Since when nobody is here; meaningful while `here` is 0. A hub nobody ever came to is
     /// alone since its start.
     alone_since: Instant,
+    /// The marks of the connections, to find those of a device that was revoked.
+    marks: Vec<Weak<Here>>,
 }
 
 /// The count of who is here, shared by the server and the app.
@@ -44,6 +46,7 @@ impl Presence {
             Arc::new(Mutex::new(State {
                 here: 0,
                 alone_since: Instant::now(),
+                marks: Vec::new(),
             })),
             Arc::new(tokio::sync::watch::Sender::new(false)),
         )
@@ -66,10 +69,39 @@ impl Presence {
     /// The mark of one connection: nobody yet, until the guard accepts a session on it.
     #[must_use]
     pub fn connection(&self) -> Arc<Here> {
-        Arc::new(Here {
+        let here = Arc::new(Here {
             presence: self.clone(),
             counted: AtomicBool::new(false),
-        })
+            device: Mutex::new(None),
+        });
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.marks.retain(|m| m.strong_count() > 0);
+        state.marks.push(Arc::downgrade(&here));
+        here
+    }
+
+    /// A device was revoked (its sessions are closed): its connections, which a phone may keep open,
+    /// are nobody from now on. Otherwise a hub in the background would stay for a device that may not
+    /// come in any more.
+    pub fn device_revoked(&self, device: &str) {
+        let marks: Vec<Arc<Here>> = {
+            let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            state.marks.iter().filter_map(Weak::upgrade).collect()
+        };
+        for here in marks {
+            let of_device = {
+                let mut d = here.device.lock().unwrap_or_else(PoisonError::into_inner);
+                if d.as_deref() == Some(device) {
+                    *d = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if of_device {
+                here.leave();
+            }
+        }
     }
 
     /// For how long nobody has been here; `None` while somebody is.
@@ -118,6 +150,8 @@ impl Presence {
 pub struct Here {
     presence: Presence,
     counted: AtomicBool,
+    /// The paired device whose session was accepted on it; `None` for the PC.
+    device: Mutex<Option<String>>,
 }
 
 impl Here {
@@ -131,6 +165,13 @@ impl Here {
                 .unwrap_or_else(PoisonError::into_inner);
             state.here += 1;
         }
+    }
+
+    /// A session of a paired device was accepted on this connection: as [`Here::arrive`], and the
+    /// connection is nobody again when the device is revoked ([`Presence::device_revoked`]).
+    pub fn arrive_as_device(&self, device: &str) {
+        *self.device.lock().unwrap_or_else(PoisonError::into_inner) = Some(device.to_owned());
+        self.arrive();
     }
 
     /// The count this connection belongs to.
@@ -187,6 +228,28 @@ mod tests {
             presence.alone_for().is_some(),
             "leaving twice takes nobody else away"
         );
+    }
+
+    #[test]
+    fn a_revoked_device_is_nobody_and_the_others_stay() {
+        let presence = Presence::new();
+        let phone = presence.connection();
+        phone.arrive_as_device("d1");
+        let pc = presence.connection();
+        pc.arrive();
+        let other_phone = presence.connection();
+        other_phone.arrive_as_device("d2");
+        presence.device_revoked("d1");
+        assert!(presence.alone_for().is_none(), "the PC and d2 are here");
+        drop(pc);
+        presence.device_revoked("d2");
+        assert!(
+            presence.alone_for().is_some(),
+            "a revoked device's open connection is nobody"
+        );
+        drop(phone);
+        drop(other_phone);
+        assert!(presence.alone_for().is_some());
     }
 
     #[tokio::test]

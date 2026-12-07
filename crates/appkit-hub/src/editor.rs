@@ -182,23 +182,29 @@ fn on_path(env: &Env, name: &str) -> Option<PathBuf> {
 fn spawn(launch: &Launch) -> std::io::Result<std::process::Child> {
     use std::os::windows::process::CommandExt as _;
     // CREATE_NEW_CONSOLE: Neovim is a console program, and the hub has none.
-    std::process::Command::new(&launch.program)
+    let mut command = std::process::Command::new(&launch.program);
+    command
         .args(&launch.args)
         .creation_flags(0x0000_0010)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    // A mark of the hub's own (`<APP>_DETACHED`) does not reach the terminal.
+    appkit_core::child::withhold_in(&mut command);
+    command.spawn()
 }
 
 #[cfg(not(windows))]
 fn spawn(launch: &Launch) -> std::io::Result<std::process::Child> {
-    std::process::Command::new(&launch.program)
+    let mut command = std::process::Command::new(&launch.program);
+    command
         .args(&launch.args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stderr(std::process::Stdio::null());
+    // A mark of the hub's own (`<APP>_DETACHED`) does not reach the terminal.
+    appkit_core::child::withhold_in(&mut command);
+    command.spawn()
 }
 
 /// Starts Neovim in a terminal window, shows folders, asks for one.

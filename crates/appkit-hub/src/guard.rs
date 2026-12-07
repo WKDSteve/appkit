@@ -927,7 +927,10 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
     if let Some(caller) = caller {
         // A session was accepted: on this connection somebody is here (see `presence`).
         if let Some(here) = parts.extensions.get::<Arc<crate::presence::Here>>() {
-            here.arrive();
+            match &caller {
+                Caller::Device(id) => here.arrive_as_device(id),
+                Caller::Pc => here.arrive(),
+            }
         }
         parts.extensions.insert(caller);
         if let Some(token) = token_for_end {

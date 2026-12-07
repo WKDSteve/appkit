@@ -19,7 +19,7 @@ right, for different programs. What decides is who owns the process:
 | | The program | How | Window | Lifetime |
 |---|---|---|---|---|
 | (a) | **a child of the app**: it does work for the app (an engine call, an engine host, `git`, `gh`) | `appkit_core::child`: `run`, `run_lines`, `spawn` | none: it has nothing to show, its streams are pipes of the app | bound to the app by the system (job object, process group); time and size limits; named in the log |
-| (b) | **a program that is not the app's**: another app, a server in its console, an editor the person works in | `appkit_core::launch::spawn` (also `appkit_hub::launch`) | its own, visible; never `CREATE_NO_WINDOW` or `DETACHED_PROCESS` | outlives the app on purpose; nothing of the app is inherited |
+| (b) | **a program that is not the app's**: another app, a server in its console, an editor the person works in | `appkit_core::launch::spawn` (also `appkit_hub::launch`) | its own, visible; never `CREATE_NO_WINDOW` or `DETACHED_PROCESS` | outlives the app on purpose; nothing of the app is inherited (also no name the app withholds with `child::withhold_from_children`) |
 | (c) | **something the system opens**: a link in the default browser | `appkit_hub::browser::open`: Windows `ShellExecuteW`, no program is started; macOS and Linux `/usr/bin/open` and `/usr/bin/xdg-open`, started the way (b) starts a program (it may become the browser) | the browser's | no process of the app at all |
 
 So a process without a window is always one that is bound to the app and ends with it, and a

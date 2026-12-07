@@ -153,8 +153,16 @@ async fn a_phone_pairs_reads_logs_in_again_and_is_refused_once_revoked() {
             .await,
         Err(LinkError::NotAllowed)
     );
-    // Revoked on the PC: the open session ends, and the next login is refused.
+    // The phone keeps its connections open: it is here.
+    let presence = hub.server.presence();
+    assert!(presence.alone_for().is_none(), "the phone is here");
+    // Revoked on the PC: the open session ends, its open connections are nobody from now on (a hub in the
+    // background does not stay for it), and the next login is refused.
     hub.revoke(&paired.device).await;
+    assert!(
+        presence.alone_for().is_some(),
+        "a revoked phone is nobody, also on a connection it keeps open"
+    );
     assert_eq!(
         again.fetch(Method::Get, "/api/demo/items", &[], None).await,
         Err(LinkError::Unpaired)

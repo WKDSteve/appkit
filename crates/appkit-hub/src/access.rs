@@ -547,6 +547,7 @@ pub async fn control_revoke<R: Runtime>(State(st): State<Arc<Core<R>>>, body: By
         Ok(found) => {
             // Closed also when the file could not be written below: a revoke that half failed still ends the sessions.
             st.sessions.close_device(&request.device);
+            st.presence.device_revoked(&request.device);
             if let Some(push) = st.guard_rules.push() {
                 let _ = push.forget(&request.device);
             }
@@ -554,6 +555,7 @@ pub async fn control_revoke<R: Runtime>(State(st): State<Arc<Core<R>>>, body: By
         }
         Err(_) => {
             st.sessions.close_device(&request.device);
+            st.presence.device_revoked(&request.device);
             error_body(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal",

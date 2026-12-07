@@ -64,7 +64,7 @@ pub fn creation_flags(window: Window) -> u32 {
 // Absolute, on this machine (no network share, no device namespace) and without a `..`. The
 // caller has checked its paths already; this is the second layer, so that a program on a share
 // or one reached by climbing out of a root never starts, whatever the caller did.
-use crate::child::local_absolute;
+use crate::child::{local_absolute, withheld_from_children, without_withheld};
 
 /// Start `program` with `args` and return its process id. The call does not wait for the
 /// program; a thread of this process collects its exit status so that it is not left as a zombie.
@@ -186,7 +186,7 @@ fn start(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    match env {
+    match without_withheld(env, &withheld_from_children()) {
         Environment::Only(list) => {
             command.env_clear().envs(list.iter().map(|(k, v)| (k, v)));
         }
@@ -366,6 +366,78 @@ mod tests {
 
     fn var(name: &str, value: &str) -> (OsString, OsString) {
         (OsString::from(name), OsString::from(value))
+    }
+
+    /// A variable cargo gives every test run and no child of these tests needs: withheld below.
+    const WITHHELD_HERE: &str = "CARGO_PKG_NAME";
+
+    /// A name this process withholds (`child::withhold_from_children`, a hub's own mark) reaches no child that
+    /// inherits the environment: not through `launch`, not through `child`; a name the caller sets is passed.
+    #[tokio::test]
+    async fn a_withheld_name_reaches_no_child_that_inherits() {
+        assert!(std::env::var_os(WITHHELD_HERE).is_some());
+        crate::child::withhold_from_children(WITHHELD_HERE);
+        let dir = Scratch::new("launch-env-withheld");
+        let seen = environment_of_child(
+            &dir,
+            Environment::Inherited {
+                set: vec![var("APPKIT_LAUNCH_SET", "1")],
+                remove: Vec::new(),
+            },
+        );
+        assert!(!seen.iter().any(|(k, _)| k == WITHHELD_HERE), "{seen:?}");
+        assert!(seen.iter().any(|(k, _)| k == "PATH"), "only that one");
+
+        let out = dir.join("env-child.txt");
+        let run = crate::child::Run {
+            start: crate::child::Start::new("appkit-core test", std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "launch::tests::child_writes_its_environment",
+                    "--test-threads=1",
+                ])
+                .env(Environment::Inherited {
+                    set: vec![(
+                        OsString::from("APPKIT_LAUNCH_ENV_OUT"),
+                        out.clone().into_os_string(),
+                    )],
+                    remove: Vec::new(),
+                }),
+            stdin: Vec::new(),
+            timeout: std::time::Duration::from_secs(60),
+            max_stdout: 1 << 20,
+            max_stderr: 1 << 20,
+            leftovers: crate::child::Leftovers::Keep,
+        };
+        crate::child::run(run).await.unwrap();
+        let text = std::fs::read_to_string(&out).unwrap();
+        let names: Vec<String> = text
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, _)| k.to_ascii_uppercase())
+            .collect();
+        assert!(!names.iter().any(|k| k == WITHHELD_HERE), "{names:?}");
+        assert!(names.iter().any(|k| k == "PATH"), "only that one");
+    }
+
+    #[test]
+    fn a_name_the_caller_sets_is_not_withheld() {
+        let withheld = [OsString::from("A_MARK"), OsString::from("SET_HERE")];
+        let env = crate::child::without_withheld(
+            &Environment::Inherited {
+                set: vec![var("set_here", "1")],
+                remove: vec![OsString::from("OTHER")],
+            },
+            &withheld,
+        );
+        let Environment::Inherited { set, remove } = env else {
+            panic!("still inherited");
+        };
+        assert_eq!(set, [var("set_here", "1")]);
+        assert_eq!(remove, [OsString::from("OTHER"), OsString::from("A_MARK")]);
+        let only =
+            crate::child::without_withheld(&Environment::Only(vec![var("A_MARK", "1")]), &withheld);
+        assert!(matches!(only, Environment::Only(list) if list == [var("A_MARK", "1")]));
     }
 
     /// `Only` hands the child exactly the list: a variable of this process that the list does not name (here

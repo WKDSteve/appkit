@@ -71,6 +71,68 @@ mod unix;
 /// How long a killed child may take to be reaped.
 const REAP_GRACE: Duration = Duration::from_secs(2);
 
+/// Names of this process's environment that no child inherits ([`withhold_from_children`]).
+static WITHHELD: Mutex<Vec<OsString>> = Mutex::new(Vec::new());
+
+/// Keep `name` of this process's environment from every child started from now on: through this
+/// module, [`crate::launch`], or a command of the standard library that [`withhold_in`] was given.
+/// For a mark that holds for this process only, such as the one by which a hub knows that `start`
+/// put it in the background: a program it starts (a terminal in which a person runs the hub by
+/// hand) would take it for its own. Only what a child would inherit is withheld; a name the caller
+/// sets for the child on purpose (`Environment::Only`, `set`) is passed as given.
+pub fn withhold_from_children(name: impl Into<OsString>) {
+    let name = name.into();
+    let mut list = WITHHELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if !list.iter().any(|n| same_name(n, &name)) {
+        list.push(name);
+    }
+}
+
+/// The names [`withhold_from_children`] was given so far.
+#[must_use]
+pub fn withheld_from_children() -> Vec<OsString> {
+    WITHHELD
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Take the withheld names out of what a command of the standard library inherits (a program that
+/// is started that way on purpose, such as a terminal that opens a window of its own).
+pub fn withhold_in(command: &mut std::process::Command) {
+    for name in withheld_from_children() {
+        command.env_remove(name);
+    }
+}
+
+/// Environment names as the system compares them: Windows ignores the case of ASCII letters.
+fn same_name(a: &OsStr, b: &OsStr) -> bool {
+    a.as_encoded_bytes()
+        .eq_ignore_ascii_case(b.as_encoded_bytes())
+}
+
+/// `env` with `withheld` added to what an inherited environment removes. A name the caller sets is
+/// not removed.
+#[must_use]
+pub fn without_withheld(env: &Environment, withheld: &[OsString]) -> Environment {
+    match env {
+        Environment::Only(list) => Environment::Only(list.clone()),
+        Environment::Inherited { set, remove } => {
+            let mut remove = remove.clone();
+            for name in withheld {
+                let set_here = set.iter().any(|(n, _)| same_name(n, name));
+                if !set_here && !remove.iter().any(|n| same_name(n, name)) {
+                    remove.push(name.clone());
+                }
+            }
+            Environment::Inherited {
+                set: set.clone(),
+                remove,
+            }
+        }
+    }
+}
+
 /// The environment of a child.
 #[derive(Debug, Clone)]
 pub enum Environment {
@@ -213,7 +275,7 @@ impl Start {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        match &self.env {
+        match without_withheld(&self.env, &withheld_from_children()) {
             Environment::Only(list) => {
                 command.env_clear().envs(list.iter().map(|(k, v)| (k, v)));
             }

@@ -172,12 +172,14 @@ once, with the last line it wrote to `hub.log`.
 What the kit gives the app to end such a hub:
 
 - `RunningServer::presence()` counts who is here: a connection counts from the request on which
-  the guard accepted a session until it ends. `hello`, the page shell, the control secret and a
-  refused request are nobody.
+  the guard accepted a session until it ends, or until the device of that session is revoked. `hello`,
+  the page shell, the control secret and a refused request are nobody.
 - `background::left_alone(&APP, &env, &presence, stay)` resolves when the hub was put in the
   background by `start` (it sets `<APP>_DETACHED` for it), nobody has been here for ten minutes
   (`<APP>_ALONE_SECS`: another time) and `stay` says no. It never resolves for a hub in a
-  terminal. The app waits for it beside Ctrl-C and shuts down the same way.
+  terminal. The app waits for it beside Ctrl-C and shuts down the same way. The mark is the hub's
+  own: from then on no program the hub starts inherits it (`child::withhold_from_children`), so a
+  hub that a person runs in a terminal the hub opened is not taken for one in the background.
 - `background::has_order(&APP, &env, keep_running, server.paired_devices())` is the usual
   `stay`: `keep_running` of `config.json` (a key of every hub), a paired device, the start
   with the login, or `<APP>_STAY` from the starter (hub-desktop sets it for the hubs it starts
@@ -196,7 +198,9 @@ into the own entry otherwise; off takes it out of both. Nothing keeps a copy, so
 side is what the other side shows. The tests pass a fake `LoginEntries` and their own
 `HUB_DESKTOP_CONFIG_DIR`, never the login of the machine.
 - `background::started_now(text)` tells a start that started a hub from one that found it
-  running: who started a hub for a page stops it again when the page cannot be opened.
+  running: who started a hub for a page stops it again when the page cannot be opened. `start`
+  says it started the hub only when the hub that answers is the process it started (the process of
+  `hub.json`); a hub that a start at the same time put up is another's and is never stopped by it.
 
 `install --autostart` takes its login entry back when a later step fails, and `uninstall` also
 removes the `start-hub.vbs` an old version left in the config folder.
