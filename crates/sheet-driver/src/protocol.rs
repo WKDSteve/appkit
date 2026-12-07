@@ -45,6 +45,30 @@ pub struct Seen {
     pub value: Option<f64>,
 }
 
+/// One element of the window's tree (the control view), in document order: the window itself first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Node {
+    /// The index of the parent in the list; `None` for the window.
+    pub parent: Option<usize>,
+    /// The control type, in English and lower case (`button`, `checkbox`, `edit`, `text`).
+    pub role: String,
+    pub name: String,
+    pub automation_id: String,
+    /// How many elements below the window carry this name, as a step looks for it (0 without a name).
+    pub matches: usize,
+    /// The one element a step by this name finds is this one.
+    pub is_it: bool,
+}
+
+/// What `scan` reads of the window.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tree {
+    pub title: String,
+    pub nodes: Vec<Node>,
+    /// The window has more than the elements asked for: the rest is left out.
+    pub cut: bool,
+}
+
 /// The window of one program.
 pub trait Desktop {
     /// Finds the window of process `pid`, whose title contains `title` when one is given, and sizes it.
@@ -76,6 +100,8 @@ pub trait Desktop {
     fn set(&mut self, name: &str, value: f64) -> Result<(), String>;
     /// Writes a picture of the window to `file`.
     fn shot(&mut self, file: &str) -> Result<(), String>;
+    /// The elements of the window, at most `max` of them.
+    fn tree(&mut self, max: usize) -> Result<Tree, String>;
 }
 
 /// Where the system has no such thing yet: a reported skip, never a green run.
@@ -109,6 +135,9 @@ impl Desktop for NoDesktop {
         Err(UNSUPPORTED.to_owned())
     }
     fn shot(&mut self, _: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn tree(&mut self, _: usize) -> Result<Tree, String> {
         Err(UNSUPPORTED.to_owned())
     }
 }
@@ -337,6 +366,64 @@ fn open(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
     }
 }
 
+/// How many elements `scan` reads without a `max`.
+const SCAN_MAX: usize = 500;
+
+/// `scan` (testing sheets scan, `testing-scan/1`): the elements of the open window, each with the target a step takes
+/// (its whole name) and whether that name finds exactly this element. The window itself has no target: a step looks
+/// below it.
+fn scan(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
+    let max = cmd
+        .get("max")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(SCAN_MAX);
+    let tree = match desktop.tree(max) {
+        Ok(tree) => tree,
+        Err(why) => return answer(&json!({ "ok": false, "error": why })),
+    };
+    let mut depths: Vec<usize> = Vec::with_capacity(tree.nodes.len());
+    let mut elements = Vec::with_capacity(tree.nodes.len());
+    for (i, node) in tree.nodes.iter().enumerate() {
+        let parent = node.parent.filter(|p| *p < i);
+        let depth = parent.map_or(0, |p| depths[p] + 1);
+        depths.push(depth);
+        let named = parent.is_some() && !node.name.is_empty();
+        let null_if_empty = |s: &str| {
+            if s.is_empty() {
+                Value::Null
+            } else {
+                Value::String(s.to_owned())
+            }
+        };
+        elements.push(json!({
+            "id": i + 1,
+            "parent": parent.map(|p| p + 1),
+            "depth": depth,
+            "role": node.role,
+            "name": null_if_empty(&node.name),
+            "text": Value::Null,
+            "testid": null_if_empty(&node.automation_id),
+            "target": if named { Value::String(node.name.clone()) } else { Value::Null },
+            "unique": named && node.matches == 1 && node.is_it,
+            "matches": if named { node.matches } else { 0 },
+        }));
+    }
+    let mut problems = Vec::new();
+    if tree.cut {
+        problems.push(format!(
+            "more than {max} elements: the rest is left out (a name counted once may be there again)"
+        ));
+    }
+    answer(&json!({
+        "ok": true,
+        "title": tree.title,
+        "elements": elements,
+        "problems": problems,
+    }))
+}
+
 /// One line in, one answer out, and whether another command may follow.
 pub fn handle(desktop: &mut dyn Desktop, line: &str) -> (Value, bool) {
     let cmd: Value = match serde_json::from_str(line) {
@@ -350,6 +437,7 @@ pub fn handle(desktop: &mut dyn Desktop, line: &str) -> (Value, bool) {
     };
     match cmd.get("cmd").and_then(Value::as_str) {
         Some("open") => (open(desktop, &cmd), true),
+        Some("scan") => (scan(desktop, &cmd), true),
         Some("step") => {
             let Some(body) = cmd.get("step") else {
                 return (
@@ -399,6 +487,8 @@ mod tests {
         shut: Vec<String>,
         /// The names of the texts of the window (a message), for `contains`.
         texts: Vec<String>,
+        /// The tree `scan` reads.
+        nodes: Vec<Node>,
     }
 
     impl Fake {
@@ -524,6 +614,16 @@ mod tests {
         fn shot(&mut self, file: &str) -> Result<(), String> {
             self.shots.push(file.to_owned());
             Ok(())
+        }
+        fn tree(&mut self, max: usize) -> Result<Tree, String> {
+            let mut nodes = self.nodes.clone();
+            let cut = nodes.len() > max;
+            nodes.truncate(max);
+            Ok(Tree {
+                title: "pult".to_owned(),
+                nodes,
+                cut,
+            })
         }
     }
 
@@ -869,5 +969,76 @@ mod tests {
     fn an_unknown_step_is_no_success() {
         let mut f = fake();
         assert_eq!(run(&mut f, &json!({ "press": "Tab" }))["ok"], false);
+    }
+
+    fn node(parent: Option<usize>, role: &str, name: &str, matches: usize, is_it: bool) -> Node {
+        Node {
+            parent,
+            role: role.to_owned(),
+            name: name.to_owned(),
+            automation_id: String::new(),
+            matches,
+            is_it,
+        }
+    }
+
+    #[test]
+    fn scan_gives_each_element_the_name_a_step_takes() {
+        let mut f = fake();
+        let mut mute = node(Some(1), "checkbox", "Mute", 1, true);
+        mute.automation_id = "mute-1".to_owned();
+        f.nodes = vec![
+            node(None, "window", "pult", 0, false),
+            node(Some(0), "group", "", 0, false),
+            mute,
+            node(Some(1), "button", "Save", 2, false),
+            node(Some(0), "button", "Save", 2, false),
+            node(Some(0), "text", "Ready", 1, false),
+        ];
+        let a = send(&mut f, &json!({ "cmd": "scan" }));
+        assert_eq!(a["ok"], true, "{a}");
+        assert_eq!(a["title"], "pult");
+        let e = a["elements"].as_array().expect("elements");
+        assert_eq!(e.len(), 6);
+        // the window: no parent, no target (a step looks below it)
+        assert_eq!(e[0]["id"], 1);
+        assert_eq!(e[0]["parent"], Value::Null);
+        assert_eq!(e[0]["target"], Value::Null);
+        // a group without a name: no target, one below the window
+        assert_eq!(e[1]["depth"], 1);
+        assert_eq!(e[1]["name"], Value::Null);
+        assert_eq!(e[1]["target"], Value::Null);
+        // a name found once, and it is this element
+        assert_eq!(e[2]["parent"], 2);
+        assert_eq!(e[2]["depth"], 2);
+        assert_eq!(e[2]["target"], "Mute");
+        assert_eq!(e[2]["testid"], "mute-1");
+        assert_eq!(e[2]["unique"], true);
+        assert_eq!(e[2]["matches"], 1);
+        // a name twice there: a target, not unique
+        assert_eq!(e[3]["target"], "Save");
+        assert_eq!(e[3]["unique"], false);
+        assert_eq!(e[3]["matches"], 2);
+        // found once, but the one found is another element: not unique
+        assert_eq!(e[5]["unique"], false);
+        assert_eq!(a["problems"], json!([]));
+    }
+
+    #[test]
+    fn scan_says_when_it_left_elements_out() {
+        let mut f = fake();
+        f.nodes = vec![
+            node(None, "window", "pult", 0, false),
+            node(Some(0), "button", "A", 1, true),
+            node(Some(0), "button", "B", 1, true),
+        ];
+        let a = send(&mut f, &json!({ "cmd": "scan", "max": 2 }));
+        assert_eq!(a["elements"].as_array().map(Vec::len), Some(2));
+        assert!(
+            a["problems"][0]
+                .as_str()
+                .is_some_and(|p| p.contains("more than 2")),
+            "{a}"
+        );
     }
 }

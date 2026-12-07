@@ -21,9 +21,9 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
     IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
-    IUIAutomationWindowPattern, ToggleState_On, TreeScope_Descendants, UIA_ControlTypePropertyId,
-    UIA_InvokePatternId, UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_SelectionItemPatternId,
-    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_WindowPatternId,
+    IUIAutomationTreeWalker, IUIAutomationWindowPattern, ToggleState_On, TreeScope_Descendants,
+    UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId, UIA_RangeValuePatternId,
+    UIA_SelectionItemPatternId, UIA_TextControlTypeId, UIA_TogglePatternId, UIA_WindowPatternId,
 };
 use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
 };
 
-use crate::protocol::{By, Desktop, Seen};
+use crate::protocol::{By, Desktop, Node, Seen, Tree};
 
 /// `PW_CLIENTONLY | PW_RENDERFULLCONTENT`: the client area only (the bitmap has its size; without the flag the
 /// window is drawn from its frame, and the title bar pushes the bottom edge out of the picture), and also what the
@@ -175,6 +175,86 @@ impl Uia {
             n => Err(format!("{n} elements are called {name:?}")),
         }
     }
+}
+
+/// The control types from `UIA_ButtonControlTypeId` (50000) on, in English and lower case: the localized name of a
+/// control type follows the language of the system.
+const ROLES: [&str; 41] = [
+    "button",
+    "calendar",
+    "checkbox",
+    "combobox",
+    "edit",
+    "hyperlink",
+    "image",
+    "listitem",
+    "list",
+    "menu",
+    "menubar",
+    "menuitem",
+    "progressbar",
+    "radiobutton",
+    "scrollbar",
+    "slider",
+    "spinner",
+    "statusbar",
+    "tab",
+    "tabitem",
+    "text",
+    "toolbar",
+    "tooltip",
+    "tree",
+    "treeitem",
+    "custom",
+    "group",
+    "thumb",
+    "datagrid",
+    "dataitem",
+    "document",
+    "splitbutton",
+    "window",
+    "pane",
+    "header",
+    "headeritem",
+    "table",
+    "titlebar",
+    "separator",
+    "semanticzoom",
+    "appbar",
+];
+
+fn role_of(element: &IUIAutomationElement) -> String {
+    // SAFETY: a counted reference; an element that went away meanwhile has no type.
+    let id = unsafe { element.CurrentControlType() }.map_or(0, |t| t.0);
+    id.checked_sub(50_000)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| ROLES.get(i))
+        .map_or_else(|| format!("controltype{id}"), |r| (*r).to_owned())
+}
+
+/// The elements below `element` in the control view, depth first, each after its parent, while there are fewer than
+/// `max`: `true` when some were left out.
+fn walk(
+    walker: &IUIAutomationTreeWalker,
+    element: &IUIAutomationElement,
+    parent: usize,
+    out: &mut Vec<(IUIAutomationElement, Option<usize>)>,
+    max: usize,
+) -> bool {
+    // SAFETY: counted references; no child (or one that went away) ends the list.
+    let mut child = unsafe { walker.GetFirstChildElement(element) }.ok();
+    while let Some(c) = child {
+        if out.len() >= max {
+            return true;
+        }
+        out.push((c.clone(), Some(parent)));
+        if walk(walker, &c, out.len() - 1, out, max) {
+            return true;
+        }
+        // SAFETY: as above.
+        child = unsafe { walker.GetNextSiblingElement(&c) }.ok();
+    }
+    false
 }
 
 /// What a sheet sees of the one element in `found`: `None` without one, an error with several.
@@ -346,6 +426,58 @@ impl Desktop for Uia {
                 .and_then(|p| p.SetValue(value))
         }
         .map_err(|e| format!("{name:?} cannot be set: {}", text(&e)))
+    }
+
+    fn tree(&mut self, max: usize) -> Result<Tree, String> {
+        let automation = self.automation()?;
+        let root = self.root.clone().ok_or("the window is not open")?;
+        // SAFETY: counted references.
+        let walker = unsafe { automation.ControlViewWalker() }.map_err(|e| text(&e))?;
+        let mut found = vec![(root.clone(), None)];
+        let cut = walk(&walker, &root, 0, &mut found, max.max(1));
+        // A step finds an element by its whole name below the window (`one`): asked here the same way, once per name,
+        // and the one it finds compared with the element itself.
+        let mut by_name: std::collections::HashMap<String, Vec<IUIAutomationElement>> =
+            std::collections::HashMap::new();
+        let mut nodes = Vec::with_capacity(found.len());
+        for (element, parent) in &found {
+            // SAFETY: counted references; what went away meanwhile reads as empty.
+            let (name, automation_id) = unsafe {
+                (
+                    element
+                        .CurrentName()
+                        .map(|n| n.to_string())
+                        .unwrap_or_default(),
+                    element
+                        .CurrentAutomationId()
+                        .map(|n| n.to_string())
+                        .unwrap_or_default(),
+                )
+            };
+            let (mut matches, mut is_it) = (0, false);
+            if parent.is_some() && !name.is_empty() {
+                if !by_name.contains_key(&name) {
+                    let hits = self.elements_in(&root, &name, By::Name)?;
+                    by_name.insert(name.clone(), hits);
+                }
+                let hits = &by_name[&name];
+                matches = hits.len();
+                // SAFETY: counted references.
+                is_it = matches == 1
+                    && unsafe { automation.CompareElements(&hits[0], element) }
+                        .is_ok_and(|same| same.as_bool());
+            }
+            nodes.push(Node {
+                parent: *parent,
+                role: role_of(element),
+                name,
+                automation_id,
+                matches,
+                is_it,
+            });
+        }
+        let title = nodes.first().map(|n| n.name.clone()).unwrap_or_default();
+        Ok(Tree { title, nodes, cut })
     }
 
     fn shot(&mut self, file: &str) -> Result<(), String> {
@@ -556,5 +688,135 @@ mod tests {
             [0, 0, 255],
             "the bottom row is the red strip at the bottom edge of the client area"
         );
+    }
+}
+
+/// `scan` against a real window: a thread of this test owns it and answers UI Automation while the test reads it.
+#[cfg(test)]
+mod scan_tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
+        RegisterClassW, ShowWindow, TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+        WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+
+    use super::Uia;
+    use crate::protocol::Desktop;
+
+    extern "system" fn plain(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: the messages of a window this test made, answered on its own thread.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    const TITLE: &str = "sheet-driver scan test";
+
+    /// The window with a button "Save" and the text "Twice" twice, on a thread of its own until `stop`.
+    fn window(stop: Arc<AtomicBool>, ready: mpsc::Sender<()>) {
+        // SAFETY: a window of this thread, made, pumped and destroyed here.
+        unsafe {
+            let instance = GetModuleHandleW(None).expect("module handle");
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(plain),
+                hInstance: instance.into(),
+                lpszClassName: w!("appkit-sheet-driver-scan-test"),
+                ..WNDCLASSW::default()
+            };
+            RegisterClassW(&raw const class);
+            let hwnd = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("appkit-sheet-driver-scan-test"),
+                w!("sheet-driver scan test"),
+                WS_OVERLAPPEDWINDOW,
+                40,
+                40,
+                400,
+                300,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .expect("a window");
+            let child = |class: PCWSTR, label: PCWSTR, y: i32| {
+                CreateWindowExW(
+                    Default::default(),
+                    class,
+                    label,
+                    WS_CHILD | WS_VISIBLE,
+                    10,
+                    y,
+                    120,
+                    24,
+                    Some(hwnd),
+                    Some(HMENU::default()),
+                    Some(instance.into()),
+                    None,
+                )
+                .expect("a control")
+            };
+            child(w!("BUTTON"), w!("Save"), 10);
+            child(w!("STATIC"), w!("Twice"), 40);
+            child(w!("STATIC"), w!("Twice"), 70);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = ready.send(());
+            let mut msg = MSG::default();
+            while !stop.load(Ordering::SeqCst) {
+                while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&raw const msg);
+                    DispatchMessageW(&raw const msg);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn scan_reads_the_tree_and_checks_each_name_against_its_element() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let owner = {
+            let stop = stop.clone();
+            std::thread::spawn(move || window(stop, tx))
+        };
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the window");
+        let mut uia = Uia::default();
+        let read = uia
+            .open(
+                std::process::id(),
+                Some(TITLE),
+                420,
+                320,
+                Duration::from_secs(10),
+            )
+            .and_then(|()| uia.tree(100));
+        stop.store(true, Ordering::SeqCst);
+        let _ = owner.join();
+        let tree = read.expect("the tree");
+        assert_eq!(tree.title, TITLE);
+        assert!(!tree.cut);
+        assert_eq!(tree.nodes[0].role, "window");
+        assert_eq!(tree.nodes[0].parent, None);
+        let save = tree
+            .nodes
+            .iter()
+            .find(|n| n.name == "Save")
+            .expect("the button");
+        assert_eq!(save.role, "button");
+        assert_eq!((save.matches, save.is_it), (1, true));
+        let twice: Vec<_> = tree.nodes.iter().filter(|n| n.name == "Twice").collect();
+        assert_eq!(twice.len(), 2, "{:?}", tree.nodes);
+        assert!(twice
+            .iter()
+            .all(|n| n.role == "text" && n.matches == 2 && !n.is_it));
+        assert!(tree.nodes.iter().skip(1).all(|n| n.parent.is_some()));
     }
 }
