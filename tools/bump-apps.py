@@ -49,6 +49,11 @@ would turn red on it. Such a crate is named and the app is not done (nothing com
 put back with `cargo update -p <name>@<version> --precise <v>` to the version appkit's own Cargo.lock holds (which
 passed the same gate here), and the check runs again; a crate appkit does not hold, or holds only at the same
 version, stays a failure. The check asks crates.io; `--no-lock` skips it with the refresh.
+A bump moves the kit only. Each Cargo.lock is compared before and after the refresh: `cargo update -p` also frees the
+edges of other crates whose range spans several 0.x lines (windows-sys under tempfile, rustix, errno), and neither
+the tag check nor the lock-age gate sees them. Every edge it moved in a package outside appkit that is in both locks
+at the same version is named, and the app is not done (nothing committed); with `--allow-lock-drift` it is taken and
+named in the body of the bump commit.
 
 --worktree (implies --commit): the bump of each app is made in a throw-away git worktree of the app's HEAD, never in
 the clone. Uncommitted work of another session then neither skips the app nor slips into the lock files (`cargo
@@ -171,6 +176,11 @@ BY_HAND = [
      "warns on every page that still pipes one; install.ps1 now starts an NSIS or Inno setup with its wizard, "
      "silent only with -Silent, INSTALL_SILENT=1 or inside GitHub Actions, so a job that runs it elsewhere passes "
      "-Silent"),
+    ("v0.100.0", ("full", "cargo"),
+     "where the hub calls appkit_core::registry::remove_own when it ends: remove_own_with_secret(dir, instance, "
+     "Some(&control.to_hex())) with the secret the hub wrote, so a secret that a next hub wrote before its record "
+     "stays (remove_own takes whatever secret is there while hub.json still names the ending hub); a test where a "
+     "next hub's secret is written between the end and the clean-up, where the app has one"),
 ]
 
 
@@ -333,6 +343,8 @@ def nested_pinned(app: Path) -> list[str]:
 # The folders the search for the crate pins of a workflows app does not enter: build output, packages of a page, git.
 SKIP_DIRS = {"target", "node_modules", ".git"}
 # The tag of one package of appkit in a Cargo.lock.
+# The packages of a Cargo.lock whose source names this text are appkit's.
+APPKIT_REPO = "github.com/WKDSteve/appkit"
 LOCK_TAG = re.compile(r'^source = "git\+https://github\.com/WKDSteve/appkit\?tag=(v\d+\.\d+\.\d+)#', re.M)
 
 
@@ -470,9 +482,88 @@ def appkit_packages(lock_text: str) -> list[str]:
     for block in lock_text.split("[[package]]"):
         name = next((line.split("=", 1)[1].strip().strip('"') for line in block.splitlines()
                      if line.startswith("name = ")), None)
-        if name and "github.com/WKDSteve/appkit" in block and name not in names:
+        if name and APPKIT_REPO in block and name not in names:
             names.append(name)
     return names
+
+
+def lock_edges(lock_text: str) -> dict[tuple[str, str, str], set[str]]:
+    """Each package of a Cargo.lock, (name, version, source), with the set of its dependencies as "name version".
+    The lock names a dependency without its version when it holds only one version of it; that version is filled in,
+    so a second version of a crate coming into the lock changes no edge by itself."""
+    packages: list[tuple[str, str, str, list[str]]] = []
+    for block in lock_text.split("[[package]]")[1:]:
+        name = re.search(r'^name = "([^"]+)"', block, re.M)
+        version = re.search(r'^version = "([^"]+)"', block, re.M)
+        if not (name and version):
+            continue
+        source = re.search(r'^source = "([^"]+)"', block, re.M)
+        deps = re.search(r"^dependencies = \[(.*?)^\]", block, re.M | re.S)
+        entries = re.findall(r'"([^"]+)"', deps.group(1)) if deps else []
+        packages.append((name.group(1), version.group(1), source.group(1) if source else "", entries))
+    versions: dict[str, list[str]] = {}
+    for name, version, _, _ in packages:
+        versions.setdefault(name, []).append(version)
+    edges: dict[tuple[str, str, str], set[str]] = {}
+    for name, version, source, entries in packages:
+        resolved = set()
+        for entry in entries:
+            parts = entry.split(" ")
+            held = versions.get(parts[0], [])
+            dep_version = parts[1] if len(parts) > 1 else (held[0] if len(held) == 1 else "?")
+            resolved.add(f"{parts[0]} {dep_version}")
+        edges[(name, version, source)] = resolved
+    return edges
+
+
+def lock_drift(before: str, after: str) -> list[str]:
+    """The dependency edges a lock refresh moved in packages outside appkit that are in both locks at the same
+    version ("tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0"). Packages of appkit, and packages that came in or went
+    with the new tag, are the bump itself and are not named."""
+    old, new = lock_edges(before), lock_edges(after)
+    found: list[str] = []
+    for key in sorted(old.keys() & new.keys()):
+        if APPKIT_REPO in key[2]:
+            continue
+        gone, came = old[key] - new[key], new[key] - old[key]
+        names = sorted({edge.split(" ")[0] for edge in gone | came})
+        moves = []
+        for dep in names:
+            was = ", ".join(sorted(e.split(" ")[1] for e in gone if e.split(" ")[0] == dep)) or "(none)"
+            now = ", ".join(sorted(e.split(" ")[1] for e in came if e.split(" ")[0] == dep)) or "(none)"
+            moves.append(f"{dep} {was} -> {now}")
+        if moves:
+            found.append(f"{key[0]} {key[1]}: " + "; ".join(moves))
+    return found
+
+
+def snapshot_locks(targets: list[Path]) -> dict[Path, str]:
+    """The Cargo.lock files among a bump's targets, as they are before the refresh."""
+    return {p: read_exact(p) for p in targets if p.name == "Cargo.lock" and p.is_file()}
+
+
+def settle_lock_drift(before: dict[Path, str], root: Path, allow: bool) -> list[str]:
+    """The edges the refresh moved outside appkit, one line each with its lock; raise unless `allow`. A bump of the kit
+    should move the kit only: `cargo update -p` also frees edges whose range spans several 0.x lines (windows-sys), and
+    check_lock_tags and the lock-age gate do not see them."""
+    lines = []
+    for lock, text in before.items():
+        if lock.is_file():
+            lines += [f"{os.path.relpath(lock, root)}: {d}" for d in lock_drift(text, read_exact(lock))]
+    if lines and not allow:
+        raise RuntimeError("the refresh moved dependencies outside appkit (--allow-lock-drift to take them, named "
+                           "in the commit):\n      " + "\n      ".join(lines))
+    for line in lines:
+        print(f"   moved outside appkit: {line}")
+    return lines
+
+
+def commit_message(tag: str, drift: list[str]) -> str:
+    """The message of a bump commit; edges the refresh moved outside appkit are named in its body."""
+    head = f"chore(appkit): {tag} (release-kit actions, pins and lock files together; tools/bump-apps.py of appkit)"
+    if not drift:
+        return head
+    return head + "\n\nThe lock refresh also moved, outside appkit:\n" + "\n".join(f"- {d}" for d in drift)
 
 
 def read_exact(path: Path) -> str:
@@ -760,6 +851,7 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             return True
         for path, text in changes.items():
             path.write_text(text, encoding="utf-8", newline="")
+        before = snapshot_locks(lock_targets(tree, mode, changes))
         try:
             crates = mode in LAYOUT
             locks = workflow_locks(tree, mode, changes)
@@ -774,14 +866,13 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             if (crates or locks) and not args.no_lock:
                 settle_lock_age(tree, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                                 Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
+            drift = settle_lock_drift(before, tree, getattr(args, "allow_lock_drift", False))
         except RuntimeError as err:
             print(f"   FAILED: {err}\n   (nothing committed; the worktree is removed)")
             return False
         files = [os.path.relpath(p, tree) for p in lock_targets(tree, mode, changes) if p.exists()]
         git(tree, "add", "--", *files)
-        git(tree, "commit", "-m",
-            f"chore(appkit): {tag} (release-kit actions, pins and lock files together; tools/bump-apps.py of appkit)",
-            "--", *files)
+        git(tree, "commit", "-m", commit_message(tag, drift), "--", *files)
         commit = git(tree, "rev-parse", "HEAD").strip()
         print(f"   ok: pins agree on {tag}, committed as {commit[:12]} in the worktree")
         if upstream:
@@ -851,6 +942,7 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         print(f"   {'would edit' if args.dry_run else 'edit'}: {os.path.relpath(path, app)}")
     if args.dry_run:
         return True
+    before = snapshot_locks(targets)
     for path, text in changes.items():
         path.write_text(text, encoding="utf-8", newline="")
     try:
@@ -867,6 +959,7 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         if (crates or locks) and not args.no_lock:
             settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                             Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
+        drift = settle_lock_drift(before, app, getattr(args, "allow_lock_drift", False))
     except RuntimeError as err:
         print(f"   FAILED: {err}\n   (files are edited, not committed: git -C {app} diff / git checkout -- . to undo)")
         return False
@@ -875,8 +968,7 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         files = [os.path.relpath(p, app) for p in targets if p.exists()]
         git(app, "add", "--", *files)
         # with the paths: only these files, whatever else the person has staged in the app stays staged
-        git(app, "commit", "-m", f"chore(appkit): {tag} (release-kit actions, pins and lock files together; tools/bump-apps.py of appkit)",
-            "--", *files)
+        git(app, "commit", "-m", commit_message(tag, drift), "--", *files)
         print("   committed (not pushed)")
     return True
 
@@ -894,6 +986,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--worktree", action="store_true",
                         help="bump and commit each app in a worktree of its HEAD, then fast-forward the clone"
                              " (implies --commit)")
+    parser.add_argument("--allow-lock-drift", action="store_true",
+                        help="take a lock refresh that also moved dependencies outside appkit (named in the commit)")
     parser.add_argument("--allow-downgrade", action="store_true",
                         help="bump an app whose pin (in the clone or on its upstream) is newer than the tag")
     parser.add_argument("--repos-dir", help="folder with the clones (default: the parent of this clone)")

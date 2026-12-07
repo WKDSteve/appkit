@@ -33,7 +33,10 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    `--dry-run` to look first, `--commit` to also commit each app; it never pushes), refreshes the lock
    files, and runs each app's own pin check and, in an app that has one, its lock-age check (`--min-days`,
    default 7): a crate the refresh pulled in younger than that is named and the app is not done; `--hold-back`
-   puts it back to the version of appkit's own `Cargo.lock` and checks again. It refuses a tag that is not on
+   puts it back to the version of appkit's own `Cargo.lock` and checks again. A bump moves the kit only: each
+   `Cargo.lock` is compared before and after the refresh, and an edge of another crate that `cargo update -p` moved
+   (windows-sys under tempfile, rustix, errno, whose ranges span several 0.x lines) is named and the app is not done;
+   `--allow-lock-drift` takes it and names it in the body of the bump commit. It refuses a tag that is not on
    origin, and skips an app whose files to edit hold uncommitted work. It never lowers a pin: an app whose
    clone or upstream (after a fetch) already pins a newer tag is skipped, also in `--dry-run` ("would lower");
    `--allow-downgrade` lowers it on purpose. Then push each app (read `git log origin/main..HEAD` first) and

@@ -1143,5 +1143,109 @@ class TagTest(unittest.TestCase):
         self.assertEqual(bump.main(["v0.23.2", "--apps", "nope"]), 2)
 
 
+def drift_lock(windows_sys: str, tag: str = "v0.23.1", sha: str = OLD_SHA, second: bool = False) -> str:
+    """A Cargo.lock with appkit-hub at `tag` and tempfile depending on windows-sys `windows_sys`; `second` puts a
+    second windows-sys in (then every edge to it names its version, as cargo writes it)."""
+    held = ["0.52.0", "0.61.2"] if second else [windows_sys]
+    edge = f'"windows-sys {windows_sys}"' if second else '"windows-sys"'
+    text = (
+        "version = 4\n\n"
+        "[[package]]\n"
+        'name = "appkit-hub"\n'
+        'version = "0.0.0"\n'
+        f'source = "git+https://github.com/WKDSteve/appkit?tag={tag}#{sha}"\n'
+        "dependencies = [\n"
+        ' "tempfile",\n'
+        "]\n\n"
+        "[[package]]\n"
+        'name = "tempfile"\n'
+        'version = "3.27.0"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        "dependencies = [\n"
+        f" {edge},\n"
+        "]\n"
+    )
+    for version in held:
+        text += ("\n[[package]]\n"
+                 'name = "windows-sys"\n'
+                 f'version = "{version}"\n'
+                 'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
+    return text
+
+
+class LockDriftTest(unittest.TestCase):
+    """A bump of the kit moves the kit only: an edge of another crate that the lock refresh moved (takt, v0.99.0:
+    windows-sys 0.61.2 -> 0.52.0 under tempfile and others) is named, and stops the bump unless it is allowed."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.args = type("Args", (), {"dry_run": False, "commit": True, "no_lock": False})()
+
+    def git(self, app: Path, *args: str) -> str:
+        res = subprocess.run(["git", "-C", str(app), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                             check=True, capture_output=True, text=True)
+        return res.stdout
+
+    def test_a_moved_edge_outside_appkit_is_named(self) -> None:
+        before = drift_lock("0.61.2", second=True)
+        after = drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True)
+        self.assertEqual(bump.lock_drift(before, after), ["tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0"])
+
+    def test_the_kit_itself_and_a_second_version_coming_in_are_no_drift(self) -> None:
+        before = drift_lock("0.61.2")
+        after = drift_lock("0.61.2", "v0.23.2", NEW_SHA, second=True)
+        self.assertEqual(bump.lock_drift(before, after), [])
+
+    def pult(self, after: str) -> Path:
+        app = make_cargo_app(self.tmp, "pult")
+        (app / "Cargo.lock").write_text(drift_lock("0.61.2", second=True), encoding="utf-8", newline="")
+        self.git(app, "init", "-q")
+        self.git(app, "add", ".")
+        self.git(app, "commit", "-q", "-m", "start")
+        self.after = after
+        return app
+
+    def refresh(self, target: Path, page: bool = True, **_: object) -> None:
+        (target / "Cargo.lock").write_text(self.after, encoding="utf-8", newline="")
+
+    def test_a_worktree_bump_that_moves_a_foreign_edge_commits_nothing_anywhere(self) -> None:
+        app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
+        self.git(app, "config", "user.name", "t")
+        self.git(app, "config", "user.email", "t@t")
+        self.args.worktree = True
+        out = io.StringIO()
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                contextlib.redirect_stdout(out):
+            self.assertFalse(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        self.assertIn("tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0", out.getvalue())
+        self.assertEqual(len(self.git(app, "log", "--oneline", "--all").splitlines()), 1)
+
+    def test_a_refresh_that_moves_a_foreign_edge_fails_and_commits_nothing(self) -> None:
+        app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
+        out = io.StringIO()
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                contextlib.redirect_stdout(out):
+            self.assertFalse(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        self.assertIn("Cargo.lock: tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0", out.getvalue())
+        self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 1)
+
+    def test_allowed_drift_is_committed_and_named_in_the_commit(self) -> None:
+        app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
+        self.args.allow_lock_drift = True
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        body = self.git(app, "log", "-1", "--format=%B")
+        self.assertIn("- Cargo.lock: tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0", body)
+
+    def test_a_refresh_that_moves_the_kit_only_commits_without_a_note(self) -> None:
+        app = self.pult(drift_lock("0.61.2", "v0.23.2", NEW_SHA, second=True))
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        self.assertNotIn("outside appkit", self.git(app, "log", "-1", "--format=%B"))
+
+
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])
