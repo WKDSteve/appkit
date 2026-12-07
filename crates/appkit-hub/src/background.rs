@@ -438,7 +438,9 @@ pub async fn stop_in(
         return Ok("no hub is running\n".to_owned());
     }
     let pid = process.pid();
-    if ask_to_end(dir, record.port).await {
+    // Read while the hub runs: no next hub writes its secret before this one is gone, so this is the stopped hub's.
+    let secret = appkit_core::registry::read_secret(dir).ok().flatten();
+    if ask_to_end(secret.as_deref(), record.port).await {
         gone_within(&process, grace).await;
     }
     if !process.is_gone() {
@@ -448,15 +450,15 @@ pub async fn stop_in(
         }
     }
     // The record of a hub that was ended the hard way stays behind; take it away. Only that hub's: a next hub that
-    // a `start` brought up while this one ended has written its own files by now.
-    appkit_core::registry::remove_own(dir, &record.instance);
+    // a `start` brought up while this one ended has written its own files by now, its secret maybe before its record.
+    appkit_core::registry::remove_own_with_secret(dir, &record.instance, secret.as_deref());
     Ok(format!("the hub (process {pid}) is stopped\n"))
 }
 
 /// Ask the hub on `port` to end itself. False: it could not be asked (no secret, an older hub
 /// without the route, no answer), so there is nothing to wait for.
-async fn ask_to_end(dir: &Path, port: u16) -> bool {
-    let Ok(Some(secret)) = appkit_core::registry::read_secret(dir) else {
+async fn ask_to_end(secret: Option<&str>, port: u16) -> bool {
+    let Some(secret) = secret else {
         return false;
     };
     let auth = format!("Bearer {secret}");

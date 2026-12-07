@@ -94,13 +94,67 @@ pub fn remove_record(dir: &Path) {
 /// that ends, and a `stop` after the hub it stopped is gone, take away. A next hub that came up
 /// meanwhile (a `start` right after a `stop`) has written its own files, and they stay; so does a
 /// secret without a record (a hub between writing the one and the other). Whether they were removed.
+///
+/// A next hub writes its secret before its record, so while `hub.json` still names this hub the
+/// secret may already be the next hub's, and this function removes it with the record. A caller
+/// that knows the secret of the hub uses [`remove_own_with_secret`], which leaves a secret that is
+/// not that one.
 pub fn remove_own(dir: &Path, instance: &str) -> bool {
+    remove_own_then(dir, instance, Secret::Any, || {})
+}
+
+/// [`remove_own`] for a caller that knows the secret of the hub of `instance`: the secret file goes
+/// only while it still holds `secret_hex`, so a secret that a next hub wrote before its record
+/// stays. `None`: the secret is not known, and the file stays as it is. Whether the record was
+/// removed.
+pub fn remove_own_with_secret(dir: &Path, instance: &str, secret_hex: Option<&str>) -> bool {
+    let secret = secret_hex.map_or(Secret::Keep, Secret::Only);
+    remove_own_then(dir, instance, secret, || {})
+}
+
+/// Which secret file [`remove_own_then`] takes away.
+#[derive(Clone, Copy)]
+enum Secret<'a> {
+    /// Whatever is there (the old [`remove_own`]).
+    Any,
+    /// Only a file that holds this secret.
+    Only(&'a str),
+    /// None.
+    Keep,
+}
+
+/// The work of [`remove_own`]; `between` runs after the record was read and found to be the hub's,
+/// before anything is removed (the place where a next hub may write its secret; a test hooks in there).
+fn remove_own_then(dir: &Path, instance: &str, secret: Secret<'_>, between: impl FnOnce()) -> bool {
     let own = matches!(read_record(dir), Ok(Some(record)) if record.instance == instance);
-    if own {
-        remove_record(dir);
-        remove_secret(dir);
+    if !own {
+        return false;
     }
-    own
+    between();
+    remove_record(dir);
+    match secret {
+        Secret::Any => remove_secret(dir),
+        Secret::Only(secret_hex) => remove_secret_if(dir, secret_hex),
+        Secret::Keep => {}
+    }
+    true
+}
+
+/// Remove the secret file only when it holds `secret_hex`. The file is first moved aside in one
+/// step, so a file that a next hub writes meanwhile is either the one moved (and comes back) or a
+/// new one (and is not touched); a moved file that is not `secret_hex` comes back through a new link,
+/// which never replaces a secret written meanwhile.
+fn remove_secret_if(dir: &Path, secret_hex: &str) {
+    let path = secret_path(dir);
+    let aside = dir.join(format!("control.secret.{}.gone", std::process::id()));
+    if fs::rename(&path, &aside).is_err() {
+        return;
+    }
+    let mine = matches!(read_limited(&aside), Ok(Some(text)) if text.trim() == secret_hex);
+    if !mine {
+        let _ = fs::hard_link(&aside, &path);
+    }
+    let _ = fs::remove_file(&aside);
 }
 
 /// Write the control secret, readable by the user only where the system
@@ -243,6 +297,44 @@ mod tests {
         assert!(remove_own(&d, &record().instance));
         assert_eq!(read_record(&d).unwrap(), None);
         assert_eq!(read_secret(&d).unwrap(), None);
+    }
+
+    /// A next hub writes its secret before its record. When it does so while an ending hub has read
+    /// its own record and not yet removed anything, the next hub's secret stays.
+    #[test]
+    fn the_secret_a_next_hub_writes_while_the_own_record_is_read_stays() {
+        let d = dir("race");
+        write_secret(&d, "mine").unwrap();
+        write_record(&d, &record()).unwrap();
+        let removed = remove_own_then(&d, &record().instance, Secret::Only("mine"), || {
+            write_secret(&d, "next").unwrap();
+        });
+        assert!(removed, "the record was the hub's");
+        assert_eq!(read_record(&d).unwrap(), None);
+        assert_eq!(read_secret(&d).unwrap().as_deref(), Some("next"));
+        let left: Vec<_> = fs::read_dir(&*d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["control.secret"], "nothing set aside stays");
+    }
+
+    /// The hub's own secret goes with its record; an unknown secret is not touched.
+    #[test]
+    fn remove_own_with_secret_takes_the_own_secret_only() {
+        let d = dir("with-secret");
+        write_secret(&d, "mine").unwrap();
+        write_record(&d, &record()).unwrap();
+        assert!(remove_own_with_secret(&d, &record().instance, Some("mine")));
+        assert_eq!(read_record(&d).unwrap(), None);
+        assert_eq!(read_secret(&d).unwrap(), None);
+        write_secret(&d, "mine").unwrap();
+        write_record(&d, &record()).unwrap();
+        assert!(remove_own_with_secret(&d, &record().instance, None));
+        assert_eq!(read_secret(&d).unwrap().as_deref(), Some("mine"));
+        write_record(&d, &record()).unwrap();
+        assert!(!remove_own_with_secret(&d, "another", Some("mine")));
+        assert!(read_record(&d).unwrap().is_some());
     }
 
     #[test]

@@ -8,6 +8,9 @@
 //! `hub-probe <dir> handover`: as `listen`, but before it ends it writes the `hub.json` (instance
 //! [`SUCCESSOR_INSTANCE`]) and the `control.secret` ([`SUCCESSOR_SECRET`]) of a next hub that came up meanwhile.
 //!
+//! `hub-probe <dir> handover-secret`: as `handover`, but the next hub has written its secret only, not yet its
+//! record (it writes the one before the other), so `hub.json` still names this hub.
+//!
 //! `hub-probe <dir> deaf`: answers the request and stays, as a hub that does not wait for it. It
 //! ends by itself after a minute, so that a test that fails leaves nothing behind.
 
@@ -31,7 +34,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (dir, mode) = match args.as_slice() {
         [dir, mode] => (Path::new(dir), mode.as_str()),
-        _ => panic!("hub-probe <dir> <listen|deaf>"),
+        _ => panic!("hub-probe <dir> <listen|handover|handover-secret|deaf>"),
     };
     let control = Secret::generate(TOKEN_BYTES).expect("a secret");
     let instance = Secret::generate(CODE_BYTES).expect("an instance");
@@ -79,6 +82,12 @@ async fn main() {
                 ..record
             };
             registry::write_record(dir, &next).expect("write the record of the next hub");
+        }
+        "handover-secret" => {
+            server.presence().asked_to_end().await;
+            server.shutdown().await;
+            registry::write_secret(dir, SUCCESSOR_SECRET)
+                .expect("write the secret of the next hub");
         }
         "deaf" => tokio::time::sleep(Duration::from_secs(60)).await,
         other => panic!("unknown mode {other}"),

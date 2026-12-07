@@ -105,6 +105,35 @@ async fn the_files_of_a_next_hub_are_left_standing() {
     );
 }
 
+/// The next hub writes its secret before its record: while `hub.json` still names the stopped hub, the secret
+/// can be the next hub's already, and `stop` leaves it (it takes away the stopped hub's own secret only).
+#[tokio::test]
+async fn the_secret_a_next_hub_wrote_before_its_record_stays() {
+    let dir = Scratch::new("stop-handover-secret");
+    let (child, record) = hub(&dir, "handover-secret");
+
+    let said = stop_in(&IDENTITY, &dir, Duration::from_secs(20))
+        .await
+        .unwrap();
+    assert_eq!(
+        said,
+        format!(
+            "the hub (process {}) is stopped
+",
+            record.pid
+        )
+    );
+    assert_eq!(ended(child).code(), Some(0));
+    assert!(
+        !dir.join("hub.json").exists(),
+        "the stopped hub's record goes"
+    );
+    assert_eq!(
+        registry::read_secret(&dir).unwrap().as_deref(),
+        Some("5ecre7")
+    );
+}
+
 #[tokio::test]
 async fn a_hub_that_does_not_listen_is_ended_by_the_system() {
     let dir = Scratch::new("stop-deaf");
