@@ -5,7 +5,8 @@
 //! it), a `LinkInfo` with the local path (ANSI and Unicode), and the strings for the description,
 //! the working folder and the arguments. No icon: the shell shows that of the target, which the
 //! program carries itself. Reading is the other half for `uninstall`: the target
-//! path of a link from its `LinkInfo`, also of one the script host made before.
+//! path of a link from its `LinkInfo`, also of one the script host made before. An app that
+//! carries more than one icon names one of them on its own links afterwards ([`set_icon`]).
 //!
 //! [MS-SHLLINK]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/
 
@@ -31,8 +32,15 @@ const HAS_LINK_TARGET_ID_LIST: u32 = 0x01;
 const HAS_LINK_INFO: u32 = 0x02;
 const HAS_NAME: u32 = 0x04;
 const HAS_WORKING_DIR: u32 = 0x10;
+const HAS_RELATIVE_PATH: u32 = 0x08;
 const HAS_ARGUMENTS: u32 = 0x20;
+const HAS_ICON_LOCATION: u32 = 0x40;
 const IS_UNICODE: u32 = 0x80;
+/// An `IconEnvironmentDataBlock` in `ExtraData` names the icon with variables; the shell takes it
+/// over the icon location.
+const HAS_EXP_ICON: u32 = 0x4000;
+/// Where the header keeps the index of the icon.
+const ICON_INDEX_AT: usize = 0x38;
 const FILE_ATTRIBUTE_ARCHIVE: u32 = 0x20;
 /// `LinkInfo` with the Unicode offsets (a header of 0x24 bytes).
 const LINK_INFO_HEADER_SIZE: u32 = 0x24;
@@ -284,6 +292,176 @@ pub fn target_path(bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&ansi).into_owned())
 }
 
+/// The icon a link names: a file (a program, an `.ico`) and the index of the icon in it (from 0;
+/// a negative one is the id of the resource).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Icon {
+    pub file: String,
+    pub index: i32,
+}
+
+/// Where `StringData` starts, and the flags of the link: after the header, the item list and
+/// `LinkInfo`. `None` for a file that is no link.
+fn string_data(bytes: &[u8]) -> Option<(usize, u32)> {
+    if read_u32(bytes, 0)? != HEADER_SIZE as usize || bytes.get(4..20)? != LINK_CLSID {
+        return None;
+    }
+    let flags = u32::try_from(read_u32(bytes, 0x14)?).ok()?;
+    let mut at = HEADER_SIZE as usize;
+    if flags & HAS_LINK_TARGET_ID_LIST != 0 {
+        at = at.checked_add(2 + usize::from(read_u16(bytes, at)?))?;
+    }
+    if flags & HAS_LINK_INFO != 0 {
+        at = at.checked_add(read_u32(bytes, at)?)?;
+    }
+    (at <= bytes.len()).then_some((at, flags))
+}
+
+/// One string of `StringData`: its flag, where it starts and where it ends (its count included).
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    flag: u32,
+    at: usize,
+    end: usize,
+}
+
+/// The flags of the link and the strings of its `StringData` in the order of the format. Only a
+/// link whose strings are in Unicode.
+fn strings_of(bytes: &[u8]) -> Option<(u32, Vec<Piece>)> {
+    let (mut at, flags) = string_data(bytes)?;
+    if flags & IS_UNICODE == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for flag in [
+        HAS_NAME,
+        HAS_RELATIVE_PATH,
+        HAS_WORKING_DIR,
+        HAS_ARGUMENTS,
+        HAS_ICON_LOCATION,
+    ] {
+        if flags & flag != 0 {
+            let end = at.checked_add(2 + 2 * usize::from(read_u16(bytes, at)?))?;
+            bytes.get(at..end)?;
+            out.push(Piece { flag, at, end });
+            at = end;
+        }
+    }
+    Some((flags, out))
+}
+
+/// The icon a link names; `None` for one that names none (the shell shows that of the target),
+/// one that names it with variables, or a file that is no link.
+#[must_use]
+pub fn icon(bytes: &[u8]) -> Option<Icon> {
+    let (flags, strings) = strings_of(bytes)?;
+    if flags & HAS_EXP_ICON != 0 {
+        return None;
+    }
+    let Piece { at, end, .. } = strings.into_iter().find(|s| s.flag == HAS_ICON_LOCATION)?;
+    let units: Vec<u16> = bytes[at + 2..end]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    let index = i32::from_le_bytes(
+        bytes
+            .get(ICON_INDEX_AT..ICON_INDEX_AT + 4)?
+            .try_into()
+            .ok()?,
+    );
+    Some(Icon {
+        file: String::from_utf16(&units).ok()?,
+        index,
+    })
+}
+
+/// The bytes of the link with `icon` as its icon, all else as it was: the icon location is put
+/// in (in place of the one there, else after the other strings), the index into the header, and
+/// an icon named with variables is no longer taken. `None` for a file that is no link this can
+/// change.
+fn with_icon(bytes: &[u8], icon: &Icon) -> Option<Vec<u8>> {
+    let (flags, strings) = strings_of(bytes)?;
+    let units = utf16(&icon.file);
+    if units.is_empty() || units.contains(&0) {
+        return None;
+    }
+    let mut text = Vec::with_capacity(2 + 2 * units.len());
+    u16le(&mut text, u16::try_from(units.len()).ok()?);
+    for unit in units {
+        u16le(&mut text, unit);
+    }
+    let (from, to) = match strings.iter().find(|s| s.flag == HAS_ICON_LOCATION) {
+        Some(s) => (s.at, s.end),
+        None => {
+            let end = strings.last().map_or(string_data(bytes)?.0, |s| s.end);
+            (end, end)
+        }
+    };
+    let mut out = bytes.to_vec();
+    out.splice(from..to, text);
+    let flags = (flags | HAS_ICON_LOCATION) & !HAS_EXP_ICON;
+    out[0x14..0x18].copy_from_slice(&flags.to_le_bytes());
+    out[ICON_INDEX_AT..ICON_INDEX_AT + 4].copy_from_slice(&icon.index.to_le_bytes());
+    Some(out)
+}
+
+/// Let the link `path` name `icon`, when it is a link to a file named `program` (compared without
+/// case, as Windows does): a link of the person's own, a file that is no link and a link that is
+/// not there are left alone. Nothing is written when the link names that icon already. Returns
+/// whether it was written; then the shell is told that the file changed, so it draws the new icon.
+///
+/// # Errors
+///
+/// A link of ours that cannot be read, changed or written.
+pub fn set_icon(path: &std::path::Path, program: &str, icon: &Icon) -> Result<bool, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    if !targets(&bytes, program) || self::icon(&bytes).as_ref() == Some(icon) {
+        return Ok(false);
+    }
+    let changed = with_icon(&bytes, icon)
+        .ok_or_else(|| format!("the link {} cannot be changed", path.display()))?;
+    write_bytes(path, &changed)?;
+    changed_for_the_shell(path);
+    Ok(true)
+}
+
+/// Tell the shell that the file `path` changed: it reads the link again and draws its icon.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn changed_for_the_shell(path: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW};
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    if wide[..wide.len() - 1].contains(&0) {
+        return;
+    }
+    // SAFETY: `wide` is NUL-terminated and lives for the call; the second item is documented as
+    // optional (null). The call keeps no pointer.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_UPDATEITEM as i32,
+            SHCNF_PATHW,
+            wide.as_ptr().cast(),
+            std::ptr::null(),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn changed_for_the_shell(_path: &std::path::Path) {}
+
 /// Write `link` as the file `path`: beside it first, then moved over, so a link that is cut short
 /// never replaces one that works.
 ///
@@ -291,7 +469,11 @@ pub fn target_path(bytes: &[u8]) -> Option<String> {
 ///
 /// The link cannot be made or the folder is not writable.
 pub fn write(path: &std::path::Path, link: &Link) -> Result<(), String> {
-    let bytes = to_bytes(link)?;
+    write_bytes(path, &to_bytes(link)?)
+}
+
+/// Write the bytes of a link as the file `path`, beside it first, then moved over.
+fn write_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let mut part = path.as_os_str().to_owned();
     part.push(".new");
     let part = std::path::PathBuf::from(part);
@@ -550,6 +732,195 @@ foreach ($path in $env:APPKIT_LNK, $env:APPKIT_TARGET, $env:APPKIT_PLAIN) {
         assert_eq!(icons.len(), 3, "{text}");
         assert_eq!(icons[0], icons[1], "the link shows another icon");
         assert_ne!(icons[1], icons[2], "the target shows the plain icon");
+    }
+
+    fn hub_icon(index: i32) -> Icon {
+        Icon {
+            file: r"C:\Apps\hub-desktop.exe".to_owned(),
+            index,
+        }
+    }
+
+    #[test]
+    fn a_link_of_ours_gets_the_icon_and_keeps_all_else() {
+        let dir = Scratch::new("shell-icon-set");
+        let path = dir.join("Hub.lnk");
+        let link = sample(r"C:\Apps\hub-desktop.exe");
+        write(&path, &link).unwrap();
+        assert_eq!(icon(&std::fs::read(&path).unwrap()), None);
+
+        assert!(set_icon(&path, "HUB-desktop.exe", &hub_icon(7)).unwrap());
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(icon(&bytes), Some(hub_icon(7)));
+        assert_eq!(read_u32(&bytes, ICON_INDEX_AT), Some(7));
+        assert_eq!(
+            target_path(&bytes).as_deref(),
+            Some(r"C:\Apps\hub-desktop.exe")
+        );
+        assert!(!dir.join("Hub.lnk.new").exists());
+        // The strings before it are the same, the icon location follows them, then the end.
+        let plain = to_bytes(&link).unwrap();
+        let strings_end = plain.len() - 4;
+        assert_eq!(&bytes[0x18..ICON_INDEX_AT], &plain[0x18..ICON_INDEX_AT]);
+        assert_eq!(
+            &bytes[ICON_INDEX_AT + 4..strings_end],
+            &plain[ICON_INDEX_AT + 4..strings_end]
+        );
+        let units = utf16(r"C:\Apps\hub-desktop.exe");
+        assert_eq!(
+            read_u16(&bytes, strings_end).map(usize::from),
+            Some(units.len())
+        );
+        assert_eq!(bytes.len(), plain.len() + 2 + 2 * units.len());
+        assert_eq!(&bytes[bytes.len() - 4..], &[0, 0, 0, 0]);
+
+        // Another index takes the place of the one there, and only the index changes.
+        assert!(set_icon(&path, "hub-desktop.exe", &hub_icon(2)).unwrap());
+        let again = std::fs::read(&path).unwrap();
+        assert_eq!(icon(&again), Some(hub_icon(2)));
+        assert_eq!(again.len(), bytes.len());
+        assert_eq!(&again[ICON_INDEX_AT + 4..], &bytes[ICON_INDEX_AT + 4..]);
+    }
+
+    #[test]
+    fn the_same_icon_is_not_written_again() {
+        let dir = Scratch::new("shell-icon-same");
+        let path = dir.join("Hub.lnk");
+        write(&path, &sample(r"C:\Apps\hub-desktop.exe")).unwrap();
+        assert!(set_icon(&path, "hub-desktop.exe", &hub_icon(3)).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        assert!(!set_icon(&path, "hub-desktop.exe", &hub_icon(3)).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    /// Windows does not move a file over a read-only one: the same icon is no error there, because
+    /// nothing is written; another one is.
+    #[cfg(windows)]
+    #[test]
+    fn the_same_icon_on_a_read_only_link_is_no_write() {
+        let dir = Scratch::new("shell-icon-readonly");
+        let path = dir.join("Hub.lnk");
+        write(&path, &sample(r"C:\Apps\hub-desktop.exe")).unwrap();
+        assert!(set_icon(&path, "hub-desktop.exe", &hub_icon(3)).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions.clone()).unwrap();
+        assert!(!set_icon(&path, "hub-desktop.exe", &hub_icon(3)).unwrap());
+        let other = set_icon(&path, "hub-desktop.exe", &hub_icon(4));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        assert!(other.is_err(), "{other:?}");
+        assert!(!dir.join("Hub.lnk.new").exists());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_link_of_another_program_no_link_and_no_file_are_left_alone() {
+        let dir = Scratch::new("shell-icon-theirs");
+        let theirs = dir.join("Mine.lnk");
+        write(&theirs, &sample(r"C:\Apps\editor.exe")).unwrap();
+        let before = std::fs::read(&theirs).unwrap();
+        assert!(!set_icon(&theirs, "hub-desktop.exe", &hub_icon(1)).unwrap());
+        assert_eq!(std::fs::read(&theirs).unwrap(), before);
+
+        let text = dir.join("Text.lnk");
+        std::fs::write(&text, b"just text").unwrap();
+        assert!(!set_icon(&text, "hub-desktop.exe", &hub_icon(1)).unwrap());
+        assert_eq!(std::fs::read(&text).unwrap(), b"just text");
+
+        let gone = dir.join("Gone.lnk");
+        assert!(!set_icon(&gone, "hub-desktop.exe", &hub_icon(1)).unwrap());
+        assert!(!gone.exists());
+    }
+
+    #[test]
+    fn an_icon_named_with_variables_gives_way() {
+        let mut bytes = to_bytes(&sample(r"C:\Apps\hub-desktop.exe")).unwrap();
+        let flags = u32::try_from(read_u32(&bytes, 0x14).unwrap()).unwrap();
+        bytes[0x14..0x18].copy_from_slice(&(flags | HAS_EXP_ICON).to_le_bytes());
+        let changed = with_icon(&bytes, &hub_icon(6)).unwrap();
+        let flags = u32::try_from(read_u32(&changed, 0x14).unwrap()).unwrap();
+        assert_eq!(flags & HAS_EXP_ICON, 0);
+        assert_ne!(flags & HAS_ICON_LOCATION, 0);
+        assert_eq!(icon(&changed), Some(hub_icon(6)));
+    }
+
+    #[test]
+    fn a_link_with_a_relative_path_keeps_it_before_the_icon() {
+        // As another program writes one: a relative path between the name and the working folder.
+        let link = sample(r"C:\Apps\hub-desktop.exe");
+        let mut bytes = to_bytes(&link).unwrap();
+        let (at, flags) = string_data(&bytes).unwrap();
+        let name_end = at + 2 + 2 * usize::from(read_u16(&bytes, at).unwrap());
+        let mut relative = Vec::new();
+        u16le(&mut relative, 2);
+        for unit in utf16("..") {
+            u16le(&mut relative, unit);
+        }
+        bytes.splice(name_end..name_end, relative);
+        bytes[0x14..0x18].copy_from_slice(&(flags | HAS_RELATIVE_PATH).to_le_bytes());
+
+        let changed = with_icon(&bytes, &hub_icon(9)).unwrap();
+        assert_eq!(icon(&changed), Some(hub_icon(9)));
+        let (_, strings) = strings_of(&changed).unwrap();
+        let order: Vec<u32> = strings.iter().map(|s| s.flag).collect();
+        assert_eq!(
+            order,
+            [
+                HAS_NAME,
+                HAS_RELATIVE_PATH,
+                HAS_WORKING_DIR,
+                HAS_ARGUMENTS,
+                HAS_ICON_LOCATION
+            ]
+        );
+        assert_eq!(
+            &changed[..strings[4].at],
+            &{
+                let mut head = bytes[..strings[4].at].to_vec();
+                head[0x14..0x18].copy_from_slice(&changed[0x14..0x18]);
+                head[ICON_INDEX_AT..ICON_INDEX_AT + 4].copy_from_slice(&9i32.to_le_bytes());
+                head
+            }[..]
+        );
+    }
+
+    /// The shell reads the icon the link names (through its COM object, from PowerShell).
+    #[cfg(windows)]
+    #[test]
+    fn the_shell_reads_the_icon_as_set() {
+        let dir = Scratch::new("shell-icon-com");
+        let target = dir.join("hub-desktop.exe");
+        std::fs::write(&target, b"").unwrap();
+        let link_path = dir.join("Hub.lnk");
+        write(&link_path, &sample(&target.to_string_lossy())).unwrap();
+        let named = Icon {
+            file: target.to_string_lossy().into_owned(),
+            index: 4,
+        };
+        assert!(set_icon(&link_path, "hub-desktop.exe", &named).unwrap());
+
+        let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
+             $l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:APPKIT_LNK); \
+             [Console]::Out.Write($l.IconLocation + '|' + $l.TargetPath + '|' + $l.Arguments)";
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env_remove("PSModulePath")
+            .env("APPKIT_LNK", &link_path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            out.status.success(),
+            "{text}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            text,
+            format!("{},4|{}|start --open", target.display(), target.display())
+        );
     }
 
     #[test]

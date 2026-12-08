@@ -2088,6 +2088,36 @@ fn remove_link_in(
     ))
 }
 
+/// Where `install` puts the links of the app (Windows): on the desktop and in the Start menu, under
+/// its title and under its name, whether there is a file or not. A folder that cannot be found is
+/// left out. Whether a file there is a link of the app at all is for the one who opens it to ask
+/// ([`crate::shell_link::is_link_to`], [`crate::shell_link::set_icon`]): a link of the person's own may have
+/// that name. Empty on other systems (a launcher there is not a link).
+#[must_use]
+pub fn link_paths(identity: &AppIdentity) -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    link_paths_in(identity, &Env::from_process(), &SystemRegistry)
+}
+
+/// [`link_paths`] with the environment and the registry it reads the folders from.
+fn link_paths_in(identity: &AppIdentity, env: &Env, reg: &dyn Registry) -> Vec<PathBuf> {
+    let mut names = vec![identity.title];
+    if identity.app != identity.title {
+        names.push(identity.app);
+    }
+    LinkPlace::ALL
+        .iter()
+        .filter_map(|place| shell_folder(env, reg, place).ok())
+        .flat_map(|dir| {
+            names
+                .iter()
+                .map(move |name| dir.join(desktop_link_name(name)))
+        })
+        .collect()
+}
+
 /// The file name of the desktop link of the app: its title and `.lnk`.
 #[must_use]
 pub fn desktop_link_name(title: &str) -> String {
@@ -2707,6 +2737,44 @@ mod tests {
                 stderr: String::new(),
             })
         }
+    }
+
+    /// The links of the app are named under both names in both places, from the folders the
+    /// registry names, and a place without a folder is left out.
+    #[cfg(windows)]
+    #[test]
+    fn the_link_paths_are_both_names_in_both_places() {
+        let env = Env::from_pairs([
+            ("APPDATA", r"C:\Users\a\AppData\Roaming"),
+            ("USERPROFILE", r"C:\Users\a"),
+        ]);
+        let programs = OnlyRegistry("Programs", r"D:\Programs");
+        let start = |name: &str| PathBuf::from(r"D:\Programs").join(name);
+        let desk = |name: &str| PathBuf::from(r"C:\Users\a\Desktop").join(name);
+        let title = desktop_link_name(IDENTITY.title);
+        let app = desktop_link_name(IDENTITY.app);
+        assert_ne!(title, app);
+        assert_eq!(
+            link_paths_in(&IDENTITY, &env, &programs),
+            [desk(&title), desk(&app), start(&title), start(&app)]
+        );
+        // A folder the registry names that cannot be used is no place for a link.
+        let broken = OnlyRegistry("Desktop", "relative");
+        assert_eq!(
+            link_paths_in(&IDENTITY, &env, &broken),
+            [
+                PathBuf::from(r"C:\Users\a\AppData\Roaming\Microsoft\Windows\Start Menu\Programs")
+                    .join(&title),
+                PathBuf::from(r"C:\Users\a\AppData\Roaming\Microsoft\Windows\Start Menu\Programs")
+                    .join(&app)
+            ]
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn there_are_no_link_paths_on_other_systems() {
+        assert!(link_paths(&IDENTITY).is_empty());
     }
 
     /// Each place asks the registry for its own value: the Start menu is never the desktop.
