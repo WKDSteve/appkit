@@ -170,7 +170,17 @@ impl Here {
     /// A session of a paired device was accepted on this connection: as [`Here::arrive`], and the
     /// connection is nobody again when the device is revoked ([`Presence::device_revoked`]).
     pub fn arrive_as_device(&self, device: &str) {
-        *self.device.lock().unwrap_or_else(PoisonError::into_inner) = Some(device.to_owned());
+        self.arrive_as_device_then(device, || {});
+    }
+
+    /// The work of [`Here::arrive_as_device`]; `between` runs after the device is set, before the
+    /// connection is counted (a test hooks a revoke in there). The device stays locked until the
+    /// connection is counted: a revoke in between would find the device, leave a connection that is
+    /// not counted yet, and the count after it would keep the revoked device here.
+    fn arrive_as_device_then(&self, device: &str, between: impl FnOnce()) {
+        let mut held = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        *held = Some(device.to_owned());
+        between();
         self.arrive();
     }
 
@@ -250,6 +260,34 @@ mod tests {
         drop(phone);
         drop(other_phone);
         assert!(presence.alone_for().is_some());
+    }
+
+    /// A device is revoked while its connection is being counted (a request past the session check
+    /// while the revoke runs): the connection is nobody afterwards, not counted with its device
+    /// forgotten.
+    #[test]
+    fn a_revoke_between_the_device_and_the_count_leaves_nobody() {
+        let presence = Presence::new();
+        let phone = presence.connection();
+        let revoked = std::sync::mpsc::channel::<()>();
+        let revoker = presence.clone();
+        let (done, finished) = revoked;
+        phone.arrive_as_device_then("d1", || {
+            // The revoke on another thread: it ends at once where the device is free to read, and
+            // waits for the count where the device stays locked until then.
+            std::thread::spawn(move || {
+                revoker.device_revoked("d1");
+                let _ = done.send(());
+            });
+            let _ = finished.recv_timeout(Duration::from_millis(300));
+        });
+        // The revoke has run by now, either way.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            presence.alone_for().is_some(),
+            "the revoked device's connection still counts"
+        );
+        drop(phone);
     }
 
     #[tokio::test]
