@@ -54,6 +54,25 @@ describe('base.css: the info button', () => {
   });
 });
 
+describe('base.css: the sign-out button', () => {
+  const rule = /\n\.sign-out \{([^}]*)\}/.exec(base);
+  const body = rule?.[1] ?? '';
+
+  it('is at least 24 px, and 44 px for a finger', () => {
+    expect(body).toMatch(/min-inline-size:\s*24px/);
+    expect(body).toMatch(/min-block-size:\s*24px/);
+    expect(base).toMatch(
+      /@media \(pointer: coarse\) \{\s*\.sign-out \{[^}]*min-inline-size:\s*44px;[^}]*min-block-size:\s*44px/,
+    );
+  });
+
+  it('takes its colours from the tokens, never from the browser', () => {
+    expect(body).toMatch(/(?:^|\s)color:\s*var\(--text\);/);
+    expect(body).toMatch(/background:\s*var\(--surface-2\);/);
+    expect(body).toMatch(/border:\s*1px solid var\(--line\);/);
+  });
+});
+
 describe('base.css: the runs of a coloured text', () => {
   it('has a rule .tok-<class> with the colour of its token for every class of highlight', () => {
     for (const cls of TOKEN_CLASSES) {

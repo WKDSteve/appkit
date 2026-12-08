@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The four widgets with axe (roles, names, states, the relations between them), in the light and in the dark theme. jsdom
+// The widgets with axe (roles, names, states, the relations between them), in the light and in the dark theme. jsdom
 // has no layout and no colours, so axe cannot measure contrast here: the contrast of the colours is held in
 // tokens.test.ts from the values of tokens.css, and what these runs hold is that the markup is the same, and sound, in
 // both themes.
@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ContextMenu from './ContextMenu.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
+import SignOutButton from './SignOutButton.svelte';
 import { contextTarget, ContextRegistry } from './contextmenu';
 import type { Menu } from './menu';
 import { installTooltips, TIP_ID } from './tooltip';
@@ -100,6 +101,19 @@ describe('axe on the widgets', () => {
     vi.advanceTimersByTime(2000);
     expect((document.getElementById(TIP_ID) as HTMLElement).hidden).toBe(false);
     vi.useRealTimers();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('SignOutButton, ready and while signing out', async () => {
+    app = mount(SignOutButton, {
+      target: document.body,
+      props: { label: 'Sign out', hint: 'Ends the session on this device.', onsignout: () => new Promise(noop) },
+    });
+    flushSync();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+    document.querySelector<HTMLButtonElement>('button.sign-out')?.click();
+    flushSync();
+    expect(document.querySelector<HTMLButtonElement>('button.sign-out')?.disabled).toBe(true);
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
   });
 
