@@ -14,6 +14,7 @@ use appkit_hub::engine::{
     CliEngine, CliEngineConfig, Engine, EngineDialect, EngineError, Method, MethodSpec,
 };
 use appkit_hub::env::Env;
+use appkit_scratch::Scratch;
 use serde_json::{json, Value};
 
 const HOST_SCRIPT: &str = "fake-host.lua";
@@ -138,23 +139,16 @@ fn serve_as_host() {
     }
 }
 
-struct Folder(PathBuf);
+/// The folder of the engine (its script and the host script beside it) and of the vault.
+struct Folder(PathBuf, Scratch);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("appkit-engine-host-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = Scratch::new(&format!("engine-host-{name}"));
+        let dir = scratch.path().to_path_buf();
         std::fs::write(dir.join("tasks.lua"), "").unwrap();
         std::fs::write(dir.join(HOST_SCRIPT), "").unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(dir, scratch)
     }
 }
 
