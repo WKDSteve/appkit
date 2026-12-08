@@ -503,6 +503,25 @@ impl GuardRules {
         self
     }
 
+    /// Let the page fetch from a server on this machine instead (`connect-src 'self' http://127.0.0.1:<port>`):
+    /// the fake of a test or a demo that stands in for the host of [`GuardRules::with_connect_src`]. For tests and
+    /// demos only: it replaces that host, and the app decides when (hub-desktop: a debug build told so by a
+    /// variable, never a release build). Loopback by address and plain `http`, so nothing off the machine is
+    /// reachable through it; [`GuardRules::with_connect_src`] stays as strict as it is.
+    ///
+    /// # Panics
+    ///
+    /// When `port` is 0 (no server listens there).
+    #[must_use]
+    pub fn with_loopback_connect_src(mut self, port: u16) -> Self {
+        assert!(
+            port > 0,
+            "the loopback connect-src needs the port of a server"
+        );
+        self.connect_src = Some(format!("http://127.0.0.1:{port}"));
+        self
+    }
+
     /// A route that takes a file as it is (see `upload_paths`). It has to read the body as a stream, with
     /// `DefaultBodyLimit::disable()`, and end a transfer that stalls: the guard no longer does.
     ///
@@ -1248,6 +1267,26 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_loopback_server_may_stand_in_for_the_one_host_and_nothing_else() {
+        assert_eq!(
+            rules()
+                .with_connect_src("https://api.github.com")
+                .with_loopback_connect_src(4711)
+                .connect_src(),
+            Some("http://127.0.0.1:4711")
+        );
+        let policy = super::shell_policy(Some("http://127.0.0.1:4711"));
+        assert!(
+            policy
+                .to_str()
+                .unwrap()
+                .contains("connect-src 'self' http://127.0.0.1:4711;"),
+            "{policy:?}"
+        );
+        assert!(std::panic::catch_unwind(|| rules().with_loopback_connect_src(0)).is_err());
     }
 
     #[test]

@@ -45,7 +45,9 @@ update badge: a read of public release data without token or cookie). The value 
 made and must be `https://` plus a lower-case host name with a dot and an optional port: no wildcard, no
 address, no path, no other scheme (a mistake ends the program). The matrix checks that every page's
 `connect-src` is `'self'` and at most one such host, and `the_page_may_connect_to` that the named host is the
-one in the header.
+one in the header. `GuardRules::with_loopback_connect_src(port)` puts `http://127.0.0.1:<port>` in that host's place:
+the fake of a test or a demo on the same machine (hub-desktop takes it only in a debug build told so by a variable,
+for the demo machine of its test sheets); nothing off the machine is reachable through it.
 
 An app may have one second page that a browser can install (a PWA for a phone), below a prefix of its own:
 `GuardRules::with_installable_page("/m", "tasks-mobile-worker")` (today: tasks-desktop, for tasks-mobile). `/m/` and
