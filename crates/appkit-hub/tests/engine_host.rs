@@ -140,7 +140,11 @@ fn serve_as_host() {
 }
 
 /// The folder of the engine (its script and the host script beside it) and of the vault.
-struct Folder(PathBuf, Scratch);
+struct Folder {
+    path: PathBuf,
+    /// Held for its drop: the folder goes with it.
+    _scratch: Scratch,
+}
 
 impl Folder {
     fn new(name: &str) -> Self {
@@ -148,7 +152,10 @@ impl Folder {
         let dir = scratch.path().to_path_buf();
         std::fs::write(dir.join("tasks.lua"), "").unwrap();
         std::fs::write(dir.join(HOST_SCRIPT), "").unwrap();
-        Self(dir, scratch)
+        Self {
+            path: dir,
+            _scratch: scratch,
+        }
     }
 }
 
@@ -195,7 +202,7 @@ fn sleep_ms(ms: u64) -> Value {
 fn a_late_answer_is_thrown_away_and_the_host_is_kept_warm() {
     let dir = Folder::new("late");
     runtime().block_on(async {
-        let engine = engine(&dir.0, Duration::from_secs(10))
+        let engine = engine(&dir.path, Duration::from_secs(10))
             .with_call_timeout(Method::new(&SCAN), Duration::from_millis(300));
         let (pid, served) = served_by(engine.call(Method::new(&QUICK), None).await);
         assert_eq!(served, 1);
@@ -217,7 +224,7 @@ fn a_late_answer_is_thrown_away_and_the_host_is_kept_warm() {
 fn the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit() {
     let dir = Folder::new("overdue");
     runtime().block_on(async {
-        let engine = engine(&dir.0, Duration::from_secs(10))
+        let engine = engine(&dir.path, Duration::from_secs(10))
             .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200))
             .with_overdue_limit(Duration::from_millis(3000));
         let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
@@ -255,7 +262,7 @@ fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
     let dir = Folder::new("behind");
     runtime().block_on(async {
         let engine = Arc::new(
-            engine(&dir.0, Duration::from_millis(400))
+            engine(&dir.path, Duration::from_millis(400))
                 .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200)),
         );
         let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
@@ -264,7 +271,7 @@ fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
 
         let behind = engine.call(Method::new(&QUICK), None).await;
         assert!(
-            !dir.0.join(PROCESS_MARK).exists(),
+            !dir.path.join(PROCESS_MARK).exists(),
             "no process ran beside the host"
         );
         assert!(matches!(behind, Err(EngineError::Timeout)), "{behind:?}");
@@ -289,7 +296,7 @@ fn heartbeat(dir: &Path) -> String {
 fn a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it() {
     let dir = Folder::new("gaveup");
     runtime().block_on(async {
-        let engine = engine(&dir.0, Duration::from_secs(10));
+        let engine = engine(&dir.path, Duration::from_secs(10));
         served_by(engine.call(Method::new(&QUICK), None).await);
         let gave_up = tokio::time::timeout(
             Duration::from_millis(200),
@@ -302,8 +309,12 @@ fn a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it() {
 
         drop(engine);
         tokio::time::sleep(Duration::from_millis(700)).await;
-        let before = heartbeat(&dir.0);
+        let before = heartbeat(&dir.path);
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(heartbeat(&dir.0), before, "the host ended with the engine");
+        assert_eq!(
+            heartbeat(&dir.path),
+            before,
+            "the host ended with the engine"
+        );
     });
 }
