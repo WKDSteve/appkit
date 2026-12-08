@@ -351,10 +351,12 @@ LOCK_TAG = re.compile(r'^source = "git\+https://github\.com/WKDSteve/appkit\?tag
 def workflow_manifests(app: Path) -> list[Path]:
     """The Cargo.toml files of a workflows app that pin a crate of appkit by tag: takt's apps/takt-player
     (appkit-uninstall, appkit-check-start), streamtap's desktop/crates/streamtap-app and -sink. The other crates of
-    the app (takt's fuzz/ and tools/) pin none and are not touched."""
+    the app (takt's fuzz/ and tools/) pin none and are not touched. A folder below the app that is a checkout of its
+    own (it holds a `.git` file or folder: the worktree of another session under .claude/worktrees, a submodule) is
+    not the app's and is not entered."""
     found = []
     for folder, dirs, files in os.walk(app):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (Path(folder) / d / ".git").exists())
         if "Cargo.toml" in files and CARGO_TAG.search(read_exact(Path(folder) / "Cargo.toml")):
             found.append(Path(folder) / "Cargo.toml")
     return sorted(found)

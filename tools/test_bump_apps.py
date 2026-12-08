@@ -296,6 +296,19 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(bump.workflow_locks(app, "workflows", changes), [app / lock])
                 self.assertIn(app / lock, bump.lock_targets(app, "workflows", changes))
 
+    def test_a_worktree_of_another_session_inside_a_workflows_app_is_not_touched(self) -> None:
+        app = make_workflows_app(self.tmp, "takt")
+        manifests = add_workflow_crates(app, "takt")
+        other = app / ".claude" / "worktrees" / "install-zeilen"
+        (other / "apps" / "takt-player").mkdir(parents=True)
+        (other / "apps" / "takt-player" / "Cargo.toml").write_text(WF_CARGO, encoding="utf-8", newline="")
+        (other / "Cargo.lock").write_text(WF_LOCK, encoding="utf-8", newline="")
+        (other / ".git").write_text("gitdir: ../../../.git/worktrees/install-zeilen\n", encoding="utf-8")
+        changes, problems = bump.plan(app, "workflows", "v0.23.2", NEW_SHA)
+        self.assertEqual(problems, [])
+        self.assertEqual(bump.workflow_manifests(app), manifests)
+        self.assertFalse(any(other in path.parents for path in changes), sorted(changes))
+
     def test_a_crate_pin_of_a_workflows_app_without_a_lock_above_it_is_a_problem(self) -> None:
         app = make_workflows_app(self.tmp, "takt")
         add_workflow_crates(app, "takt")
