@@ -636,7 +636,7 @@ impl Default for RefreshOptions {
     }
 }
 
-/// Run the refresher until the hints end or the task is aborted.
+/// Run the refresher until the store is stopped, the hints end or the task is aborted.
 pub fn spawn_refresher(
     store: Arc<SnapshotStore>,
     mut hints: UnboundedReceiver<Hint>,
@@ -648,11 +648,16 @@ pub fn spawn_refresher(
             options.interval,
         );
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The stop ends the wait too, not only the next turn of the loop: the refresher holds the store (and through it
+        // the engine and its host) for as long as it runs, and a quiet vault would keep it waiting for the next tick.
+        let mut stopped = store.stopped.subscribe();
         loop {
             if store.is_stopped() {
                 return;
             }
             let cause = tokio::select! {
+                // In a block of its own: the `Ref` that `wait_for` answers is not `Send` and must not reach the `select!`.
+                () = async { let _ = stopped.wait_for(|s| *s).await; } => return,
                 hint = hints.recv() => match hint {
                     None => return,
                     Some(first) => {
@@ -886,6 +891,32 @@ mod tests {
         assert_eq!(engine.calls(), 1, "nothing asked after the stop");
         assert_eq!(engine.answered(), 0, "the call under way was dropped");
         assert!(store.latest().is_none());
+    }
+
+    /// The refresher of a stopped store ends at once, also while it waits for a quiet vault (its hints still open, its
+    /// next tick an hour away): it holds the store and with it the engine, which must not outlive the runtime.
+    #[tokio::test]
+    async fn the_refresher_ends_with_the_stop_of_its_store_while_it_waits() {
+        let engine = Slow::new(Duration::from_millis(10));
+        let store = slow_store(&engine);
+        let (hints_tx, hints) = tokio::sync::mpsc::unbounded_channel();
+        let refresher = spawn_refresher(
+            Arc::clone(&store),
+            hints,
+            RefreshOptions {
+                interval: Duration::from_secs(3600),
+                ..RefreshOptions::default()
+            },
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!refresher.is_finished(), "it waits for a hint or its tick");
+        store.stop();
+        let ended = tokio::time::timeout(Duration::from_secs(5), refresher).await;
+        assert!(
+            ended.is_ok(),
+            "the refresher still runs after the stop of its store"
+        );
+        drop(hints_tx);
     }
 
     /// A scan fails (past its limit): those that waited at the gate behind it get its error instead of scanning once
