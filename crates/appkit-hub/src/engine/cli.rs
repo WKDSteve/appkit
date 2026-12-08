@@ -279,6 +279,9 @@ impl Inner {
                 // sent, also not a write, and the host stays the one place of the engine (no process
                 // beside it).
                 Err(Failure::Overdue) => return Err(EngineError::Timeout),
+                // The caller of a read gave up while it waited for the host: nothing was sent, and no
+                // process is started in its place (a write never gives up).
+                Err(Failure::GaveUp) => return Err(gave_up_error()),
                 Err(Failure::TooLarge) => {
                     let e = EngineError::Protocol("the answer is larger than the limit".to_owned());
                     return Err(if writes { e.for_write() } else { e });

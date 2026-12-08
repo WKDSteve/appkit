@@ -80,10 +80,17 @@ pub struct HostSpec {
 const MAX_WATCHED_FILES: usize = 5000;
 
 /// Resolves when the caller of a question gave up on it (`CliEngine`: a read nobody waits for any
-/// more). It is only looked at while the answer is awaited: the question was written whole, and its
-/// late answer is thrown away as one past its time. A question that may not be given up passes
-/// one that never resolves.
+/// more). Before the question is written (the wait for the host, its start) it ends the question
+/// with [`Failure::GaveUp`], nothing sent; after, the late answer is thrown away as one past its
+/// time. A question that may not be given up passes one that never resolves.
 pub type GaveUp = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Has the caller given up by now? Polls once and does not wait. A `true` ends the question: the
+/// future has resolved and is not polled again.
+fn given_up(gave_up: &mut GaveUp) -> bool {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    gave_up.as_mut().poll(&mut cx).is_ready()
+}
 
 /// Why a question did not get its answer from the host.
 #[derive(Debug)]
@@ -102,6 +109,9 @@ pub enum Failure {
     Overdue,
     /// The answer line is larger than the limit; the host was killed.
     TooLarge,
+    /// The caller gave up before the question was written (while it waited for the host, or for its
+    /// start). Nothing was sent.
+    GaveUp,
 }
 
 struct Running {
@@ -177,11 +187,17 @@ impl Host {
         // Taken before the wait: a `stop` from now on reaches the late answer this question may leave.
         let abort = self.abort.subscribe();
         // A question that ran past its time may still hold the host (`drain`): this one waits behind
-        // it, within its own time.
-        let Ok(mut state) =
-            tokio::time::timeout(timeout, Arc::clone(&self.state).lock_owned()).await
-        else {
-            return Err(Failure::Overdue);
+        // it, within its own time, and only while its caller still waits. A read given up here is not
+        // sent when the host comes free: its whole scan would hold the host once more.
+        let mut state = tokio::select! {
+            biased;
+            () = gave_up.as_mut() => return Err(Failure::GaveUp),
+            locked = tokio::time::timeout(timeout, Arc::clone(&self.state).lock_owned()) => {
+                let Ok(state) = locked else {
+                    return Err(Failure::Overdue);
+                };
+                state
+            }
         };
         let timeout = timeout.saturating_sub(asked.elapsed());
         if timeout.is_zero() {
@@ -219,6 +235,10 @@ impl Host {
             }
         }
         if state.running.is_none() {
+            // A host is not started for a caller that is gone (its start takes up to READY_TIMEOUT).
+            if given_up(gave_up) {
+                return Err(Failure::GaveUp);
+            }
             // Taken before the start: a change while it loads is seen at the
             // next look and the host is replaced once more.
             let fingerprint = self.fingerprint().await;
@@ -237,6 +257,10 @@ impl Host {
                     return Err(Failure::Unavailable(why));
                 }
             }
+        }
+        // The last look before the question is written: from here on a give-up leaves a late answer.
+        if given_up(gave_up) {
+            return Err(Failure::GaveUp);
         }
         let max = self.spec.max_reply_bytes;
         let outcome = {

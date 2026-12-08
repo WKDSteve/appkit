@@ -64,7 +64,7 @@ fn main() {
     }
     // `cargo test` hands its filter and switches on: a filter runs only the tests whose name holds it.
     let filter = args.iter().skip(1).find(|a| !a.starts_with('-')).cloned();
-    let tests: [(&str, fn()); 4] = [
+    let tests: [(&str, fn()); 5] = [
         (
             "a_late_answer_is_thrown_away_and_the_host_is_kept_warm",
             a_late_answer_is_thrown_away_and_the_host_is_kept_warm,
@@ -80,6 +80,10 @@ fn main() {
         (
             "a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it",
             a_read_given_up_while_it_runs_frees_the_engine_and_the_host_ends_with_it,
+        ),
+        (
+            "a_read_given_up_while_it_waits_for_the_host_is_not_sent",
+            a_read_given_up_while_it_waits_for_the_host_is_not_sent,
         ),
     ];
     for (name, test) in tests {
@@ -282,6 +286,47 @@ fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
             served_by(engine.call(Method::new(&QUICK), None).await),
             (pid, 3),
             "the first, the late one, this one: the one behind was not sent"
+        );
+    });
+}
+
+/// A read whose caller gives up while it waits behind an overdue one (a store stopped while a scan of
+/// the old vault still holds the host) is not sent when the host comes free: its scan would hold the
+/// host once more, and every question after it would wait or time out.
+fn a_read_given_up_while_it_waits_for_the_host_is_not_sent() {
+    let dir = Folder::new("gaveup-waiting");
+    runtime().block_on(async {
+        let engine = Arc::new(
+            engine(&dir.path, Duration::from_secs(10))
+                .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200)),
+        );
+        let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
+        let late = engine.call(Method::new(&SCAN), Some(&sleep_ms(1500))).await;
+        assert!(matches!(late, Err(EngineError::Timeout)), "{late:?}");
+
+        // A long read (its own limit 10 s) waits for the host, which the late scan holds, and its
+        // caller gives up meanwhile.
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(100),
+            engine.call(Method::new(&QUICK), Some(&sleep_ms(3000))),
+        )
+        .await;
+        assert!(gave_up.is_err(), "the caller gave up");
+
+        // Well after the late answer (1.5 s from the scan): the host is free, unless the read that
+        // was given up was sent after all and holds it for its 3 s.
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        let asked = std::time::Instant::now();
+        let next = engine.call(Method::new(&QUICK), None).await;
+        assert!(
+            asked.elapsed() < Duration::from_millis(1000),
+            "the question waited {:?} for a read nobody wanted",
+            asked.elapsed()
+        );
+        assert_eq!(
+            served_by(next),
+            (pid, 3),
+            "the first, the late one, this one: the read given up was not sent"
         );
     });
 }
