@@ -174,3 +174,69 @@ describe('the x of a choice', () => {
     expect(changes).toEqual([]);
   });
 });
+
+describe('a choice with a delivered choice (defaults)', () => {
+  const clearButton = () => document.querySelector<HTMLButtonElement>('button.clear');
+  const resetButton = () => document.querySelector<HTMLButtonElement>('.popup button.reset');
+
+  it('shows no x, no reset and no mark while the choice is the delivered one, in any order', async () => {
+    build({ selected: ['v2', 'v1'], defaults: ['v1', 'v2'] });
+    expect(clearButton()).toBeNull();
+    expect(button().classList.contains('active')).toBe(false);
+    expect(button().classList.contains('clearable')).toBe(false);
+    await openIt();
+    expect(resetButton()).toBeNull();
+  });
+
+  it('sets the delivered choice with the x, the reset and Delete or Backspace, never the empty one', async () => {
+    const changes: string[][] = [];
+    build({ selected: ['v1'], defaults: ['v1', 'v2'], onchange: (n: string[]) => changes.push(n) });
+    expect(button().classList.contains('active')).toBe(true);
+    clearButton()!.click();
+    await tick();
+    for (const key of ['Delete', 'Backspace']) {
+      const press = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      button().dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+    }
+    await openIt();
+    resetButton()!.click();
+    expect(changes).toEqual([
+      ['v1', 'v2'],
+      ['v1', 'v2'],
+      ['v1', 'v2'],
+      ['v1', 'v2'],
+    ]);
+  });
+
+  it('counts an empty choice as changed when the delivered choice is not empty', () => {
+    const changes: string[][] = [];
+    build({ selected: [], defaults: ['v3'], onchange: (n: string[]) => changes.push(n) });
+    expect(clearButton()).not.toBeNull();
+    clearButton()!.click();
+    expect(changes).toEqual([['v3']]);
+  });
+
+  it('counts a choice with one more value than the delivered one as changed', () => {
+    build({ selected: ['v1', 'v2', 'v3'], defaults: ['v1', 'v2'] });
+    expect(clearButton()).not.toBeNull();
+  });
+
+  it('leaves Delete alone while the choice is the delivered one', () => {
+    const changes: string[][] = [];
+    build({ selected: ['v1'], defaults: ['v1'], onchange: (n: string[]) => changes.push(n) });
+    const press = new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true });
+    button().dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(false);
+    expect(changes).toEqual([]);
+  });
+
+  it('hands out a copy of the delivered choice, never the array of the app itself', () => {
+    const delivered = ['v1'];
+    const changes: string[][] = [];
+    build({ selected: [], defaults: delivered, onchange: (n: string[]) => changes.push(n) });
+    clearButton()!.click();
+    expect(changes[0]).toEqual(['v1']);
+    expect(changes[0]).not.toBe(delivered);
+  });
+});

@@ -23,6 +23,7 @@
     hint = '',
     note = '',
     clearLabel = '',
+    defaults,
     match,
   }: {
     label: string;
@@ -40,6 +41,12 @@
      * ("Remove the selection Status", `kit.select.clear`). Left out, it is `resetLabel: label`.
      */
     clearLabel?: string;
+    /**
+     * The choice as delivered (the tiles a page shows until someone picks others). "Reset", the x and Delete or
+     * Backspace on the closed button set it instead of the empty choice, and the x shows only while the choice is not
+     * the delivered one. Left out, the delivered choice is the empty one.
+     */
+    defaults?: readonly string[];
     /**
      * A switch between "any of the chosen values" and "all of them", for a field a task can hold several values of
      * (tags). Left out, the choice has no switch; the app says in `note` how its values combine.
@@ -82,22 +89,35 @@
     return `${label}: ${selected.length}`;
   });
 
-  // The x that empties the choice: named for a screen reader, never an empty spot while nothing is chosen.
+  // The choice differs from the delivered one (the order of the values does not count): only then is there something
+  // to reset, an x and a marked button.
+  const delivered = $derived(defaults ?? []);
+  const changed = $derived(
+    selected.length !== delivered.length ||
+      delivered.some((v) => !selected.includes(v)) ||
+      selected.some((v) => !delivered.includes(v)),
+  );
+
+  function reset(): void {
+    onchange([...delivered]);
+  }
+
+  // The x that resets the choice: named for a screen reader, never an empty spot while nothing is chosen.
   const clearName = $derived(clearLabel !== '' ? clearLabel : `${resetLabel}: ${label}`);
 
-  // The x takes this choice away without opening the popup; the focus goes to the button, since the x is gone.
+  // The x resets this choice without opening the popup; the focus goes to the button, since the x is gone.
   function clear(event: Event): void {
     event.stopPropagation();
     if (open) close(false);
-    onchange([]);
+    reset();
     button?.focus();
   }
 
-  // Delete or Backspace on the closed button take the choice away too, for the keyboard (the x is also a tab stop).
+  // Delete or Backspace on the closed button reset it too, for the keyboard (the x is also a tab stop).
   function onButtonKey(event: KeyboardEvent): void {
-    if ((event.key === 'Delete' || event.key === 'Backspace') && !open && selected.length > 0) {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && !open && changed) {
       event.preventDefault();
-      onchange([]);
+      reset();
     }
   }
 
@@ -188,8 +208,8 @@
     bind:this={button}
     type="button"
     class="trigger"
-    class:active={selected.length > 0}
-    class:clearable={selected.length > 0}
+    class:active={changed}
+    class:clearable={changed}
     aria-expanded={open}
     aria-controls={open ? `${uid}-popup` : undefined}
     class:held={open && openWidth > 0}
@@ -201,7 +221,7 @@
     <span class="summary">{summary}</span>
     <span class="caret" aria-hidden="true">▾</span>
   </button>
-  {#if selected.length > 0}
+  {#if changed}
     <!-- Beside the button in the DOM (a button holds no button), drawn inside its border. -->
     <button
       type="button"
@@ -267,8 +287,8 @@
           </li>
         {/each}
       </ul>
-      {#if selected.length > 0}
-        <button type="button" class="reset" onclick={() => onchange([])}>{resetLabel}</button>
+      {#if changed}
+        <button type="button" class="reset" onclick={reset}>{resetLabel}</button>
       {/if}
     </div>
   {/if}
