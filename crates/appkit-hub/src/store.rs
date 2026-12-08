@@ -862,7 +862,8 @@ mod tests {
     /// under way is given up (its engine call is dropped) and no read after it asks the engine.
     #[tokio::test]
     async fn a_stopped_store_gives_up_the_read_under_way_and_asks_no_more() {
-        let engine = Slow::new(Duration::from_millis(300));
+        // Far longer than the test: a busy machine that holds the test back does not let the read finish first.
+        let engine = Slow::new(Duration::from_secs(30));
         let store = slow_store(&engine);
         let under_way = tokio::spawn({
             let store = Arc::clone(&store);
@@ -875,7 +876,7 @@ mod tests {
         let given_up = under_way.await.unwrap();
         assert!(given_up.is_err(), "the read under way ends with the stop");
         assert!(
-            stopped_at.elapsed() < Duration::from_millis(200),
+            stopped_at.elapsed() < Duration::from_secs(10),
             "without waiting for the engine"
         );
         assert!(store.current().await.is_err());
@@ -891,7 +892,8 @@ mod tests {
     /// more each; the next question after it asks again.
     #[tokio::test]
     async fn reads_that_waited_for_a_failed_read_get_its_error() {
-        let engine = Slow::new(Duration::from_millis(150));
+        // Long enough that the reads below are waiting at the gate before it fails, also on a busy machine.
+        let engine = Slow::new(Duration::from_millis(1500));
         engine.fail(true);
         let store = slow_store(&engine);
         let first = tokio::spawn({

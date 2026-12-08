@@ -219,7 +219,7 @@ fn the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit
     runtime().block_on(async {
         let engine = engine(&dir.0, Duration::from_secs(10))
             .with_call_timeout(Method::new(&SCAN), Duration::from_millis(200))
-            .with_overdue_limit(Duration::from_millis(1200));
+            .with_overdue_limit(Duration::from_millis(3000));
         let (pid, _) = served_by(engine.call(Method::new(&QUICK), None).await);
 
         let asked = Instant::now();
@@ -238,7 +238,7 @@ fn the_host_is_ended_when_the_late_answer_does_not_come_within_the_overdue_limit
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(
-            asked.elapsed() >= Duration::from_millis(1100),
+            asked.elapsed() >= Duration::from_millis(2900),
             "not before the limit: {:?}",
             asked.elapsed()
         );
@@ -269,7 +269,8 @@ fn a_call_behind_an_overdue_one_is_not_sent_when_its_own_time_runs_out() {
         );
         assert!(matches!(behind, Err(EngineError::Timeout)), "{behind:?}");
 
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // Well after the late answer (1.5 s from the scan): the host is free again.
+        tokio::time::sleep(Duration::from_millis(3000)).await;
         assert_eq!(
             served_by(engine.call(Method::new(&QUICK), None).await),
             (pid, 3),
