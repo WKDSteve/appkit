@@ -6,6 +6,7 @@
 import axe from 'axe-core';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import CodePlaces from './CodePlaces.svelte';
 import ContextMenu from './ContextMenu.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
@@ -114,6 +115,37 @@ describe('axe on the widgets', () => {
     document.querySelector<HTMLButtonElement>('button.sign-out')?.click();
     flushSync();
     expect(document.querySelector<HTMLButtonElement>('button.sign-out')?.disabled).toBe(true);
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('CodePlaces, with every state of a place', async () => {
+    const places = [
+      { place: 'lua/a.lua#M.f', repo: 'tasks.nvim', docmap: 'found', open: true, github: 'https://github.com/o/t/blob/HEAD/lua/a.lua' },
+      { place: 'appkit:src/b.rs#g', repo: 'appkit', docmap: 'stale', open: true },
+      { place: 'docmap.nvim:', repo: 'docmap.nvim', docmap: 'no_map', open: false },
+    ] as const;
+    app = mount(CodePlaces, {
+      target: document.body,
+      props: {
+        places,
+        repoLinks: { 'tasks.nvim': 'https://github.com/o/t' },
+        onopen: noop,
+        labels: {
+          title: 'Affects',
+          openDocmap: 'In docmap',
+          openDocmapHint: 'Opens the place in the map.',
+          github: 'GitHub',
+          githubHint: 'The file on GitHub.',
+          repoHint: 'The repo on GitHub.',
+          stale: 'stale',
+          staleHint: 'The map no longer names it.',
+          noMap: 'no map',
+          noMapHint: 'The repo has no map.',
+        },
+      },
+    });
+    flushSync();
+    expect(document.querySelectorAll('.code-places li')).toHaveLength(3);
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
   });
 

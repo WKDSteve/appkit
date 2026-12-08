@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { unprotected } from './checks/translate';
 import blocks from './Blocks.svelte?raw';
+import codePlaces from './CodePlaces.svelte?raw';
 import conflict from './ConflictCenter.svelte?raw';
 import contextMenu from './ContextMenu.svelte?raw';
 import inlines from './Inlines.svelte?raw';
@@ -8,7 +9,7 @@ import menuBar from './MenuBar.svelte?raw';
 
 // Code, commands, identifiers and the shortcuts of a menu are not for the translation of the browser.
 // A `<code>` straight inside a `<pre translate="no">` is covered by that `<pre>`.
-const SOURCES: Record<string, string> = { Blocks: blocks, ConflictCenter: conflict, ContextMenu: contextMenu, Inlines: inlines, MenuBar: menuBar };
+const SOURCES: Record<string, string> = { Blocks: blocks, CodePlaces: codePlaces, ConflictCenter: conflict, ContextMenu: contextMenu, Inlines: inlines, MenuBar: menuBar };
 
 describe('translate="no" in the kit', () => {
   for (const [name, source] of Object.entries(SOURCES)) {
