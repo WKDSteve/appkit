@@ -1,191 +1,219 @@
 <script lang="ts" module>
-  /** One code place of a task as the hub resolved it (`GET /api/tasks/code`). */
+  /**
+   * One place in code of a task (`code:`) as the engine resolved it (`tasks.code_places`) and the hub answered it
+   * (`GET code`): no path of the machine, and `open` only where the hub can open the docmap page here.
+   */
   export interface CodePlace {
-    /** The place as the task names it: `[<repo>:]<path>[#<name>]`. */
+    /** As written in `code:` (`[<repo>:]<path>[#<name>]`). */
     place: string;
-    /** The repo of the place (a folder name). */
+    /** The repo folder name; the area's when the place names none. */
     repo: string;
-    /** The place on GitHub (`<repo url>/blob/HEAD/<path>`); only `https://` is shown as a link. */
-    github?: string;
-    /** `found`: the docmap map names it; `stale`: the map does not (any more); `no_map`: the repo has no map. */
+    /** Repo-relative, `/` between the parts; empty: the root of the repo. */
+    path: string;
+    /** The declared name of a function in the node, behind `#`. */
+    name?: string;
+    /** `found`: the docmap map names it; `stale`: the map is there and does not; `no_map`: no map. */
     docmap: 'found' | 'stale' | 'no_map';
-    /** The hub can open the place in docmap (not on a page without a hub). */
-    open: boolean;
+    /** The repository on GitHub. */
+    github?: string;
+    /** The file or folder on GitHub (`<github>/blob/HEAD/<path>`); the root of the repo is the repository. */
+    github_file?: string;
+    /** The hub opens the docmap page at this place (not on a page without a hub, not on a phone). */
+    open?: boolean;
   }
 
   export interface CodePlacesLabels {
-    /** The name of the whole list ("Affects"). */
+    /** The name and heading of the section ("Affects"). */
     title: string;
-    /** The words of the docmap button ("In docmap") and its hint. */
-    openDocmap: string;
-    openDocmapHint: string;
-    /** The words of the link of a place to GitHub ("GitHub") and its hint. */
+    /** The name of the group of one repo ("Repo appkit"). */
+    repo: (name: string) => string;
+    /** The link of a repo to GitHub ("GitHub") and its hint. */
     github: string;
     githubHint: string;
-    /** The hint of the repo chip when it links out ("The repo on GitHub, in a new tab"). */
-    repoHint: string;
-    /** The mark of a place the map no longer names ("stale") and what it means. */
+    /** The link of a place to its file on GitHub ("File") and its hint. */
+    file: string;
+    fileHint: string;
+    /** The docmap button ("In docmap") and its hint. */
+    docmap: string;
+    docmapHint: string;
+    /** The mark of a place the map no longer names ("outdated") and what it means. */
     stale: string;
     staleHint: string;
-    /** The mark of a place in a repo without a map ("no map") and what to do. */
-    noMap: string;
-    noMapHint: string;
+    /**
+     * The mark of a place in a repo without a map ("no map") and what to do. Left out, such a place has no mark: on a
+     * page without a hub every place is `no_map`, and a mark on each would say nothing.
+     */
+    noMap?: string;
+    noMapHint?: string;
   }
 
-  /** A link out only to `https://`: a place from a file must not become a `javascript:` or a local link. */
-  export const safeUrl = (url: string | undefined): string | undefined =>
-    url !== undefined && /^https:\/\/[^\s]+$/i.test(url) ? url : undefined;
+  export interface CodeRepo {
+    repo: string;
+    github: string | null;
+    places: CodePlace[];
+  }
 
-  /** The path and the name of a place, without its repo (`appkit:a/b.rs#f` -> `a/b.rs`, `f`). */
-  export function splitPlace(place: string, repo: string): { path: string; name: string } {
-    const own = place.startsWith(`${repo}:`) ? place.slice(repo.length + 1) : place;
-    const at = own.indexOf('#');
-    return at < 0 ? { path: own, name: '' } : { path: own.slice(0, at), name: own.slice(at + 1) };
+  // Only GitHub's own addresses: a place comes from a task file, and a link must not become `javascript:` or a link
+  // into the machine.
+  const REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+  const FILE_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/blob\/HEAD\/[A-Za-z0-9._~%/-]+)?$/;
+
+  /** The address of a repository on GitHub as the engine gave it, or null for anything else. */
+  export function repoHref(url: unknown): string | null {
+    return typeof url === 'string' && REPO_URL.test(url) ? url : null;
+  }
+
+  /** The address of a file on GitHub as the engine gave it (or of the repository, for its root), or null. */
+  export function fileHref(url: unknown): string | null {
+    return typeof url === 'string' && FILE_URL.test(url) && !url.includes('/../') && !url.endsWith('/..') ? url : null;
+  }
+
+  /** The places grouped by repo, the repos and the places in the order the task names them. */
+  export function byRepo(places: readonly CodePlace[]): CodeRepo[] {
+    const out: CodeRepo[] = [];
+    for (const place of places) {
+      let group = out.find((g) => g.repo === place.repo);
+      if (!group) {
+        group = { repo: place.repo, github: null, places: [] };
+        out.push(group);
+      }
+      group.github ??= repoHref(place.github);
+      group.places.push(place);
+    }
+    return out;
+  }
+
+  /** How a place reads: its path (`/` for the root of the repo) and, behind `#`, the function. */
+  export function placeLabel(place: Pick<CodePlace, 'path' | 'name'>): string {
+    const path = place.path === '' ? '/' : place.path;
+    return place.name ? `${path}#${place.name}` : path;
   }
 </script>
 
 <script lang="ts">
-  // "Affects": the repos and code places of a task. One chip per repo (a link out to the repo on GitHub, when the app
-  // knows its address), under it the places: path, `#name`, a link to the place on GitHub and the docmap button, or a
-  // mark for a place the map no longer names or a repo without a map. The kit only draws: the hub resolves the places,
-  // the app gives every text and opens docmap through `onopen`.
-  import { tooltip } from './tooltip';
+  // "Affects": the places in code a task names. Per repo a chip with its link to GitHub, below it the places with the
+  // docmap button where the hub can open the map at the place, the mark "outdated" where the map no longer names it,
+  // and the file on GitHub. The kit only draws: the engine resolves the places, the hub says what opens, the app gives
+  // every word and opens docmap through `onopen` (the kit opens nothing itself; its links go to GitHub only).
+  import { markHidden } from './text';
 
   let {
     places,
-    repoLinks = {},
     labels,
     onopen,
   }: {
     places: readonly CodePlace[];
-    /** The address of each repo on GitHub, by its name; a repo without one gets a chip without a link. */
-    repoLinks?: Readonly<Record<string, string>>;
     labels: CodePlacesLabels;
-    /** Opens the place in docmap (the app asks the hub); the button shows only for a found place the hub can open. */
-    onopen: (place: CodePlace) => void;
+    /** Opens the place in docmap (the app asks the hub); called with the place as written. */
+    onopen: (place: string) => void;
   } = $props();
 
-  // The repos in the order the task names them first, each with its places.
-  const groups = $derived.by(() => {
-    const by = new Map<string, CodePlace[]>();
-    for (const p of places) {
-      const list = by.get(p.repo);
-      if (list) list.push(p);
-      else by.set(p.repo, [p]);
-    }
-    return [...by].map(([repo, list]) => ({ repo, url: safeUrl(repoLinks[repo]), places: list }));
-  });
+  const repos = $derived(byRepo(places));
 </script>
 
-{#if groups.length > 0}
-  <div class="code-places" role="group" aria-label={labels.title}>
-    {#each groups as group (group.repo)}
-      <div class="repo">
-        {#if group.url}
-          <a
-            class="chip"
-            href={group.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            translate="no"
-            use:tooltip={labels.repoHint}>{group.repo}</a
-          >
-        {:else}
-          <span class="chip" translate="no">{group.repo}</span>
-        {/if}
-        <ul aria-label={group.repo}>
-          <!-- Not keyed: a task may name the same place twice, and a key must be unique. -->
-          {#each group.places as p}
-            {@const at = splitPlace(p.place, p.repo)}
-            {@const github = safeUrl(p.github)}
-            <li>
-              <span class="where">
-                <code translate="no">{at.path === '' ? '/' : at.path}</code>
-                {#if at.name !== ''}<code class="name" translate="no">#{at.name}</code>{/if}
-              </span>
-              <span class="actions">
-                {#if p.docmap === 'stale'}
-                  <span class="state stale" data-hint={labels.staleHint}
-                    >{labels.stale}<span class="sr-only">: {labels.staleHint}</span></span
-                  >
-                {:else if p.docmap === 'no_map'}
-                  <span class="state" data-hint={labels.noMapHint}
-                    >{labels.noMap}<span class="sr-only">: {labels.noMapHint}</span></span
-                  >
-                {:else if p.open}
-                  <button type="button" class="act" use:tooltip={labels.openDocmapHint} onclick={() => onopen(p)}
-                    >{labels.openDocmap}</button
-                  >
-                {/if}
-                {#if github}
-                  <a class="act" href={github} target="_blank" rel="noopener noreferrer" use:tooltip={labels.githubHint}
-                    >{labels.github}</a
-                  >
-                {/if}
-              </span>
+{#if repos.length > 0}
+  <section class="code-places" aria-label={labels.title} data-code-places>
+    <h3>{labels.title}</h3>
+    {#each repos as group (group.repo)}
+      <div class="repo" role="group" aria-label={labels.repo(group.repo)} data-code-repo={group.repo}>
+        <div class="repo-head">
+          <span class="chip" translate="no">{markHidden(group.repo)}</span>
+          {#if group.github}
+            <a class="act" href={group.github} target="_blank" rel="noopener noreferrer" data-hint={labels.githubHint} data-code-github
+              >{labels.github}</a
+            >
+          {/if}
+        </div>
+        <ul>
+          <!-- By position: a list edited by hand may name a place twice. -->
+          {#each group.places as place, i (i)}
+            {@const file = place.path === '' ? null : fileHref(place.github_file)}
+            <li data-code-place={place.place}>
+              <code translate="no">{markHidden(placeLabel(place))}</code>
+              {#if place.docmap === 'stale'}
+                <!-- Focusable: its hint says what the mark means, on hover and on focus. -->
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                <span class="mark stale" tabindex="0" data-hint={labels.staleHint} data-code-stale>{labels.stale}</span>
+              {:else if place.docmap === 'no_map' && labels.noMap}
+                <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                <span class="mark" tabindex="0" data-hint={labels.noMapHint ?? ''} data-code-no-map>{labels.noMap}</span>
+              {/if}
+              {#if place.open}
+                <button type="button" class="act" data-hint={labels.docmapHint} data-code-open onclick={() => onopen(place.place)}
+                  >{labels.docmap}</button
+                >
+              {/if}
+              {#if file}
+                <a class="act" href={file} target="_blank" rel="noopener noreferrer" data-hint={labels.fileHint} data-code-file
+                  >{labels.file}</a
+                >
+              {/if}
             </li>
           {/each}
         </ul>
       </div>
     {/each}
-  </div>
+  </section>
 {/if}
 
 <style>
   .code-places {
-    display: grid;
-    gap: 0.6rem;
+    margin: 0.4rem 0 0;
+  }
+  h3 {
+    margin: 0 0 0.3rem;
+    font-size: 0.9rem;
   }
   .repo {
-    display: grid;
-    gap: 0.3rem;
-    justify-items: start;
+    margin: 0 0 0.4rem;
+  }
+  .repo-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
   }
   .chip {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 24px;
-    padding: 0.1rem 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-pill);
     background: var(--surface-2);
     color: var(--text);
-    font-size: 0.9em;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-pill);
+    padding: 0 0.5rem;
+    font-weight: 600;
     overflow-wrap: anywhere;
-  }
-  a.chip:hover {
-    border-color: var(--accent);
   }
   ul {
     list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.25rem;
-    justify-self: stretch;
+    margin: 0.2rem 0 0;
+    padding: 0 0 0 0.8rem;
   }
+  /* The row wraps on a narrow screen; a long path breaks anywhere rather than pushing the page sideways. */
   li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.25rem 0.6rem;
-  }
-  .where {
-    min-inline-size: 0;
+    gap: 0.3rem 0.5rem;
+    min-block-size: 1.6rem;
     overflow-wrap: anywhere;
   }
   code {
     font-family: var(--mono);
+    min-inline-size: 0;
   }
-  .name {
-    color: var(--muted);
-  }
-  .actions {
+  .mark {
     display: inline-flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 0.4rem;
+    min-block-size: 24px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0 0.3rem;
+    font-size: 0.8rem;
+    cursor: help;
+  }
+  .mark.stale {
+    color: var(--warn);
+    border-color: var(--warn);
   }
   .act {
     display: inline-flex;
@@ -193,29 +221,21 @@
     justify-content: center;
     min-inline-size: 24px;
     min-block-size: 24px;
-    padding: 0.1rem 0.5rem;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
     background: var(--surface-2);
     color: var(--text);
-    font-size: 0.9em;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0.1rem 0.5rem;
+    font-size: 0.85rem;
     text-decoration: none;
     cursor: pointer;
   }
   .act:hover {
     border-color: var(--accent);
   }
-  .state {
-    color: var(--muted);
-    font-size: 0.9em;
-    cursor: help;
-  }
-  .state.stale {
-    color: var(--warn);
-  }
   @media (pointer: coarse) {
-    .chip,
-    .act {
+    .act,
+    .mark {
       min-inline-size: 44px;
       min-block-size: 44px;
     }

@@ -120,23 +120,33 @@ describe('axe on the widgets', () => {
 
   it('CodePlaces, with every state of a place', async () => {
     const places = [
-      { place: 'lua/a.lua#M.f', repo: 'tasks.nvim', docmap: 'found', open: true, github: 'https://github.com/o/t/blob/HEAD/lua/a.lua' },
-      { place: 'appkit:src/b.rs#g', repo: 'appkit', docmap: 'stale', open: true },
-      { place: 'docmap.nvim:', repo: 'docmap.nvim', docmap: 'no_map', open: false },
+      {
+        place: 'lua/a.lua#M.f',
+        repo: 'tasks.nvim',
+        path: 'lua/a.lua',
+        name: 'M.f',
+        docmap: 'found',
+        open: true,
+        github: 'https://github.com/o/t',
+        github_file: 'https://github.com/o/t/blob/HEAD/lua/a.lua',
+      },
+      { place: 'appkit:src/b.rs#g', repo: 'appkit', path: 'src/b.rs', name: 'g', docmap: 'stale', open: true },
+      { place: 'docmap.nvim:', repo: 'docmap.nvim', path: '', docmap: 'no_map' },
     ] as const;
     app = mount(CodePlaces, {
       target: document.body,
       props: {
         places,
-        repoLinks: { 'tasks.nvim': 'https://github.com/o/t' },
         onopen: noop,
         labels: {
           title: 'Affects',
-          openDocmap: 'In docmap',
-          openDocmapHint: 'Opens the place in the map.',
+          repo: (name: string) => `Repo ${name}`,
+          docmap: 'In docmap',
+          docmapHint: 'Opens the place in the map.',
           github: 'GitHub',
-          githubHint: 'The file on GitHub.',
-          repoHint: 'The repo on GitHub.',
+          githubHint: 'The repo on GitHub.',
+          file: 'File',
+          fileHint: 'The file on GitHub.',
           stale: 'stale',
           staleHint: 'The map no longer names it.',
           noMap: 'no map',

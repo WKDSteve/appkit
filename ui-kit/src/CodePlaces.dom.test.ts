@@ -1,28 +1,30 @@
 // @vitest-environment jsdom
-// "Affects": one chip per repo with its places under it, the three states of a place, the docmap button that only asks
-// the app, and links out that are https only and never hand the local address on.
+// "Affects": one group per repo with its chip and GitHub link, the places under it, the marks of a place the map no
+// longer names (and, when the app wants it, of a repo without a map), the docmap button that only asks the app, and
+// links that go to GitHub only and never hand the local address on.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
-import CodePlaces, { safeUrl, splitPlace, type CodePlace } from './CodePlaces.svelte';
+import CodePlaces, { byRepo, fileHref, placeLabel, repoHref, type CodePlace } from './CodePlaces.svelte';
 
 const LABELS = {
   title: 'Affects',
-  openDocmap: 'In docmap',
-  openDocmapHint: 'Opens the place in the map of the repo.',
+  repo: (name: string) => `Repo ${name}`,
   github: 'GitHub',
-  githubHint: 'The file on GitHub, in a new tab.',
-  repoHint: 'The repo on GitHub, in a new tab.',
-  stale: 'stale',
-  staleHint: 'The map no longer names this place.',
-  noMap: 'no map',
-  noMapHint: 'The repo has no map yet: run :DocMap.',
+  githubHint: 'Opens the repo on GitHub in a new tab',
+  file: 'File',
+  fileHint: 'Opens the file on GitHub in a new tab',
+  docmap: 'In docmap',
+  docmapHint: 'Opens the map of the repo at this place',
+  stale: 'outdated',
+  staleHint: 'The map no longer knows this place',
 };
 
+const T = 'https://github.com/o/tasks.nvim';
 const PLACES: CodePlace[] = [
-  { place: 'lua/tasks_nvim/agent.lua#M.drop_job', repo: 'tasks.nvim', docmap: 'found', open: true, github: 'https://github.com/o/tasks.nvim/blob/HEAD/lua/tasks_nvim/agent.lua' },
-  { place: 'appkit:crates/appkit-hub/src/guard.rs#with_page_capture', repo: 'appkit', docmap: 'stale', open: true },
-  { place: 'tasks.nvim:lua/old.lua', repo: 'tasks.nvim', docmap: 'found', open: false },
-  { place: 'docmap.nvim:', repo: 'docmap.nvim', docmap: 'no_map', open: false, github: 'javascript:alert(1)' },
+  { place: 'lua/agent.lua#M.drop_job', repo: 'tasks.nvim', path: 'lua/agent.lua', name: 'M.drop_job', docmap: 'found', open: true, github: T, github_file: `${T}/blob/HEAD/lua/agent.lua` },
+  { place: 'appkit:src/guard.rs#capture', repo: 'appkit', path: 'src/guard.rs', name: 'capture', docmap: 'stale', open: true, github: 'javascript:alert(1)', github_file: 'file:///E:/repos/appkit/src/guard.rs' },
+  { place: 'tasks.nvim:lua/old.lua', repo: 'tasks.nvim', path: 'lua/old.lua', docmap: 'found', open: false },
+  { place: 'docmap.nvim:', repo: 'docmap.nvim', path: '', docmap: 'no_map', github: 'https://github.com/o/docmap.nvim', github_file: 'https://github.com/o/docmap.nvim' },
 ];
 
 let app: ReturnType<typeof mount> | undefined;
@@ -32,105 +34,129 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-function build(extra: Record<string, unknown> = {}): CodePlace[] {
-  const opened: CodePlace[] = [];
+function build(extra: Record<string, unknown> = {}): string[] {
+  const opened: string[] = [];
   app = mount(CodePlaces, {
     target: document.body,
-    props: {
-      places: PLACES,
-      repoLinks: { 'tasks.nvim': 'https://github.com/o/tasks.nvim', appkit: 'file:///E:/repos/appkit' },
-      labels: LABELS,
-      onopen: (p: CodePlace) => opened.push(p),
-      ...extra,
-    },
+    props: { places: PLACES, labels: LABELS, onopen: (p: string) => opened.push(p), ...extra },
   });
   flushSync();
   return opened;
 }
 
-const repos = () => [...document.querySelectorAll('.repo')];
-const rows = (repo: Element) => [...repo.querySelectorAll('li')];
+const groups = () => [...document.querySelectorAll<HTMLElement>('[data-code-repo]')];
 
 describe('the places of a task', () => {
-  it('is one group named by the app, with one chip per repo in the order the task names them first', () => {
+  it('is a section with its heading and one named group per repo, in the order the task names them first', () => {
     build();
-    const group = document.querySelector('[role="group"]')!;
-    expect(group.getAttribute('aria-label')).toBe('Affects');
-    expect(repos().map((r) => r.querySelector('.chip')?.textContent)).toEqual(['tasks.nvim', 'appkit', 'docmap.nvim']);
-    expect(rows(repos()[0]!).map((li) => li.querySelector('.where')?.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'lua/tasks_nvim/agent.lua #M.drop_job',
-      'lua/old.lua',
+    const section = document.querySelector('section[data-code-places]')!;
+    expect(section.getAttribute('aria-label')).toBe('Affects');
+    expect(section.querySelector('h3')?.textContent).toBe('Affects');
+    expect(groups().map((g) => [g.getAttribute('role'), g.getAttribute('aria-label'), g.querySelector('.chip')?.textContent])).toEqual([
+      ['group', 'Repo tasks.nvim', 'tasks.nvim'],
+      ['group', 'Repo appkit', 'appkit'],
+      ['group', 'Repo docmap.nvim', 'docmap.nvim'],
     ]);
+    expect([...groups()[0]!.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['lua/agent.lua#M.drop_job', 'lua/old.lua']);
+    expect(groups()[2]!.querySelector('code')?.textContent).toBe('/');
   });
 
-  it('links the chip out in a new tab without the referrer, and only to https', () => {
+  it('links a repo and a file to GitHub in a new tab without the referrer, and nothing that is not GitHub', () => {
     build();
-    const [tasks, appkit] = repos();
-    const link = tasks!.querySelector<HTMLAnchorElement>('a.chip')!;
-    expect(link.href).toBe('https://github.com/o/tasks.nvim');
-    expect(link.target).toBe('_blank');
-    expect(link.rel).toBe('noopener noreferrer');
-    expect(link.getAttribute('data-hint')).toBe(LABELS.repoHint);
-    expect(appkit!.querySelector('a.chip')).toBeNull();
-    expect(appkit!.querySelector('span.chip')?.textContent).toBe('appkit');
+    const repoLink = groups()[0]!.querySelector<HTMLAnchorElement>('[data-code-github]')!;
+    expect(repoLink.href).toBe(T);
+    expect(repoLink.target).toBe('_blank');
+    expect(repoLink.rel).toBe('noopener noreferrer');
+    expect(repoLink.getAttribute('data-hint')).toBe(LABELS.githubHint);
+    const files = [...document.querySelectorAll<HTMLAnchorElement>('[data-code-file]')];
+    expect(files.map((a) => a.href)).toEqual([`${T}/blob/HEAD/lua/agent.lua`]);
+    expect(files[0]!.rel).toBe('noopener noreferrer');
+    expect(groups()[1]!.querySelector('a')).toBeNull();
+    expect(document.body.innerHTML).not.toMatch(/javascript:|file:/);
   });
 
-  it('shows the docmap button only for a found place the hub can open, and only asks the app', () => {
+  it('gives the root of a repo no file link of its own (the repo link is that address)', () => {
+    build();
+    expect(groups()[2]!.querySelector('[data-code-file]')).toBeNull();
+    expect(groups()[2]!.querySelector('[data-code-github]')).not.toBeNull();
+  });
+
+  it('shows the docmap button only where the hub can open the place, and only asks the app', () => {
     const opened = build();
-    const buttons = [...document.querySelectorAll<HTMLButtonElement>('button.act')];
-    expect(buttons).toHaveLength(1);
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-code-open]')];
+    expect(buttons.map((b) => b.closest('li')?.getAttribute('data-code-place'))).toEqual(['lua/agent.lua#M.drop_job', 'appkit:src/guard.rs#capture']);
     expect(buttons[0]!.type).toBe('button');
-    expect(buttons[0]!.getAttribute('data-hint')).toBe(LABELS.openDocmapHint);
+    expect(buttons[0]!.getAttribute('data-hint')).toBe(LABELS.docmapHint);
     buttons[0]!.click();
-    expect(opened).toEqual([PLACES[0]]);
+    expect(opened).toEqual(['lua/agent.lua#M.drop_job']);
   });
 
-  it('marks a stale place and a repo without a map, with their meaning for a screen reader', () => {
+  it('marks a stale place with a focusable mark whose hint says what it means', () => {
     build();
-    const stale = repos()[1]!.querySelector('.state.stale')!;
-    expect(stale.textContent).toBe(`stale: ${LABELS.staleHint}`);
-    expect(stale.getAttribute('data-hint')).toBe(LABELS.staleHint);
-    const noMap = repos()[2]!.querySelector('.state')!;
-    expect(noMap.classList.contains('stale')).toBe(false);
-    expect(noMap.textContent).toBe(`no map: ${LABELS.noMapHint}`);
-    expect(repos()[1]!.querySelector('button')).toBeNull();
+    const marks = [...document.querySelectorAll<HTMLElement>('[data-code-stale]')];
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.textContent).toBe('outdated');
+    expect(marks[0]!.tabIndex).toBe(0);
+    expect(marks[0]!.getAttribute('data-hint')).toBe(LABELS.staleHint);
   });
 
-  it('links a place to GitHub only with an https address', () => {
+  it('marks a repo without a map only when the app gives the words for it', async () => {
     build();
-    const links = [...document.querySelectorAll<HTMLAnchorElement>('li a.act')];
-    expect(links.map((a) => a.href)).toEqual(['https://github.com/o/tasks.nvim/blob/HEAD/lua/tasks_nvim/agent.lua']);
-    expect(links[0]!.rel).toBe('noopener noreferrer');
-    expect(document.body.innerHTML).not.toContain('javascript:');
+    expect(document.querySelector('[data-code-no-map]')).toBeNull();
+    await unmount(app!);
+    build({ labels: { ...LABELS, noMap: 'no map', noMapHint: 'Run :DocMap in the repo' } });
+    const mark = document.querySelector<HTMLElement>('[data-code-no-map]')!;
+    expect(mark.textContent).toBe('no map');
+    expect(mark.tabIndex).toBe(0);
+    expect(mark.getAttribute('data-hint')).toBe('Run :DocMap in the repo');
   });
 
-  it('keeps ids and paths away from a page translator', () => {
-    build();
-    for (const code of document.querySelectorAll('code, .chip')) expect(code.getAttribute('translate')).toBe('no');
+  it('keeps paths and repo names away from a page translator and shows a hidden character', async () => {
+    build({ places: [{ place: 'a\u200b.lua', repo: 'r\u200b', path: 'a\u200b.lua', docmap: 'found' }] });
+    expect(document.querySelector('.chip')?.getAttribute('translate')).toBe('no');
+    expect(document.querySelector('code')?.getAttribute('translate')).toBe('no');
+    expect(document.querySelector('code')?.textContent).toBe('a\u27e6U+200B\u27e7.lua');
+    expect(document.querySelector('.chip')?.textContent).toBe('r\u27e6U+200B\u27e7');
   });
 
   it('draws nothing without places, and a place named twice twice', async () => {
     build({ places: [] });
-    expect(document.querySelector('.code-places')).toBeNull();
+    expect(document.querySelector('[data-code-places]')).toBeNull();
     await unmount(app!);
     build({ places: [PLACES[2], PLACES[2]] });
-    expect(rows(repos()[0]!)).toHaveLength(2);
+    expect(groups()[0]!.querySelectorAll('li')).toHaveLength(2);
   });
 });
 
-describe('splitPlace and safeUrl', () => {
-  it('takes the repo off the place and splits the path from the name at the first #', () => {
-    expect(splitPlace('appkit:a/b.rs#f', 'appkit')).toEqual({ path: 'a/b.rs', name: 'f' });
-    expect(splitPlace('a/b.lua#M.x#y', 'r')).toEqual({ path: 'a/b.lua', name: 'M.x#y' });
-    expect(splitPlace('other:a.rs', 'appkit')).toEqual({ path: 'other:a.rs', name: '' });
-    expect(splitPlace('appkit:', 'appkit')).toEqual({ path: '', name: '' });
+describe('the helpers of the places', () => {
+  it('lets only an address of GitHub through, for a repo and for a file', () => {
+    expect(repoHref(T)).toBe(T);
+    expect(fileHref(`${T}/blob/HEAD/a/b%20c.lua`)).toBe(`${T}/blob/HEAD/a/b%20c.lua`);
+    expect(fileHref(T)).toBe(T);
+    for (const bad of [undefined, 1, '', 'http://github.com/o/r', 'https://github.com.evil.io/o/r', 'https://gitlab.com/o/r', 'javascript:alert(1)', `${T}/blob/main/a`]) {
+      expect(repoHref(bad), String(bad)).toBeNull();
+      expect(fileHref(bad), String(bad)).toBeNull();
+    }
+    expect(repoHref(`${T}/blob/HEAD/a`)).toBeNull();
+    expect(fileHref(`${T}/blob/HEAD/a/../../x`)).toBeNull();
+    expect(fileHref(`${T}/blob/HEAD/a/..`)).toBeNull();
   });
 
-  it('lets only an https address through', () => {
-    expect(safeUrl('https://github.com/o/r')).toBe('https://github.com/o/r');
-    expect(safeUrl('HTTPS://github.com/o/r')).toBe('HTTPS://github.com/o/r');
-    for (const bad of [undefined, '', 'http://github.com', 'javascript:alert(1)', 'file:///E:/x', ' https://x', 'https://a b']) {
-      expect(safeUrl(bad), String(bad)).toBeUndefined();
-    }
+  it('groups by repo in the order named, and takes the first GitHub address of a repo that is one', () => {
+    const groups = byRepo([
+      { place: 'a', repo: 'x', path: 'a', docmap: 'found', github: 'bad' },
+      { place: 'b', repo: 'y', path: 'b', docmap: 'found' },
+      { place: 'c', repo: 'x', path: 'c', docmap: 'found', github: 'https://github.com/o/x' },
+    ]);
+    expect(groups.map((g) => [g.repo, g.github, g.places.map((p) => p.place)])).toEqual([
+      ['x', 'https://github.com/o/x', ['a', 'c']],
+      ['y', null, ['b']],
+    ]);
+  });
+
+  it('reads a place as its path, / for the root, and the function behind #', () => {
+    expect(placeLabel({ path: 'a/b.lua', name: 'M.f' })).toBe('a/b.lua#M.f');
+    expect(placeLabel({ path: 'a/b.lua' })).toBe('a/b.lua');
+    expect(placeLabel({ path: '', name: '' })).toBe('/');
   });
 });
