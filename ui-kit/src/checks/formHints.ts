@@ -3,6 +3,14 @@
 // looks for the closest `[data-hint]` around the element that has the focus, so the hint must sit on the field or on an
 // element around it (its `<label>`): a hint on a sibling `<span>` shows on hover but never on focus. An app reads the
 // components of its page (`import.meta.glob('./**/*.svelte', { query: '?raw', ... })`) and names each field without one.
+//
+// What the check does not see, on purpose (a static read of one file cannot know it):
+// - A field in a `{#snippet}` is judged where the snippet is written, not where `{@render}` draws it: a snippet drawn
+//   inside a `<label data-hint>` of another element still needs a hint of its own (or a hinted element around it in
+//   the snippet).
+// - Any element around the field with `data-hint` counts, however far up: the popup finds it with `closest`, so the
+//   focus shows a text, but whether that text explains this field is for the review to judge. Put the hint on the
+//   field or its `<label>`.
 
 import { parse } from 'svelte/compiler';
 
