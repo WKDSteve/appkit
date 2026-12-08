@@ -58,14 +58,27 @@
   const REPO_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
   const FILE_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}(?:\/blob\/HEAD\/[A-Za-z0-9._~%/-]+)?$/;
 
+  /**
+   * Is the address the one the browser goes to? A dot segment moves it: `..` and `.`, also written as `%2e` (the URL
+   * parser reads `%2e%2e` as `..`, so `<repo>/blob/HEAD/%2e%2e/%2e%2e/%2e%2e/%2e%2e/o/r` leaves the repository), and a
+   * repository named `..`. Such an address changes when it is parsed; the link takes only one that does not.
+   */
+  function unmoved(url: string): boolean {
+    try {
+      return new URL(url).href === url;
+    } catch {
+      return false;
+    }
+  }
+
   /** The address of a repository on GitHub as the engine gave it, or null for anything else. */
   export function repoHref(url: unknown): string | null {
-    return typeof url === 'string' && REPO_URL.test(url) ? url : null;
+    return typeof url === 'string' && REPO_URL.test(url) && unmoved(url) ? url : null;
   }
 
   /** The address of a file on GitHub as the engine gave it (or of the repository, for its root), or null. */
   export function fileHref(url: unknown): string | null {
-    return typeof url === 'string' && FILE_URL.test(url) && !url.includes('/../') && !url.endsWith('/..') ? url : null;
+    return typeof url === 'string' && FILE_URL.test(url) && unmoved(url) ? url : null;
   }
 
   /** The places grouped by repo, the repos and the places in the order the task names them. */

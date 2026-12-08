@@ -142,6 +142,28 @@ describe('the helpers of the places', () => {
     expect(fileHref(`${T}/blob/HEAD/a/..`)).toBeNull();
   });
 
+  it('lets no dot segment through, also not one written with %2e: the link would leave the repository', () => {
+    // The URL parser reads %2e as a dot: four of these climb from <repo>/blob/HEAD to another repository on GitHub.
+    for (const bad of [
+      `${T}/blob/HEAD/%2e%2e/%2e%2e/%2e%2e/%2e%2e/evil/repo`,
+      `${T}/blob/HEAD/a/%2E%2e/x`,
+      `${T}/blob/HEAD/a/.%2e/x`,
+      `${T}/blob/HEAD/a/%2e./x`,
+      `${T}/blob/HEAD/a/./x`,
+      `${T}/blob/HEAD/a/%2e`,
+    ]) {
+      expect(fileHref(bad), bad).toBeNull();
+    }
+    // A repository named `..` or `.` is GitHub's start page or the owner's.
+    for (const bad of ['https://github.com/o/..', 'https://github.com/o/.']) {
+      expect(repoHref(bad), bad).toBeNull();
+      expect(fileHref(bad), bad).toBeNull();
+    }
+    // A dot inside a name stays a name.
+    expect(fileHref(`${T}/blob/HEAD/a/.github/x.yml`)).toBe(`${T}/blob/HEAD/a/.github/x.yml`);
+    expect(repoHref('https://github.com/o/a..b')).toBe('https://github.com/o/a..b');
+  });
+
   it('groups by repo in the order named, and takes the first GitHub address of a repo that is one', () => {
     const groups = byRepo([
       { place: 'a', repo: 'x', path: 'a', docmap: 'found', github: 'bad' },
