@@ -1,0 +1,12 @@
+{
+  "$schema": "https://wkdsteve.github.io/wkd/schema/wkd-profile.v1.json",
+  "version": 1,
+  "tiles": ["usedBy", "version", "updated"],
+  "docs": {
+    "exclude": ["RELEASING.md"]
+  },
+  "commits": {
+    "limit": 5,
+    "types": ["feat", "fix"]
+  }
+}
