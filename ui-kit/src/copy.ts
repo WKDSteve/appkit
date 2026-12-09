@@ -25,14 +25,59 @@ export function isCopyFormat(value: unknown): value is CopyFormat {
 
 /** A line that opens or closes a fenced code block: three backticks or tildes after blanks (as markdown.nvim reads it). */
 const FENCE = /^[\t\n\v\f\r ]*[`~][`~][`~]/;
-/** An inline link or image: `[text](target)` with the shortest text and target, `!` before it for an image. */
-const LINK = /!?\[(.*?)\]\((.*?)\)/g;
+/** The start of an inline link or image up to its `(`: a text without brackets, `!` before it for an image. */
+const LINK_START = /!?\[([^[\]]*)\]\(/g;
+/** A code span: as many backticks close it as opened it. */
+const CODE_SPAN = /(`+)[\s\S]*?\1/g;
 /** An autolink of a web address: `<https://…>`. */
 const AUTOLINK = /<(https?:\/\/[^\t\n\v\f\r >]+)>/g;
 
 /** `<x>` without its brackets, anything else as it is. */
 function stripAngle(s: string): string {
   return /^<.+>$/s.test(s) ? s.slice(1, -1) : s;
+}
+
+/** The target of a link as written in its parentheses: without the brackets of `<target>` and without a title. */
+function linkTarget(inner: string): string {
+  const t = inner.trim();
+  const angled = /^<([^>]*)>/.exec(t);
+  if (angled) return angled[1] ?? '';
+  return /^(\S+)\s+["'(]/.exec(t)?.[1] ?? t;
+}
+
+/** A piece of a line outside code with its links written out; a target may hold balanced parentheses. */
+function writeOut(piece: string): string {
+  let out = '';
+  let from = 0;
+  LINK_START.lastIndex = 0;
+  for (let m = LINK_START.exec(piece); m; m = LINK_START.exec(piece)) {
+    let depth = 1;
+    let end = LINK_START.lastIndex;
+    for (; end < piece.length && depth > 0; end += 1) {
+      if (piece[end] === '(') depth += 1;
+      else if (piece[end] === ')') depth -= 1;
+    }
+    if (depth !== 0) break;
+    const to = linkTarget(piece.slice(LINK_START.lastIndex, end - 1));
+    if (to === '') continue;
+    const said = (m[1] ?? '').trim();
+    out += piece.slice(from, m.index) + (said === '' || stripAngle(said) === to ? to : `${said} (${to})`);
+    from = end;
+    LINK_START.lastIndex = end;
+  }
+  return (out + piece.slice(from)).replace(AUTOLINK, '$1');
+}
+
+/** A line outside a fence with its links written out; code spans stay as they are. */
+function plainLine(line: string): string {
+  let out = '';
+  let from = 0;
+  CODE_SPAN.lastIndex = 0;
+  for (let m = CODE_SPAN.exec(line); m; m = CODE_SPAN.exec(line)) {
+    out += writeOut(line.slice(from, m.index)) + m[0];
+    from = CODE_SPAN.lastIndex;
+  }
+  return out + writeOut(line.slice(from));
 }
 
 /**
@@ -49,14 +94,7 @@ export function plainLinks(text: string): string {
     .map((line) => {
       if (FENCE.test(line)) inFence = !inFence;
       if (inFence) return line;
-      return line
-        .replace(LINK, (whole, label: string, target: string) => {
-          const to = stripAngle(target.trim());
-          if (to === '') return whole;
-          const said = label.trim();
-          return said === '' || stripAngle(said) === to ? to : `${said} (${to})`;
-        })
-        .replace(AUTOLINK, '$1');
+      return plainLine(line);
     })
     .join('\n');
 }

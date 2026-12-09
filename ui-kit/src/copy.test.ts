@@ -26,6 +26,11 @@ describe('plainLinks (the rules of plain_lines in markdown.nvim)', () => {
   it('leaves a link with an empty target, and text that is no link', () => {
     expect(plainLinks('[x]() and [y] (z) and <b>')).toBe('[x]() and [y] (z) and <b>');
   });
+  it('takes a bracket before a link as no part of it, keeps parentheses in a target, drops a title, leaves code', () => {
+    expect(
+      plainLinks('See [Ticket 123] and [docs](https://x.org/a), [Foo](https://w.org/wiki/Foo_(bar)), [t](https://y.org "Title") `[c](https://z.org)`'),
+    ).toBe('See [Ticket 123] and docs (https://x.org/a), Foo (https://w.org/wiki/Foo_(bar)), t (https://y.org) `[c](https://z.org)`');
+  });
   it('writes out every link of a line and of every line', () => {
     expect(plainLinks('[a](https://a.example) and [b](https://b.example)\n- [c](https://c.example)')).toBe(
       'a (https://a.example) and b (https://b.example)\n- c (https://c.example)',
