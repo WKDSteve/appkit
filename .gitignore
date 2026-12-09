@@ -5,3 +5,6 @@ __pycache__/
 /mobile-plugin/target
 /mobile-plugin/android/.tauri
 /mobile-plugin/android/build
+
+# Agent worktrees (marksman reads only .gitignore)
+.claude/worktrees/
