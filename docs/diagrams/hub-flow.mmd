@@ -7,3 +7,4 @@ flowchart TD
     engine --> vault[(vault)]
     vault -->|watcher| store
     store -->|hint| events[event stream]
+    events --> page[page]

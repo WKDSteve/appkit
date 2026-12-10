@@ -13,7 +13,7 @@
     {
       "file": "docs/diagrams/hub-flow.mmd",
       "title": "The hub between the page and the engine",
-      "alt": "Every request of the browser passes the guard's eight steps before an app route sees it. A route reads the snapshot the hub keeps, or calls the app's Neovim engine, the only part that reads and writes the vault. When the file watcher sees the vault change, the snapshot asks the engine again and sends a hint on the event stream, so the page reads anew."
+      "alt": "Every request of the browser passes the guard's eight steps before an app route sees it. A route reads the snapshot the hub keeps, or calls the app's Neovim engine, the only part that reads and writes the vault. When the file watcher sees the vault change, the snapshot asks the engine again and sends a hint on the event stream, from which the page learns to read anew."
     }
   ]
 }
