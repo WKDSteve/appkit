@@ -9,7 +9,12 @@ all-features = true
 # Known vulnerabilities and unmaintained crates are errors.
 unmaintained = "all"
 yanked = "deny"
-ignore = []
+ignore = [
+  # Until 2026-12-16 only: ecdsa 0.17.0 (through p256 0.14.0) was yanked (RUSTSEC-2026-0486); its successor 0.17.1
+  # came out on 2026-12-09 and is younger than the 7 days the lock-age check of the apps asks for. On 2026-12-16:
+  # `cargo update -p ecdsa`, drop this entry.
+  { crate = "ecdsa@0.17.0", reason = "yanked (RUSTSEC-2026-0486), successor 0.17.1 younger than 7 days; until 2026-12-16" },
+]
 
 [licenses]
 confidence-threshold = 0.9
