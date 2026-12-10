@@ -1,0 +1,9 @@
+%% The hub between the page and the engine: every request passes the guard, only the engine touches the vault.
+flowchart TD
+    browser[browser] -->|request| guard[guard]
+    guard --> routes[app routes]
+    routes -->|read| store[snapshot]
+    routes -->|call| engine[engine]
+    engine --> vault[(vault)]
+    vault -->|watcher| store
+    store -->|hint| events[event stream]
