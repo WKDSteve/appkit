@@ -13,6 +13,11 @@ const EXPECT_MS: u64 = 1000;
 /// (unsaved work): the step is red, the window is never killed.
 const GONE_MS: u64 = 5000;
 const POLL: Duration = Duration::from_millis(20);
+/// What this driver can, as one number testing.nvim compares with the level it needs (command
+/// `version`). Raise it with every change a sheet can see: a new step, a new field, a fix that
+/// changes what a step yields. 1: a shot of the client area down to its bottom edge (8e32a85),
+/// `scan`, `fill`, `contains`, `close`.
+pub const LEVEL: u64 = 1;
 
 /// How a step names its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -479,6 +484,15 @@ pub fn handle(desktop: &mut dyn Desktop, line: &str) -> (Value, bool) {
             (answer(&reply), true)
         }
         Some("close") => (answer(&json!({ "ok": true })), false),
+        Some("version") => (
+            answer(&json!({
+                "ok": true,
+                "driver": "sheet-driver",
+                "level": LEVEL,
+                "version": env!("CARGO_PKG_VERSION"),
+            })),
+            true,
+        ),
         other => (
             answer(&json!({ "ok": false, "error": format!("unknown command {other:?}") })),
             true,
@@ -1001,6 +1015,16 @@ mod tests {
         f.ambiguous = 3;
         let a = run(&mut f, &json!({ "close": "Player" }));
         assert_eq!(a["ok"], true, "{a}");
+    }
+
+    #[test]
+    fn version_names_the_level_and_another_command_may_follow() {
+        let mut f = fake();
+        let (a, more) = handle(&mut f, r#"{"cmd":"version"}"#);
+        assert_eq!(a["ok"], true, "{a}");
+        assert_eq!(a["level"], LEVEL, "{a}");
+        assert_eq!(a["driver"], "sheet-driver", "{a}");
+        assert!(more);
     }
 
     #[test]
