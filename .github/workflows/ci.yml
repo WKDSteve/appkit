@@ -289,8 +289,11 @@ jobs:
   ui-kit:
     runs-on: [self-hosted, windows]
     timeout-minutes: 15
+    # The job's own defaults replace the shell of the head: its steps run in PowerShell, as they always did here
+    # (the install steps are PowerShell).
     defaults:
       run:
+        shell: pwsh
         working-directory: ui-kit
     steps:
       # The lean checkout of the self-hosted runner (see the head of this file).
@@ -330,8 +333,11 @@ jobs:
   web-kit:
     runs-on: [self-hosted, windows]
     timeout-minutes: 10
+    # The job's own defaults replace the shell of the head: its steps run in PowerShell, as they always did here
+    # (the install steps are PowerShell).
     defaults:
       run:
+        shell: pwsh
         working-directory: web-kit
     steps:
       # The lean checkout of the self-hosted runner (see the head of this file).

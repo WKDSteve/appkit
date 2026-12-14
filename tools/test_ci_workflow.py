@@ -61,13 +61,24 @@ class PnpmInstallSaysWhereItStopped(unittest.TestCase):
 
 LEAN_CHECKOUT = r"""      - name: Checkout
         working-directory: .
-        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
+        shell: {shell}
         run: |
-          [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          [ -d .git ] || {{ git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }}
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
 """
+
+
+def head_shell(text):
+    """The shell of `defaults.run` at the head of the workflow, or None."""
+    match = re.search(r"(?m)^defaults:\n  run:\n    shell: (.+)$", text.replace("\r\n", "\n"))
+    return match.group(1).strip() if match else None
+
+
+def lean_checkout(text):
+    """The lean checkout step, in the shell the head of the workflow names."""
+    return LEAN_CHECKOUT.format(shell=head_shell(text))
 
 
 def jobs(text):
@@ -83,15 +94,22 @@ def jobs(text):
 
 def checkout_findings(text):
     """What breaks the rule of the head of ci.yml: a self-hosted job checks out with the lean steps, first and
-    alike, never with actions/checkout; a hosted job keeps actions/checkout."""
+    alike, never with actions/checkout; a hosted job keeps actions/checkout. A job's own `defaults.run` names its
+    shell: it replaces the one of the head, and a step without `shell:` would run in PowerShell on Windows."""
     findings = []
+    if head_shell(text) is None:
+        findings.append("the head of the workflow names no shell in defaults.run")
+    lean = lean_checkout(text)
     for name, block in jobs(text).items():
+        own = re.search(r"(?m)^    defaults:\n      run:\n((?:        .*\n)+)", block)
+        if own and not re.search(r"(?m)^        shell: ", own.group(1)):
+            findings.append(f"{name}: its defaults.run names no shell")
         if "runs-on: [self-hosted, windows]" in block:
             if "actions/checkout" in block:
                 findings.append(f"{name}: actions/checkout on the self-hosted runner")
             first = block.split("    steps:\n", 1)[-1]
             first = re.sub(r"(?m)^\s*#.*\n", "", first)
-            if not first.startswith(LEAN_CHECKOUT):
+            if not first.startswith(lean):
                 findings.append(f"{name}: its first step is not the lean checkout")
         elif "actions/checkout@" not in block:
             findings.append(f"{name}: a hosted job without actions/checkout")
@@ -112,7 +130,7 @@ class SelfHostedJobsCheckOutLean(unittest.TestCase):
         name = next(n for n, b in jobs(text).items() if "runs-on: [self-hosted, windows]" in b)
         block = jobs(text)[name]
         with_action = block.replace(
-            LEAN_CHECKOUT,
+            lean_checkout(text),
             "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)\n",
         )
         self.assertIn(f"{name}: actions/checkout on the self-hosted runner", checkout_findings(text.replace(block, with_action)))
@@ -122,6 +140,25 @@ class SelfHostedJobsCheckOutLean(unittest.TestCase):
         hosted_block = jobs(text)[hosted]
         without = re.sub(r"(?m)^      - uses: actions/checkout@.*\n(        with:\n          persist-credentials: false\n)?", "", hosted_block)
         self.assertEqual(checkout_findings(text.replace(hosted_block, without)), [f"{hosted}: a hosted job without actions/checkout"])
+
+    def test_the_lean_step_follows_the_shell_of_the_head(self):
+        text = WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        shell = head_shell(text)
+        self.assertIsNotNone(shell)
+        other = text.replace(f"    shell: {shell}\n", "    shell: C:\\Git\\bin\\bash.exe -e {0}\n", 1)
+        self.assertIn("its first step is not the lean checkout", "\n".join(checkout_findings(other)))
+        both = other.replace(f"        shell: {shell}\n", "        shell: C:\\Git\\bin\\bash.exe -e {0}\n")
+        self.assertNotIn("its first step is not the lean checkout", "\n".join(checkout_findings(both)))
+        headless = text.replace(f"defaults:\n  run:\n    shell: {shell}\n", "")
+        self.assertIn("the head of the workflow names no shell in defaults.run", checkout_findings(headless))
+
+    def test_the_check_sees_a_job_default_without_a_shell(self):
+        text = WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        name, block = next((n, b) for n, b in jobs(text).items() if "    defaults:\n      run:\n" in b)
+        bare = re.sub(r"(?m)^(    defaults:\n      run:\n)        shell: .*\n", r"\1", block, count=1)
+        if "        working-directory:" not in bare.split("    steps:", 1)[0]:
+            bare = bare.replace("    defaults:\n      run:\n", "    defaults:\n      run:\n        working-directory: x\n", 1)
+        self.assertIn(f"{name}: its defaults.run names no shell", checkout_findings(text.replace(block, bare)))
 
 
 if __name__ == "__main__":
