@@ -273,8 +273,10 @@ mod tests {
     }
 
     /// A process that has ended and that its parent does not wait for, the parent not being this
-    /// process: `sh` starts `true` in the background and becomes `sleep` (`exec`), which never
-    /// waits for it. So it is with a hub that a test started and that `<program> stop` of another
+    /// process: `sh` starts a short `sleep` in the background and becomes a long one (`exec`),
+    /// which never waits for it. The child outlives the `exec`: one that ends before it may be
+    /// reaped by the shell (macOS run 49230844629 of appkit: `true` was gone, "cannot be opened").
+    /// So it is with a hub that a test started and that `<program> stop` of another
     /// process ends (macOS run of tasks-desktop: "the process could not be stopped").
     ///
     /// On macOS this zombie is seen by `proc_pidinfo` too, so the test does not tell that way from
@@ -286,7 +288,7 @@ mod tests {
     fn a_process_that_ended_and_that_nobody_waits_for_is_gone() {
         use std::io::BufRead as _;
         let mut parent = std::process::Command::new("sh")
-            .args(["-c", "true & echo $!; exec sleep 30"])
+            .args(["-c", "sleep 1 & echo $!; exec sleep 30"])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -295,9 +297,10 @@ mod tests {
             .read_line(&mut line)
             .unwrap();
         let pid: u32 = line.trim().parse().unwrap();
-        // A zombie still takes a signal: it can be opened.
+        // Still running (or a zombie, which still takes a signal): it can be opened.
         let process = Process::open(pid).unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // One second for the child, then the five the test gave the zombie before.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
         while !process.is_gone() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
