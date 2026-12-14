@@ -60,3 +60,68 @@ class PnpmInstallSaysWhereItStopped(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LEAN_CHECKOUT = """\
+      - name: Checkout
+        working-directory: .
+        run: |
+          [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
+          git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --force --detach FETCH_HEAD
+          git clean -ffdxq
+"""
+
+
+def jobs(text):
+    """The jobs of the workflow: name -> its lines below `jobs:`."""
+    body = text.replace("\r\n", "\n").split("\njobs:\n", 1)[1]
+    found = {}
+    for block in re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:\n)", body):
+        match = re.match(r"  ([a-z][a-z0-9-]*):\n", block)
+        if match:
+            found[match.group(1)] = block
+    return found
+
+
+def checkout_findings(text):
+    """What breaks the rule of the head of ci.yml: a self-hosted job checks out with the lean steps, first and
+    alike, never with actions/checkout; a hosted job keeps actions/checkout."""
+    findings = []
+    for name, block in jobs(text).items():
+        if "runs-on: [self-hosted, windows]" in block:
+            if "actions/checkout" in block:
+                findings.append(f"{name}: actions/checkout on the self-hosted runner")
+            first = block.split("    steps:\n", 1)[-1]
+            first = re.sub(r"(?m)^\s*#.*\n", "", first)
+            if not first.startswith(LEAN_CHECKOUT):
+                findings.append(f"{name}: its first step is not the lean checkout")
+        elif "actions/checkout@" not in block:
+            findings.append(f"{name}: a hosted job without actions/checkout")
+    return findings
+
+
+class SelfHostedJobsCheckOutLean(unittest.TestCase):
+    """actions/checkout took 30 to 131 s on the busy self-hosted runner (run 48512886997: six `git submodule` calls
+    in a repository without submodules); the jobs there check out with four git calls of their own."""
+
+    def test_every_self_hosted_job_checks_out_lean_first_and_alike(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(checkout_findings(text), [])
+        self.assertGreater(sum("runs-on: [self-hosted, windows]" in b for b in jobs(text).values()), 0)
+
+    def test_the_check_sees_actions_checkout_and_a_changed_or_missing_lean_step(self):
+        text = WORKFLOW.read_text(encoding="utf-8").replace("\r\n", "\n")
+        name = next(n for n, b in jobs(text).items() if "runs-on: [self-hosted, windows]" in b)
+        block = jobs(text)[name]
+        with_action = block.replace(
+            LEAN_CHECKOUT,
+            "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)\n",
+        )
+        self.assertIn(f"{name}: actions/checkout on the self-hosted runner", checkout_findings(text.replace(block, with_action)))
+        changed = block.replace("--depth 1 origin", "--depth 2 origin")
+        self.assertEqual(checkout_findings(text.replace(block, changed)), [f"{name}: its first step is not the lean checkout"])
+        hosted = next(n for n, b in jobs(text).items() if "runs-on: [self-hosted, windows]" not in b)
+        hosted_block = jobs(text)[hosted]
+        without = re.sub(r"(?m)^      - uses: actions/checkout@.*\n(        with:\n          persist-credentials: false\n)?", "", hosted_block)
+        self.assertEqual(checkout_findings(text.replace(hosted_block, without)), [f"{hosted}: a hosted job without actions/checkout"])
