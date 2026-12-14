@@ -20,7 +20,8 @@ CI (`.github/workflows/ci.yml`) runs on pushes to `main`. Run what you touched b
 
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
   `cargo test --workspace --all-features --locked`
-- Tools and hygiene: `python -m unittest discover tools`, `python tools/check-control-chars.py`,
+- Tools and hygiene: `python tools/run-unittests.py tools` (the same tests as `python -m unittest discover tools`, four
+  processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`,
   `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css`
 - `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)

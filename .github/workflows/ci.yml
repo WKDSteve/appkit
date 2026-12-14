@@ -150,7 +150,8 @@ jobs:
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq
-      - run: python -m unittest discover tools
+      # Four processes side by side (tools/run-unittests.py): the tests wait for git and the tools they start.
+      - run: python tools/run-unittests.py tools
       - run: python tools/check-control-chars.py
       # appkit is public: a rule of the maintainer's private ruleset is said in words, never named by its id.
       - run: python tools/check-rule-ids.py
@@ -256,7 +257,8 @@ jobs:
       # Windows PowerShell 5.1 started from the runner finds no Get-FileHash without its own module path.
       # The CI kit (ci-kit): the plan file, the answer of `testing ci reuse`, the guard of the workflow shape, the Neovim lock.
       - run: python -m unittest discover -s ci-kit -p "test_*.py" -v
-      - run: python -m unittest discover -s release-kit -p "test_*.py" -v
+      # The release kit in four processes side by side (tools/run-unittests.py): nearly every test starts pwsh or bash.
+      - run: python tools/run-unittests.py --pattern "test_*.py" release-kit
         env:
           PSModulePath: C:\Program Files\WindowsPowerShell\Modules;C:\Windows\system32\WindowsPowerShell\v1.0\Modules
       # The scripts every release of every app carries: no finding of ShellCheck (any level; on the runner via
