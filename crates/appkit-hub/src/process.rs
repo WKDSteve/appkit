@@ -128,14 +128,21 @@ impl Process {
         Ok(process)
     }
 
-    /// Whether the process has ended: no process has the id any more, or it is a child of this
-    /// process that has ended and was not waited for yet (it keeps its id until then, and a
-    /// signal still reaches it). The child is only looked at, not waited for: its exit status
-    /// stays for whoever holds it.
+    /// Whether the process has ended: no process has the id any more, or it has ended and its
+    /// parent has not waited for it yet (a zombie: it keeps its id until then, and a signal still
+    /// reaches it). That is so for a child of any process, not only of this one: a hub that a
+    /// program started and does not wait for (a test, a launcher) stays a zombie after it ended,
+    /// and `stop` would wait for it in vain. Nothing is waited for here: the exit status stays for
+    /// whoever holds it.
     pub(crate) fn is_gone(&self) -> bool {
         if matches!(self.signal(0), Err(e) if e.raw_os_error() == Some(libc::ESRCH)) {
             return true;
         }
+        if is_zombie(self.pid) {
+            return true;
+        }
+        // A system where the state of another process is not read: at least a child of this one
+        // that has ended is seen.
         // SAFETY: an all-zero `siginfo_t` is a valid value to be filled in; `waitid` with
         // `WNOHANG | WNOWAIT` neither blocks nor takes the exit status away. It fails for a
         // process that is not a child of this one, and leaves the id 0 for one that still runs.
@@ -166,6 +173,68 @@ impl Process {
             )),
         }
     }
+}
+
+/// Has the process `pid` ended, with its parent not having waited for it yet (`SZOMB`)? Asked of
+/// the system as `ps` asks it: `sysctl` `kern.proc.pid.<pid>`, a `struct kinfo_proc`. Not
+/// `proc_pidinfo`: it answers `ESRCH` for the zombie of a hub that `stop` ended (macOS run
+/// 49213068085 of tasks-desktop), while `ps` shows it as `Z`.
+///
+/// The `libc` crate does not describe `kinfo_proc` for macOS; the two fields needed are read at
+/// their places in its first member, `struct extern_proc` (`<sys/proc.h>`, the same on every 64-bit
+/// macOS): `char p_stat` at 36 and `pid_t p_pid` at 40. The state is believed only when the id at
+/// its place is the one asked for: a layout that ever differs answers "no zombie", as before.
+#[cfg(target_os = "macos")]
+fn is_zombie(pid: u32) -> bool {
+    const P_STAT: usize = 36;
+    const P_PID: usize = 40;
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return false;
+    };
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_PID, pid];
+    // 648 bytes, `sizeof(struct kinfo_proc)` on 64-bit macOS; `u64` for its alignment.
+    let mut buffer = [0_u64; 81];
+    let mut len: libc::size_t = std::mem::size_of_val(&buffer);
+    // SAFETY: `mib` names four numbers; the buffer is `len` bytes long and the system writes no
+    // further than `len`, which it sets to what it wrote; nothing is set (`newp` is null).
+    let asked = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            4,
+            buffer.as_mut_ptr().cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let bytes: Vec<u8> = buffer.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    asked == 0
+        && len >= P_PID + 4
+        && bytes[P_PID..P_PID + 4] == pid.to_ne_bytes()
+        && u32::from(bytes[P_STAT]) == libc::SZOMB
+}
+
+/// Has the process `pid` ended, with its parent not having waited for it yet? Its state in
+/// `/proc/<pid>/stat` (the letter after the name, which is in parentheses and may hold any
+/// character) is `Z` (or `X` while it is taken away).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_zombie(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            stat.rsplit_once(')')
+                .map(|(_, rest)| rest.trim_start().starts_with(['Z', 'X']))
+        })
+        .unwrap_or(false)
+}
+
+/// Other Unix systems: not read, see [`Process::is_gone`].
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "linux", target_os = "android"))
+))]
+fn is_zombie(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -201,5 +270,40 @@ mod tests {
         // Ids are multiples of four on Windows and stay far below this on Unix.
         let err = Process::open(0x7fff_fff1).unwrap_err();
         assert!(err.contains("cannot be opened"), "{err}");
+    }
+
+    /// A process that has ended and that its parent does not wait for, the parent not being this
+    /// process: `sh` starts `true` in the background and becomes `sleep` (`exec`), which never
+    /// waits for it. So it is with a hub that a test started and that `<program> stop` of another
+    /// process ends (macOS run of tasks-desktop: "the process could not be stopped").
+    ///
+    /// On macOS this zombie is seen by `proc_pidinfo` too, so the test does not tell that way from
+    /// the `sysctl` one; the zombie of a hub, for which `proc_pidinfo` answers `ESRCH` (why is not
+    /// known: a process with threads and children of its own), is held by the two install tests of
+    /// tasks-desktop on macOS (`crates/tasks-hub/tests/cli.rs`, no longer skipped in `macos.yml`).
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_ended_and_that_nobody_waits_for_is_gone() {
+        use std::io::BufRead as _;
+        let mut parent = std::process::Command::new("sh")
+            .args(["-c", "true & echo $!; exec sleep 30"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(parent.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let pid: u32 = line.trim().parse().unwrap();
+        // A zombie still takes a signal: it can be opened.
+        let process = Process::open(pid).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !process.is_gone() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let gone = process.is_gone();
+        let _ = parent.kill();
+        let _ = parent.wait();
+        assert!(gone, "the ended process {pid} is not seen as gone");
     }
 }
