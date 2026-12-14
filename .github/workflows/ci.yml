@@ -11,7 +11,8 @@
 # repository, no token): actions/checkout makes about 46 git calls, six of them `git submodule` although there are none,
 # and on the busy runner each call took ten times as long as on an idle machine, 30 to 131 s a checkout (run
 # 48512886997; task appkit/windows-checkout-der-ci-verkuerzen-131-s). Like actions/checkout with `fetch-depth: 1` and
-# `clean: true`: the commit of the push only, `git clean -ffdx` after it. tools/test_ci_workflow.py keeps them alike.
+# `clean: true`: the commit of the push only, `git clean -ffdx` after it. The step names its shell: a job with defaults of
+# its own (ui-kit, web-kit) would run it in PowerShell. tools/test_ci_workflow.py keeps them alike.
 #
 # The tools (cargo, rustfmt, clippy, cargo-audit, cargo-deny, pnpm, python) are expected on the runner's PATH and are
 # not pinned here; the jobs print their versions.
@@ -49,6 +50,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -119,6 +121,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -141,6 +144,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -219,6 +223,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -242,6 +247,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -288,6 +294,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -328,6 +335,7 @@ jobs:
       # The lean checkout of the self-hosted runner (see the head of this file).
       - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"

@@ -58,13 +58,10 @@ class PnpmInstallSaysWhereItStopped(unittest.TestCase):
         self.assertNotIn("--reporter=append-only", blocks[0])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-LEAN_CHECKOUT = """\
-      - name: Checkout
+LEAN_CHECKOUT = r"""      - name: Checkout
         working-directory: .
+        shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
         run: |
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
@@ -125,3 +122,7 @@ class SelfHostedJobsCheckOutLean(unittest.TestCase):
         hosted_block = jobs(text)[hosted]
         without = re.sub(r"(?m)^      - uses: actions/checkout@.*\n(        with:\n          persist-credentials: false\n)?", "", hosted_block)
         self.assertEqual(checkout_findings(text.replace(hosted_block, without)), [f"{hosted}: a hosted job without actions/checkout"])
+
+
+if __name__ == "__main__":
+    unittest.main()
