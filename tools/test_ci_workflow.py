@@ -4,6 +4,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -69,7 +70,7 @@ LEAN_CHECKOUT = r"""      - name: Checkout
           [ -d .git ] || {{ git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }}
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
+          git clean -ffdxq -e target/
 """
 
 
@@ -169,21 +170,36 @@ class TheCargoTargetsStayBetweenRuns(unittest.TestCase):
     the lean checkout keeps the two targets and nothing else, and the rust job starts over past 20 GB."""
 
     def clean_line(self):
-        line = next(l.strip() for l in lean_checkout(WORKFLOW.read_text(encoding="utf-8")).splitlines() if "git clean" in l)
-        return line.split()[1:]
+        return next(l.strip() for l in lean_checkout(WORKFLOW.read_text(encoding="utf-8")).splitlines() if "git clean" in l)
+
+    def shell(self):
+        """The shell of the head as GitHub runs it (split at spaces, `{0}` the script), where it exists; else bash."""
+        parts = head_shell(WORKFLOW.read_text(encoding="utf-8")).split()
+        if pathlib.Path(parts[0]).is_file():
+            return parts
+        bash = shutil.which("bash")
+        return [bash, "-e", "{0}"] if bash and sys.platform != "win32" else None
 
     @unittest.skipIf(shutil.which("git") is None, "needs git")
     def test_the_clean_of_the_checkout_keeps_the_targets_and_nothing_else(self):
+        # Run in the job's own shell, as the step runs: Git Bash rewrites an argument like `/target/` into a Windows
+        # path, and the clean then keeps nothing (run 49290284886), which git called from here never shows.
+        shell = self.shell()
+        if shell is None:
+            self.skipTest("neither the shell of the head nor a POSIX bash")
         with tempfile.TemporaryDirectory() as folder:
-            root = pathlib.Path(folder)
+            root = pathlib.Path(folder) / "repo"
+            root.mkdir()
             subprocess.run(["git", "init", "-q", str(root)], check=True)
-            (root / ".gitignore").write_text("target/\n*.log\n", encoding="utf-8")
+            (root / ".gitignore").write_text("/target\n*.log\n", encoding="utf-8")
             kept = [root / "target" / "debug" / "a.rlib", root / "mobile-plugin" / "target" / "debug" / "b.rlib"]
-            gone = [root / "junk.txt", root / "build.log", root / "crates" / "x" / "target" / "c.rlib", root / "tools" / "target" / "d"]
+            gone = [root / "junk.txt", root / "build.log", root / "tools" / "__pycache__" / "x.pyc"]
             for path in kept + gone:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("x", encoding="utf-8")
-            subprocess.run(["git", *self.clean_line()], cwd=root, check=True)
+            script = pathlib.Path(folder) / "step.sh"
+            script.write_text(self.clean_line() + "\n", encoding="utf-8", newline="\n")
+            subprocess.run([str(script) if p == "{0}" else p for p in shell], cwd=root, check=True)
             self.assertEqual([p for p in kept if not p.exists()], [])
             self.assertEqual([p for p in gone if p.exists()], [])
 

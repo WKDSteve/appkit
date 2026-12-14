@@ -103,6 +103,18 @@ class Suite(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
+    def test_a_chunk_writes_utf_8_whatever_the_code_page(self):
+        self.write("test_a.py", """
+            import unittest
+            class T(unittest.TestCase):
+                def test_prints(self):
+                    print("checked \\u2713 \\u00fc")
+        """)
+        done = self.run_it()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 of 1 tests in 1 chunks", done.stdout)
+
+
 class Pieces(unittest.TestCase):
     def test_chunks_keep_a_class_together_and_cut_at_the_size(self):
         ids = ["m.A.t1", "m.A.t2", "m.A.t3", "m.B.t1", "n.C.t1", "n.C.t2"]
@@ -115,6 +127,7 @@ class Pieces(unittest.TestCase):
         self.assertEqual(runner.ran("...\nRan 12 tests in 3.4s\n\nOK\n"), 12)
         self.assertEqual(runner.ran("Ran 1 test in 0.0s\n"), 1)
         self.assertEqual(runner.ran("Traceback ...\n"), 0)
+        self.assertEqual(runner.ran("Ran 99 tests in 1s (printed by a test)\nRan 2 tests in 0.1s\n\nOK\n"), 2)
 
 
 if __name__ == "__main__":

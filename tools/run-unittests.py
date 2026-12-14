@@ -53,9 +53,10 @@ RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
 
 def ran(output):
-    """How many tests a unittest run says it ran (0 when it says nothing)."""
-    match = RAN.search(output)
-    return int(match.group(1)) if match else 0
+    """How many tests a unittest run says it ran (0 when it says nothing): its last such line, because a test can
+    print one of its own before it (the summary of unittest comes at the end)."""
+    found = RAN.findall(output)
+    return int(found[-1]) if found else 0
 
 
 def run_chunk(start_dir, ids):
@@ -64,6 +65,9 @@ def run_chunk(start_dir, ids):
     started = time.monotonic()
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(p for p in (str(start_dir), env.get("PYTHONPATH", "")) if p)
+    # The output is read as UTF-8, so the chunk writes it so; on Windows a pipe would otherwise get the code page,
+    # and a test that prints a character outside it fails here although it passes in a UTF-8 console.
+    env["PYTHONIOENCODING"] = "utf-8"
     done = subprocess.run(
         [sys.executable, "-m", "unittest", "-v", *ids],
         env=env,
