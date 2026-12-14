@@ -11,8 +11,12 @@
 # repository, no token): actions/checkout makes about 46 git calls, six of them `git submodule` although there are none,
 # and on the busy runner each call took ten times as long as on an idle machine, 30 to 131 s a checkout (run
 # 48512886997; task appkit/windows-checkout-der-ci-verkuerzen-131-s). Like actions/checkout with `fetch-depth: 1` and
-# `clean: true`: the commit of the push only, `git clean -ffdx` after it. The step names its shell: a job with defaults of
-# its own (ui-kit, web-kit) would run it in PowerShell. tools/test_ci_workflow.py keeps them alike.
+# `clean: true`: the commit of the push only, `git clean -ffdx` after it, but the two Cargo targets (`target/`,
+# `mobile-plugin/target/`) stay between runs: emptied, every cargo step built everything again in every run (clippy
+# 104 s, test 270 s, mobile-plugin 314 s in run 49248120437; a target shared by both workspaces saved nothing, task
+# appkit/mobile-plugin-bau-als-eigener-workspace-in-der-ci-verkuerzen). What stays was built by this repository's own
+# pushes to main, the only code this runner runs; the rust job starts over past 20 GB. The step names its shell: a job
+# with defaults of its own (ui-kit, web-kit) would run it in PowerShell. tools/test_ci_workflow.py keeps them alike.
 #
 # The tools (cargo, rustfmt, clippy, cargo-audit, cargo-deny, pnpm, python) are expected on the runner's PATH and are
 # not pinned here; the jobs print their versions.
@@ -55,7 +59,20 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
+      # The targets stay between runs (see the head of this file): past 20 GB (old versions, old toolchains) one starts over.
+      - name: Targets below 20 GB
+        run: |
+          for d in target mobile-plugin/target; do
+            if [ -d "$d" ]; then
+              kb="$(du -sk "$d" | cut -f1)"
+              echo "$d: $((kb / 1024)) MB"
+              if [ "$kb" -gt $((20 * 1024 * 1024)) ]; then
+                echo "$d is above 20 GB: it starts over"
+                rm -rf "$d"
+              fi
+            fi
+          done
       - run: cargo --version && rustc --version
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -126,7 +143,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       # Known advisories, licenses, sources, and no app's crate in the tree of the kit.
       - run: cargo audit
       - run: cargo deny check
@@ -149,7 +166,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       # Four processes side by side (tools/run-unittests.py): the tests wait for git and the tools they start.
       - run: python tools/run-unittests.py tools
       - run: python tools/check-control-chars.py
@@ -229,7 +246,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       - uses: ./ci-kit/check
         with:
           workflow: ci-kit/testdata/ci.yml
@@ -253,7 +270,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       # Windows PowerShell 5.1 started from the runner finds no Get-FileHash without its own module path.
       # The CI kit (ci-kit): the plan file, the answer of `testing ci reuse`, the guard of the workflow shape, the Neovim lock.
       - run: python -m unittest discover -s ci-kit -p "test_*.py" -v
@@ -304,7 +321,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       # The lockfile is the truth; the age and trust policy are in ui-kit/pnpm-workspace.yaml. pnpm is the
       # runner's own (not installed globally here: that would change this machine on every run). It says its exit code
       # and writes each line as it comes: an install once ended with exit code 1 and no message (see web-kit).
@@ -348,7 +365,7 @@ jobs:
           [ -d .git ] || { git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
       - run: node --version && pnpm --version
       - run: pnpm test
       # Twice (runs 45708835457 and 46044602286) this install ended with exit code 1 and no message: the package list

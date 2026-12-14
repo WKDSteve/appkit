@@ -14,8 +14,8 @@ Exit 2: the check itself could not run (network, API); that is not a pass.
 
 crates.io asks for one request per second and an identifying User-Agent. When a publication date has been read
 once, it is kept in a cache file (it never changes): `--cache`, else `$LOCK_AGE_CACHE`, else on a runner
-`$RUNNER_WORKSPACE/lock-age-cache.json` (the repository's folder of the runner, beside the checkout, which
-the checkout of ci.yml empties with `git clean -ffdx`, `target/` included), else `target/lock-age-cache.json` next to the
+`$RUNNER_WORKSPACE/lock-age-cache.json` (the repository's folder of the runner, beside the checkout: a checkout with
+`git clean -ffdx` empties `target/`, though not that folder), else `target/lock-age-cache.json` next to the
 lock file. A run then only asks for the versions it has not seen, which keeps a runner below the rate limit of
 crates.io.
 

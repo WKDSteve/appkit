@@ -2,6 +2,9 @@
 
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 WORKFLOW = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
@@ -66,7 +69,7 @@ LEAN_CHECKOUT = r"""      - name: Checkout
           [ -d .git ] || {{ git init -q && git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"; }}
           git -c protocol.version=2 fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout -q --force --detach FETCH_HEAD
-          git clean -ffdxq
+          git clean -ffdxq -e /target/ -e /mobile-plugin/target/
 """
 
 
@@ -159,6 +162,40 @@ class SelfHostedJobsCheckOutLean(unittest.TestCase):
         if "        working-directory:" not in bare.split("    steps:", 1)[0]:
             bare = bare.replace("    defaults:\n      run:\n", "    defaults:\n      run:\n        working-directory: x\n", 1)
         self.assertIn(f"{name}: its defaults.run names no shell", checkout_findings(text.replace(block, bare)))
+
+
+class TheCargoTargetsStayBetweenRuns(unittest.TestCase):
+    """Emptied in every run, every cargo step on the self-hosted runner built everything again (run 49248120437);
+    the lean checkout keeps the two targets and nothing else, and the rust job starts over past 20 GB."""
+
+    def clean_line(self):
+        line = next(l.strip() for l in lean_checkout(WORKFLOW.read_text(encoding="utf-8")).splitlines() if "git clean" in l)
+        return line.split()[1:]
+
+    @unittest.skipIf(shutil.which("git") is None, "needs git")
+    def test_the_clean_of_the_checkout_keeps_the_targets_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / ".gitignore").write_text("target/\n*.log\n", encoding="utf-8")
+            kept = [root / "target" / "debug" / "a.rlib", root / "mobile-plugin" / "target" / "debug" / "b.rlib"]
+            gone = [root / "junk.txt", root / "build.log", root / "crates" / "x" / "target" / "c.rlib", root / "tools" / "target" / "d"]
+            for path in kept + gone:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x", encoding="utf-8")
+            subprocess.run(["git", *self.clean_line()], cwd=root, check=True)
+            self.assertEqual([p for p in kept if not p.exists()], [])
+            self.assertEqual([p for p in gone if p.exists()], [])
+
+    def test_the_rust_job_bounds_the_targets_before_its_first_cargo_step(self):
+        block = jobs(WORKFLOW.read_text(encoding="utf-8"))["rust"]
+        cap = block.index("- name: Targets below 20 GB")
+        self.assertLess(cap, block.index("cargo --version"))
+        step = block[cap:block.index("cargo --version")]
+        for target in ("target", "mobile-plugin/target"):
+            self.assertIn(f" {target}", step)
+        self.assertIn("$((20 * 1024 * 1024))", step)
+        self.assertIn('rm -rf "$d"', step)
 
 
 if __name__ == "__main__":
