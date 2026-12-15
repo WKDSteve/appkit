@@ -1,7 +1,7 @@
 # appkit-web
 
 The parts of an app's web variant that know no app. A web variant is one HTML file opened from disk (`file://`): no
-server, no request of any kind, the data a folder the person picks. tasks-web was the first; testing-web is the next.
+server, no request of any kind, the data a folder the person picks (`github.js` alone speaks to the network, for a phone page that has it, and a page from disk does not import it). tasks-web was the first; testing-web is the next.
 The Lua engine in the browser (the worker, wasmoon, the routes of the hub answered in the page) is not part of the kit:
 it stays with the app that has one.
 
@@ -18,6 +18,7 @@ strips no types, and an app's bundler takes the browser modules as they are. No 
 | The browser tests (Playwright; the page comes in by argument, the kit does not depend on Playwright): `watchPage(page, { pageUrl })` records every request that leaves the page (the page itself, `blob:` and `data:` are not the network), every error of the page and, through `violations(page)`, every violation of its policy; `spyOnIndexedDb(page)` and `idbWrites(page)` record every write to IndexedDB with its database, so a test can show that another app's database stayed untouched | `e2e.js` |
 | The Node side of the browser tests, for the Playwright setup of an app: `removeTree(path, { tries, pauseMs })` (a folder a process still holds is retried, then an error, never a silent leftover), `stopChild(child)` (ends it and waits), `freePort()`, and for the hub the tests run against `pairingLink(config, hub)` and `sessionToken(config, hub)`, with `hub = { exe, env(config), origin }`, the three things that differ between apps | `e2e-node.js` |
 | The check of a `code-ref/1` before a page uses one: `problems(bytes or text)` names every reason to refuse it (never throws), `blocks(markdown)` finds the fenced `code-ref` blocks of a task body, `taskProblems(markdown)` checks each; `leavesRepo(path)` is the one path rule. A port of `tools/check-code-ref.py`, tested against the goldens of `schemas/code-ref/1` | `code-ref.js` |
+| A repository on GitHub, for a phone page with network (not for a page from `file://`): `github({ token, fetch, timeoutMs, signal })` speaks to `api.github.com` only (the one host of GitHub with CORS for another page) and gives `viewer()` (the login and when the token ends), `repos()`, `head(repo, branch)`, `tree(repo, sha, keep)` (only the paths `keep` lets through; a tree GitHub cut short is `too-big`), `blobs(repo, shas)` (in GraphQL batches of `BLOB_BATCH`), `blobBytes`, `changed(repo, base, head)` (`null`: read the tree again) and `commit(repo, branch, expectedHead, message, changes)` (`createCommitOnBranch`: only on top of the head that was read, else `head-moved`, never a force; GitHub signs it). `tokenTemplateUrl({ name, write })` is GitHub's prefilled page for a fine-grained token (90 days, contents, metadata), since GitHub's sign-in sends no CORS. Every failure is a `GitHubError` with a `kind` (`unreachable`, `timeout`, `unauthorized`, `forbidden`, `not-found`, `rate-limited` with `resetAt`, `head-moved`, `too-big`, `refused`, `shape`); the token is in the Authorization header only, never in a URL or an error | `github.js` |
 
 ## Using it
 

@@ -5,6 +5,29 @@
 // is checked too.
 
 import {
+  API,
+  BLOB_BATCH,
+  COMPARE_LIMIT,
+  GitHubError,
+  MAX_REPO_PAGES,
+  MAX_TOKEN_NAME,
+  TIMEOUT_MS,
+  TOKEN_DAYS,
+  base64ToBytes,
+  bytesToBase64,
+  github,
+  splitRepo,
+  tokenTemplateUrl,
+  validBranch,
+  writablePath,
+  type BlobContent,
+  type Change,
+  type GitHubClient,
+  type GitHubErrorKind,
+  type Repo,
+  type TreeFile,
+} from '../../src/github.js';
+import {
   assemble,
   checkPartIds,
   CSP_STRICT,
@@ -236,3 +259,26 @@ const nodeSide: Array<Promise<unknown>> = [
   sessionToken('cfg', hubTarget),
 ];
 const link: string = pairingLink('cfg', hubTarget);
+
+// -- appkit-web/github, as a phone page loads and writes a repository ---------------------------------------------------
+
+const gh: GitHubClient = github({ token: 't', timeoutMs: 1000 });
+const template: string = tokenTemplateUrl({ name: 'phone', write: true });
+const keepWork = (path: string): boolean => path.startsWith('work/');
+const ghCalls: Array<Promise<unknown>> = [
+  gh.viewer(),
+  gh.repos(),
+  gh.head('o/r', 'main'),
+  gh.tree('o/r', 'b'.repeat(40), keepWork),
+  gh.blobs('o/r', ['a'.repeat(40)]).then((m) => {
+    const blob: BlobContent | undefined = m.get('a'.repeat(40));
+    return blob && 'text' in blob ? blob.text : null;
+  }),
+  gh.changed('o/r', 'a'.repeat(40), 'b'.repeat(40)).then((c: Change[] | null) => c?.length),
+  gh.commit('o/r', 'main', 'a'.repeat(40), { headline: 'h' }, { additions: [{ path: 'a.md', text: 'x' }], deletions: ['b.md'] }),
+];
+const ghKind = (e: unknown): GitHubErrorKind | null => (e instanceof GitHubError ? e.kind : null);
+const ghRepo: Repo | undefined = undefined;
+const ghFile: TreeFile = { path: 'a', sha: 'a'.repeat(40), size: 1 };
+export const githubUse = [gh, template, ghCalls, ghKind, ghRepo, ghFile, splitRepo, validBranch, writablePath, bytesToBase64, base64ToBytes, API, TIMEOUT_MS, BLOB_BATCH, MAX_REPO_PAGES, COMPARE_LIMIT, MAX_TOKEN_NAME, TOKEN_DAYS] as const;
+
