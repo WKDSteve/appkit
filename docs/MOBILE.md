@@ -23,13 +23,13 @@ the ruleset `mobile` of the maintainer's rules (`MOB-*`, `MSEC-*`, `AND-*`); thi
   hub's own port on both ends: the guard takes `127.0.0.1:<its port>` as the host.
 - A cloned vault is read only. The hub is not involved, so the data classes are the clone's: a vault (or an export)
   with private parts is never cloned onto a phone, and the app refuses one that says it holds any.
-- Folder or repo on the phone is planned (tasks-vault plan `mobile/vault-ordner-am-handy-mit-git`, report
-  `mobile/ROADMAP/reports/2026-12-15_vault-ordner-am-handy-mit-git.md`): `appkit-web/github` (the transport over
+- Folder or repo on the phone is planned: `appkit-web/github` (the transport over
   `api.github.com`, the only GitHub host that sends CORS headers), `appkit-web/working-copy` (the copy in the Origin
   Private File System, its changes, a pull that never overwrites) and a panel in `appkit-ui`. The phone writes its own
   repository there (`createCommitOnBranch` with the head it read, so only a fast-forward, signed by GitHub); that is no
-  trigger, the hub pushes nothing for the phone (`MOB-03`). The token is a fine-grained one for that repository only,
-  at most 90 days, in IndexedDB encrypted with a non-extractable key (`MSEC-01`).
+  trigger, and the hub never pushes anything for the phone. The token is a fine-grained one for that repository only,
+  at most 90 days, kept in IndexedDB encrypted with a non-extractable WebCrypto key, never in a URL or
+  `localStorage`, and deleted when the phone disconnects.
 
 ## Behind one interface
 
@@ -74,7 +74,7 @@ The hub cuts, never the phone:
 - The planned way "folder or repo on the phone" takes a raw vault, but releases before it loads: an area not released
   `public`/`internal` (by the paired hub, else an `areas.json`, else one by one in the app) is never fetched or
   written to the phone, not only hidden; without a release nothing is loaded. A repository that is private as a whole
-  (a company vault) is refused (`MOB-06`).
+  (a company vault) is refused.
 
 ## Rights of a device
 

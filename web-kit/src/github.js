@@ -6,13 +6,13 @@
 // preflight with a token) and Git over HTTP do not, and neither does the sign-in (github.com/login/...), which is why
 // the person makes a fine-grained token on a prefilled page (`tokenTemplateUrl`) instead of signing in here.
 //
-// The rules this module keeps (MOB-03, MOB-07, MSEC-01 of the ruleset mobile):
+// What this module keeps to:
 //   - The token goes in the Authorization header only: never in a URL, never in an error, never in what is returned.
 //   - A commit is written only on top of the head that was read (`expectedHeadOid` of createCommitOnBranch): a branch
 //     that moved meanwhile is the error `head-moved`, never a force. GitHub signs such a commit.
 //   - `tree` returns only the paths the app keeps (its data classes): the others are not handed on.
 //   - Every request has a time limit; "not reachable", "too slow", "token no longer valid", "rate limit until ..." and
-//     "refused" are told apart, so the page can say which (MOB-09).
+//     "refused" are told apart, so the page can say which, never an empty view for a failure.
 
 import { leavesRepo } from './code-ref.js';
 
@@ -28,7 +28,7 @@ export const MAX_REPO_PAGES = 10;
 export const COMPARE_LIMIT = 300;
 /** The longest token name the template page takes. */
 export const MAX_TOKEN_NAME = 40;
-/** The days a token made on the template page lasts (MSEC-01: at most 90). */
+/** The days a token made on the template page lasts (a token of a phone lasts 90 days at most). */
 export const TOKEN_DAYS = 90;
 
 /** What went wrong, in words the page can act on; `kind` is one of the reasons below. */
@@ -212,7 +212,8 @@ export function github({ token, fetch: fetchFn = globalThis.fetch, timeoutMs = T
 
     /**
      * The files of a tree (recursive) that `keep(path)` lets through, with their blob ids and sizes. A path not kept is
-     * not returned, and neither is a symbolic link or a submodule. A tree GitHub cut short is `too-big`: a part is never taken for the whole (MOB-08).
+     * not returned, and neither is a symbolic link or a submodule. A tree GitHub cut short is `too-big`: a part is
+     * never taken for the whole.
      */
     async tree(fullName, treeSha, keep) {
       const { owner, name } = splitRepo(fullName);
