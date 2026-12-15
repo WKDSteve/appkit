@@ -1028,6 +1028,7 @@ class InstallPs1Test(unittest.TestCase):
         full = dict(os.environ, OUT=str(self.out), FAKE_EXIT=fake_exit, INSTALL_GH="no-such-gh-for-the-tests")
         full.pop("GITHUB_ACTIONS", None)
         full.pop("INSTALL_SILENT", None)
+        full.pop("CLAUDECODE", None)  # the tests may run in a Claude session; the refusal has its own test
         if silent:
             full["INSTALL_SILENT"] = "1"
         full.update(env)
@@ -1221,6 +1222,16 @@ class InstallPs1Test(unittest.TestCase):
                               INSTALL_ALLOW_ELEVATED="1")
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(self.out_text(), "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART")
+
+    def test_a_claude_session_is_refused_before_anything_runs(self) -> None:
+        # The Claude app is a packaged app: an install from one of its sessions would land in its private store.
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        for shell in self.each_shell():
+            res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind inno", CLAUDECODE="1")
+            self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("not in a Claude session", res.stdout + res.stderr)
+            self.assertEqual(self.out_text(), "", "nothing was installed")
 
     @unittest.skipUnless(elevated(), "the refusal is only seen in an elevated session")
     def test_an_elevated_session_is_refused_without_the_switch_or_the_variable(self) -> None:

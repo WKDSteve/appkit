@@ -1048,6 +1048,30 @@ fn private_storage_warning(env: &Env, dir: &Path) -> Option<String> {
     ))
 }
 
+/// Why `install` refuses to put the program into its usual place below AppData: it runs in a Claude session
+/// (`CLAUDECODE`) or inside another packaged app whose private store holds what is written there. The program would
+/// land in that store, and the login entry, the links and every terminal outside the app would go on starting the
+/// old program. A folder given in `<PREFIX>_INSTALL_DIR` is the person's choice: it is only warned about after the
+/// copy, as before. Elsewhere than on Windows nothing is redirected.
+fn packaged_refusal(app: &Background<'_>, env: &Env, program: &Path) -> Option<String> {
+    if !cfg!(windows) || env.get(&app.identity().var("INSTALL_DIR")).is_some() {
+        return None;
+    }
+    let inside = if env.get("CLAUDECODE").is_some() {
+        "a Claude session".to_owned()
+    } else {
+        let local = env.path("LOCALAPPDATA")?;
+        let package = private_storage_of(env, &local)?;
+        format!("a packaged app ({})", package.display())
+    };
+    Some(format!(
+        "install in a normal terminal, not in {inside}: what is written below AppData there stays in the app's \
+         private store, and the login entry and the links outside it would keep starting the old program. In a \
+         terminal of your own: \"{}\" install",
+        program.display()
+    ))
+}
+
 /// Where `install` puts the program: a folder of this user that is not
 /// roaming (the settings are; a program is not).
 fn install_dir(app: &Background<'_>, env: &Env) -> Result<PathBuf, String> {
@@ -1210,6 +1234,9 @@ async fn install_steps_beside(
     let env = Env::from_process();
     let dir = install_dir(app, &env)?;
     let from = std::env::current_exe().map_err(|e| format!("own program not found: {e}"))?;
+    if let Some(why) = packaged_refusal(app, &env, &from) {
+        return Err(why);
+    }
     let name = std::ffi::OsString::from(app.identity().program_file());
     let target = dir.join(&name);
 
@@ -2966,6 +2993,53 @@ mod tests {
         std::fs::write(store.join("Roaming").join("appkit-hub").join(&probe), b"").unwrap();
         let warning = private_storage_warning(&env, &config).unwrap();
         assert!(warning.contains("Q_two"), "{warning}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn install_refuses_the_place_below_app_data_from_a_claude_session_or_a_packaged_app() {
+        let base = Scratch::new("hub-packaged");
+        let local = base.join("Local");
+        std::fs::create_dir_all(&local).unwrap();
+        let program = Path::new(r"C:\repo\target\release\appkit-hub.exe");
+        let var = APP.identity().var("INSTALL_DIR");
+
+        // A Claude session: refused, and the line names the command for a terminal.
+        let claude = Env::from_pairs([("LOCALAPPDATA", local.clone()), ("CLAUDECODE", "1".into())]);
+        let why = packaged_refusal(&APP, &claude, program).unwrap();
+        assert!(why.contains("Claude session"), "{why}");
+        assert!(
+            why.contains(r#""C:\repo\target\release\appkit-hub.exe" install"#),
+            "{why}"
+        );
+
+        // A folder of the person's own is theirs, in a session as well.
+        let own = Env::from_pairs([
+            ("LOCALAPPDATA", local.clone()),
+            ("CLAUDECODE", "1".into()),
+            (var.as_str(), base.join("bin")),
+        ]);
+        assert_eq!(packaged_refusal(&APP, &own, program), None);
+
+        // A normal terminal, no package holds the probe: installed as before.
+        let plain = Env::from_pairs([("LOCALAPPDATA", local.clone())]);
+        assert_eq!(packaged_refusal(&APP, &plain, program), None);
+
+        // Another packaged app whose store gets what is written below AppData.
+        let probe = format!(".probe-{}", std::process::id());
+        let store = local
+            .join("Packages")
+            .join("P_one")
+            .join("LocalCache")
+            .join("Local");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join(&probe), b"").unwrap();
+        let why = packaged_refusal(&APP, &plain, program).unwrap();
+        assert!(
+            why.contains("packaged app") && why.contains("P_one"),
+            "{why}"
+        );
+        assert!(!local.join(&probe).exists());
     }
 
     #[test]

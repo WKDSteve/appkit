@@ -159,6 +159,14 @@ into the profile of the administrator account. A CI job that cannot pass a param
 machine (a GitHub-hosted Windows runner is one) sets `INSTALL_ALLOW_ELEVATED=1` in the environment
 instead, which `install.ps1` reads as `-AllowElevated` (only the value `1` counts).
 
+Neither installs from a Claude session (`CLAUDECODE` set): the Claude app is a packaged app, and what its
+sessions write below AppData and into the registry stays in its private store, where the login entry, the
+links and every terminal outside the app never see it; they would keep starting the old program.
+`install.ps1` refuses such a session, and `<program> install` refuses it too when it would write to its
+usual place below AppData (also inside any other packaged app, found by a probe file), and names the
+command to run in a terminal of your own. A folder given in `<PREFIX>_INSTALL_DIR` (the tests) is not
+refused. A session may still build (`scripts/build-install.ps1 -BuildOnly` of the apps).
+
 | Kind | Script | Install step |
 |---|---|---|
 | `hub` | both | The program (bare, or the only thing in a `.zip`/`.tar.gz`) runs `<program> install ARGS`, which copies itself to its fixed place. |

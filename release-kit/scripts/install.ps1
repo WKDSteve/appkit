@@ -200,6 +200,13 @@ Parameters (all optional):
         Exit-Install 'do not run this elevated: it installs for one user, without administrator rights (-AllowElevated for a build machine)'
     }
 
+    # A Claude session runs inside the Claude app, a packaged app: what it writes below AppData and into the registry
+    # stays in the app's private store, and the login entry, the links and every terminal outside it keep starting
+    # the old program. So nothing is installed from there, whatever kind the app is.
+    if ($env:CLAUDECODE) {
+        Exit-Install 'install in a normal terminal, not in a Claude session (the Claude app keeps what is written below AppData in its private store): run the same command in a terminal of your own'
+    }
+
     $work = Join-Path ([IO.Path]::GetTempPath()) ("$app-install-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     $channel = ''
