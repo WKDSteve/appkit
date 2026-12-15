@@ -20,6 +20,11 @@ use std::time::{Duration, Instant};
 /// endpoint protection reads as an attack.
 const ASK_AGAIN: Duration = Duration::from_secs(60 * 60);
 
+/// How long a revoked device is remembered, so that a request of it that passed the session check just before the
+/// revoke does not count its connection afterwards. Such a request is on its way for a moment only; a device id is
+/// random and never paired again (`Devices::pair`), so the entry is not needed after that and goes.
+const REVOKED_HOLD: Duration = Duration::from_secs(10 * 60);
+
 struct State {
     here: usize,
     /// Since when nobody is here; meaningful while `here` is 0. A hub nobody ever came to is
@@ -27,6 +32,22 @@ struct State {
     alone_since: Instant,
     /// The marks of the connections, to find those of a device that was revoked.
     marks: Vec<Weak<Here>>,
+    /// The devices revoked in the last [`REVOKED_HOLD`], with the time of the revoke: a connection of one of them is
+    /// not counted any more (see [`Here::arrive_as_device`]).
+    revoked: Vec<(String, Instant)>,
+}
+
+impl State {
+    /// Forget the revoked devices whose hold is over, so the list does not grow without end.
+    fn prune_revoked(&mut self, now: Instant) {
+        self.revoked
+            .retain(|(_, at)| now.saturating_duration_since(*at) < REVOKED_HOLD);
+    }
+
+    fn is_revoked(&mut self, device: &str) -> bool {
+        self.prune_revoked(Instant::now());
+        self.revoked.iter().any(|(d, _)| d == device)
+    }
 }
 
 /// The count of who is here, shared by the server and the app.
@@ -47,6 +68,7 @@ impl Presence {
                 here: 0,
                 alone_since: Instant::now(),
                 marks: Vec::new(),
+                revoked: Vec::new(),
             })),
             Arc::new(tokio::sync::watch::Sender::new(false)),
         )
@@ -82,10 +104,16 @@ impl Presence {
 
     /// A device was revoked (its sessions are closed): its connections, which a phone may keep open,
     /// are nobody from now on. Otherwise a hub in the background would stay for a device that may not
-    /// come in any more.
+    /// come in any more. The device is remembered for a while: a request of it that passed the session
+    /// check before the revoke and arrives after it is not counted either.
     pub fn device_revoked(&self, device: &str) {
         let marks: Vec<Arc<Here>> = {
-            let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Instant::now();
+            state.prune_revoked(now);
+            if !state.revoked.iter().any(|(d, _)| d == device) {
+                state.revoked.push((device.to_owned(), now));
+            }
             state.marks.iter().filter_map(Weak::upgrade).collect()
         };
         for here in marks {
@@ -177,8 +205,22 @@ impl Here {
     /// connection is counted (a test hooks a revoke in there). The device stays locked until the
     /// connection is counted: a revoke in between would find the device, leave a connection that is
     /// not counted yet, and the count after it would keep the revoked device here.
+    ///
+    /// A device revoked before this runs (its request passed the session check, then the revoke came) is
+    /// not counted at all: the revoke remembers it before it looks at the connections, and this asks
+    /// after it took the device's lock. Either the revoke finds the device set here and takes the
+    /// connection away once it is counted, or this finds the device revoked.
     fn arrive_as_device_then(&self, device: &str, between: impl FnOnce()) {
         let mut held = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        let revoked = self
+            .presence
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_revoked(device);
+        if revoked {
+            return;
+        }
         *held = Some(device.to_owned());
         between();
         self.arrive();
@@ -288,6 +330,55 @@ mod tests {
             "the revoked device's connection still counts"
         );
         drop(phone);
+    }
+
+    /// The request passed the session check, then the device is revoked, and only then does the guard
+    /// count the connection: it is nobody, also before it ends.
+    #[test]
+    fn a_revoke_before_the_arrival_leaves_nobody() {
+        let presence = Presence::new();
+        let phone = presence.connection();
+        presence.device_revoked("d1");
+        phone.arrive_as_device("d1");
+        assert!(
+            presence.alone_for().is_some(),
+            "a device revoked before its arrival still counts"
+        );
+        let other = presence.connection();
+        other.arrive_as_device("d2");
+        assert!(
+            presence.alone_for().is_none(),
+            "another device still counts"
+        );
+        drop(other);
+        drop(phone);
+    }
+
+    #[test]
+    fn a_revoked_device_is_remembered_for_the_hold_only() {
+        let presence = Presence::new();
+        presence.device_revoked("d1");
+        presence.device_revoked("d1");
+        {
+            let mut state = presence.0.lock().unwrap();
+            assert_eq!(state.revoked.len(), 1, "one entry per device");
+            // The revoke lies longer back than the hold.
+            let long_ago = Instant::now()
+                .checked_sub(REVOKED_HOLD + Duration::from_secs(1))
+                .expect("a clock this old");
+            state.revoked[0].1 = long_ago;
+        }
+        presence.device_revoked("d2");
+        let state = presence.0.lock().unwrap();
+        assert_eq!(
+            state
+                .revoked
+                .iter()
+                .map(|(d, _)| d.as_str())
+                .collect::<Vec<_>>(),
+            ["d2"],
+            "an entry past its hold goes"
+        );
     }
 
     #[tokio::test]
