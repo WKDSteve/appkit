@@ -719,13 +719,16 @@ def hold_back_version(appkit_lock: str, name: str, young: str) -> str | None:
     return versions[0] if len(versions) == 1 else None
 
 
-def check_lock_age(app: Path, min_days: int) -> list[tuple[str, str]] | None:
+def check_lock_age(app: Path, min_days: int, lock: Path | None = None) -> list[tuple[str, str]] | None:
     """The crates of the app's lock that are too young, by the app's own check; None when the app has no such check.
-    Raises when the check itself fails (crates.io not reachable: exit 2)."""
+    `lock` is the lock file to check when it is not the one at the root of the app (streamtap's desktop/Cargo.lock,
+    as its CI passes it). Raises when the check itself fails (crates.io not reachable: exit 2)."""
     script = Path("tools") / "check-lock-age.py"
     if not (app / script).is_file():
         return None
     cmd = [sys.executable, str(script), "--min-days", str(min_days)]
+    if lock is not None and lock.resolve() != (app / "Cargo.lock").resolve():
+        cmd += ["--lock", Path(os.path.relpath(lock, app)).as_posix()]
     print(f"    $ {' '.join(cmd)}   (in {app.name})")
     res = subprocess.run(cmd, cwd=app, capture_output=True, text=True, encoding="utf-8", errors="replace")
     young = young_crates(res.stdout)
@@ -737,21 +740,23 @@ def check_lock_age(app: Path, min_days: int) -> list[tuple[str, str]] | None:
     raise RuntimeError("the lock-age check failed:\n      " + "\n      ".join(output.splitlines()[-12:]))
 
 
-def settle_lock_age(app: Path, min_days: int, hold_back: bool, appkit_lock: Path) -> None:
+def settle_lock_age(app: Path, min_days: int, hold_back: bool, appkit_lock: Path, lock: Path | None = None) -> None:
     """Raise when the bump left a crate in the lock that is younger than the app's CI takes; with hold_back, first
-    put each such crate back to the version of appkit's lock, then check again."""
-    young = check_lock_age(app, min_days)
+    put each such crate back to the version of appkit's lock, then check again. `lock` as in check_lock_age; a held
+    back crate is moved in the workspace of that lock."""
+    young = check_lock_age(app, min_days, lock)
     if not young:
         return
     if hold_back:
-        lock = read_exact(appkit_lock) if appkit_lock.is_file() else ""
+        known = read_exact(appkit_lock) if appkit_lock.is_file() else ""
+        workspace = lock.parent if lock is not None else app
         for name, version in young:
-            target = hold_back_version(lock, name, version)
+            target = hold_back_version(known, name, version)
             if target is None:
                 continue
-            run(["cargo", "update", "-p", f"{name}@{version}", "--precise", target], app)
+            run(["cargo", "update", "-p", f"{name}@{version}", "--precise", target], workspace)
             print(f"   held back: {name} {version} -> {target} (the version of appkit's Cargo.lock)")
-        young = check_lock_age(app, min_days) or []
+        young = check_lock_age(app, min_days, lock) or []
         if not young:
             return
     names = ", ".join(f"{n} {v}" for n, v in young)
@@ -866,8 +871,10 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             if crates and not args.no_lock:
                 check_nested_pins(tree, changes)
             if (crates or locks) and not args.no_lock:
-                settle_lock_age(tree, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
-                                Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
+                # A workflows app checks the lock of each workspace it moved (streamtap: desktop/Cargo.lock).
+                for lock in [None] if crates else locks:
+                    settle_lock_age(tree, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
+                                    Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")), lock)
             drift = settle_lock_drift(before, tree, getattr(args, "allow_lock_drift", False))
         except RuntimeError as err:
             print(f"   FAILED: {err}\n   (nothing committed; the worktree is removed)")
@@ -959,8 +966,9 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         if crates and not args.no_lock:
             check_nested_pins(app, changes)
         if (crates or locks) and not args.no_lock:
-            settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
-                            Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")))
+            for lock in [None] if crates else locks:
+                settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
+                                Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")), lock)
         drift = settle_lock_drift(before, app, getattr(args, "allow_lock_drift", False))
     except RuntimeError as err:
         print(f"   FAILED: {err}\n   (files are edited, not committed: git -C {app} diff / git checkout -- . to undo)")

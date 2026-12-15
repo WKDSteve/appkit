@@ -1042,6 +1042,31 @@ class LockAgeTest(unittest.TestCase):
         self.assertEqual(bump.check_lock_age(self.app, 7), [("ctutils", "0.4.8")])
         self.assertEqual(bump.check_lock_age(self.app, 7), [])
 
+    def test_the_lock_of_a_workspace_below_the_app_is_handed_to_its_check(self) -> None:
+        # streamtap keeps its lock in desktop/ and its CI passes it; the check run from the root found no Cargo.lock.
+        (self.app / "tools" / "check-lock-age.py").write_text(
+            "import pathlib, sys\n"
+            "pathlib.Path(__file__).with_name('argv.txt').write_text(' '.join(sys.argv[1:]))\n"
+            "print('3 checked')\n",
+            encoding="utf-8",
+        )
+        desktop = self.app / "desktop"
+        desktop.mkdir()
+        self.assertEqual(bump.check_lock_age(self.app, 7, desktop / "Cargo.lock"), [])
+        argv = (self.app / "tools" / "argv.txt").read_text(encoding="utf-8")
+        self.assertEqual(argv, "--min-days 7 --lock desktop/Cargo.lock")
+        # the lock at the root needs no word: the check reads it by default
+        self.assertEqual(bump.check_lock_age(self.app, 7, self.app / "Cargo.lock"), [])
+        self.assertEqual((self.app / "tools" / "argv.txt").read_text(encoding="utf-8"), "--min-days 7")
+
+    def test_hold_back_moves_the_crate_in_the_workspace_of_the_lock(self) -> None:
+        give_check(self.app, YOUNG_OUT, CLEAN_OUT)
+        desktop = self.app / "desktop"
+        desktop.mkdir()
+        with mock.patch.object(bump, "run") as run:
+            bump.settle_lock_age(self.app, 7, True, self.lock, desktop / "Cargo.lock")
+        run.assert_called_once_with(["cargo", "update", "-p", "ctutils@0.4.8", "--precise", "0.4.6"], desktop)
+
     def test_a_check_that_cannot_ask_crates_io_is_an_error_not_a_pass(self) -> None:
         give_check(self.app, "2\ncannot check ctutils 0.4.8: timed out")
         with self.assertRaisesRegex(RuntimeError, "timed out"):
