@@ -348,6 +348,16 @@ export function installTooltips(
     place(el);
   }
 
+  // Where the mouse was last seen moving. Something that appears under a resting pointer (a dialog a click opened, a
+  // list that grew) gets a mouseover from the browser at that very spot, with no move of the mouse: that is no hover,
+  // and its popup would take the first Escape away from the dialog. Such an element waits for a real move over it.
+  // Only a mousemove tells the spot (it comes right after the mouseover of a real move). Before the first one the spot
+  // is unknown: a mouseover then counts as a move, as before.
+  let lastX: number | undefined;
+  let lastY: number | undefined;
+  let waiting: HTMLElement | null = null;
+  const movedTo = (e: MouseEvent): boolean => lastX === undefined || e.clientX !== lastX || e.clientY !== lastY;
+
   const onOver = (e: Event): void => {
     if (pinned) return;
     if (e.target instanceof win.Node && tip.contains(e.target)) {
@@ -355,6 +365,31 @@ export function installTooltips(
       return;
     }
     const el = hintOf(e.target);
+    waiting = null;
+    if (el && el !== current && !movedTo(e as MouseEvent)) {
+      // The pointer did not move: the popup of the element it was on goes (it no longer is on it), the new one waits.
+      cancelShow();
+      if (current && !tip.hidden && !(viaFocus && keyboard)) hide();
+      waiting = el;
+      return;
+    }
+    overHint(el);
+  };
+  const onMove = (e: MouseEvent): void => {
+    // The browser also sends a mousemove at the same spot after the layout changed: that is no move either.
+    if (!movedTo(e)) return;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (pinned || waiting === null) return;
+    const el = hintOf(e.target);
+    if (el !== waiting) {
+      waiting = null;
+      return;
+    }
+    waiting = null;
+    overHint(el);
+  };
+  function overHint(el: HTMLElement | null): void {
     if (!el) {
       cancelShow();
       // A popup the focus opened stays while the focus does (WCAG 1.4.13): a pointer that rests where a dialog moved to
@@ -368,9 +403,10 @@ export function installTooltips(
     if (current && !tip.hidden) hide();
     cancelShow();
     showTimer = win.setTimeout(() => show(el, false), hintDelay(el.dataset.hintDelay));
-  };
+  }
   const onOut = (e: Event): void => {
     if (pinned) return;
+    if (waiting && hintOf(e.target) === waiting) waiting = null;
     cancelShow();
     if (!tip.hidden && !(viaFocus && keyboard) && (hintOf(e.target) || (e.target instanceof win.Node && tip.contains(e.target)))) {
       scheduleHide();
@@ -495,6 +531,7 @@ export function installTooltips(
   };
 
   doc.addEventListener('mouseover', onOver);
+  doc.addEventListener('mousemove', onMove);
   doc.addEventListener('mouseout', onOut);
   doc.addEventListener('mousedown', onDown, true);
   doc.addEventListener('mouseup', onUp, true);
@@ -511,6 +548,7 @@ export function installTooltips(
     watchers.delete(onChange);
     doc.removeEventListener('click', onClick);
     doc.removeEventListener('mouseover', onOver);
+    doc.removeEventListener('mousemove', onMove);
     doc.removeEventListener('mouseout', onOut);
     doc.removeEventListener('mousedown', onDown, true);
     doc.removeEventListener('mouseup', onUp, true);

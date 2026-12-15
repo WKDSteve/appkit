@@ -273,3 +273,54 @@ describe('the popup of a field one types into', () => {
     expect(tip.textContent).toBe('Keep it.');
   });
 });
+
+describe('the popup of an element that appears under a resting pointer', () => {
+  const at = (el: Element, type: string, x: number, y: number) =>
+    el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+
+  it('waits for a real move of the pointer, not for the mouseover the new layout sends', () => {
+    const { a, tip } = page();
+    // The pointer rests at (10, 10), then a dialog opens under it: the browser sends a mouseover there, no move.
+    at(document.body, 'mousemove', 10, 10);
+    at(a, 'mouseover', 10, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    expect(tip.hidden).toBe(true);
+    // A mousemove at the same spot (the browser sends one after a layout change) is no move either.
+    at(a, 'mousemove', 10, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    expect(tip.hidden).toBe(true);
+    // The person moves the mouse over it: now it is a hover.
+    at(a, 'mousemove', 12, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe('First');
+  });
+
+  it('lets Escape reach the dialog: no popup is open to take it', () => {
+    const { a, tip } = page();
+    at(document.body, 'mousemove', 10, 10);
+    at(a, 'mouseover', 10, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('forgets the waiting element when the pointer moves off it first', () => {
+    const { a, b, tip } = page();
+    at(document.body, 'mousemove', 10, 10);
+    at(a, 'mouseover', 10, 10);
+    at(b, 'mousemove', 40, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('still shows on a mouseover that comes with a move, as before', () => {
+    const { a, tip } = page();
+    at(document.body, 'mousemove', 5, 5);
+    at(a, 'mouseover', 10, 10);
+    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
+    expect(tip.hidden).toBe(false);
+  });
+});
