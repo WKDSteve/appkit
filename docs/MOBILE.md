@@ -4,13 +4,14 @@ Each app family (testing, tasks, ...) has a phone app of its own. What they all 
 the PC is here, once: the way to the data, pairing, the rights of a device, the data classes and push. The rules are
 the ruleset `mobile` of the maintainer's rules (`MOB-*`, `MSEC-*`, `AND-*`); this page says how the kit meets them.
 
-## The three ways to the data
+## The ways to the data
 
 | Way | What it is | Read | Create, change | Trigger | Push | Offline |
 |---|---|---|---|---|---|---|
 | Tailscale Serve | `https://<pc>.<tailnet>.ts.net`; `tailscale serve` forwards it to the loopback port of the hub | yes | yes | with a confirmation on the phone | yes | the kept copy |
 | SSH tunnel | an SSH client on the phone forwards `127.0.0.1:<port>` to the same port on the PC | yes | yes | with a confirmation on the phone | no (the tunnel is down when the app is) | the kept copy |
 | Vault on the phone | a folder cloned with Git on the phone (an export of the app), read by the app | yes | no | no | no | always |
+| Folder or repo on the phone (planned) | a folder chosen on the phone, or a GitHub repository the app loads itself, kept in the app's own storage; the app commits and pushes it over the GitHub API | yes, released areas only | yes, through the app's engine | no | no | always |
 
 - The hub stays on loopback in every way: no LAN address, no port forward on the router, no Funnel.
 - Tailscale Serve gives a real certificate for the tailnet name, so the phone speaks HTTPS. The name is in public
@@ -22,6 +23,13 @@ the ruleset `mobile` of the maintainer's rules (`MOB-*`, `MSEC-*`, `AND-*`); thi
   hub's own port on both ends: the guard takes `127.0.0.1:<its port>` as the host.
 - A cloned vault is read only. The hub is not involved, so the data classes are the clone's: a vault (or an export)
   with private parts is never cloned onto a phone, and the app refuses one that says it holds any.
+- Folder or repo on the phone is planned (tasks-vault plan `mobile/vault-ordner-am-handy-mit-git`, report
+  `mobile/ROADMAP/reports/2026-12-15_vault-ordner-am-handy-mit-git.md`): `appkit-web/github` (the transport over
+  `api.github.com`, the only GitHub host that sends CORS headers), `appkit-web/working-copy` (the copy in the Origin
+  Private File System, its changes, a pull that never overwrites) and a panel in `appkit-ui`. The phone writes its own
+  repository there (`createCommitOnBranch` with the head it read, so only a fast-forward, signed by GitHub); that is no
+  trigger, the hub pushes nothing for the phone (`MOB-03`). The token is a fine-grained one for that repository only,
+  at most 90 days, in IndexedDB encrypted with a non-extractable key (`MSEC-01`).
 
 ## Behind one interface
 
@@ -63,6 +71,10 @@ The hub cuts, never the phone:
 - A vault cloned on the phone has no hub in front of it. The phone reads only an export the engine wrote in its export
   form (the data classes asked, private and unclassified left out); a raw vault, or an export that does not say its
   classes were asked, is refused. Never clone a vault with private parts onto a phone.
+- The planned way "folder or repo on the phone" takes a raw vault, but releases before it loads: an area not released
+  `public`/`internal` (by the paired hub, else an `areas.json`, else one by one in the app) is never fetched or
+  written to the phone, not only hidden; without a release nothing is loaded. A repository that is private as a whole
+  (a company vault) is refused (`MOB-06`).
 
 ## Rights of a device
 
