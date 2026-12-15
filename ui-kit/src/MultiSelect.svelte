@@ -1,7 +1,7 @@
 <script lang="ts">
   // A choice of any number of values. The name of the choice is the label of
   // the button, never one of the options.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { tooltip } from './tooltip';
 
   export interface Option {
@@ -154,6 +154,51 @@
   const boxes = (): HTMLInputElement[] =>
     root ? [...root.querySelectorAll<HTMLInputElement>('.popup input[type="checkbox"]')] : [];
 
+  // An app may offer an option only while it is chosen (a plan that is gone, kept so it can be unticked): unticked, it
+  // leaves the list, and the box that had the focus with it. The browser drops the focus on the body; the focus goes to
+  // the box that now stands in its place (or the one before it, the search, the button) instead. The place of the
+  // focused box is read before the list changes in the DOM, the focus is moved after.
+  let focusedAt = -1;
+  $effect.pre(() => {
+    void shownOptions;
+    focusedAt = untrack(() => boxes().indexOf(document.activeElement as HTMLInputElement));
+  });
+  $effect(() => {
+    void shownOptions;
+    untrack(() => {
+      const at = focusedAt;
+      focusedAt = -1;
+      if (!open || at < 0) return;
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      const list = boxes();
+      const next =
+        list[Math.min(at, list.length - 1)] ??
+        root?.querySelector<HTMLInputElement>('.popup input[type="search"]') ??
+        button;
+      next?.focus();
+    });
+  });
+
+  // Focus that leaves the choice (Tab) closes the popup: it must not stay open behind the next control. A focusout
+  // without a target (Chrome sends one to a focused box that leaves the DOM) is judged only once the list is drawn
+  // anew and the focus moved on (see above): a focus that is back inside the choice keeps the popup open.
+  function onFocusOut(e: FocusEvent): void {
+    const to = e.relatedTarget;
+    // The window lost the focus (another window, Alt+Tab): the choice is still where the person left it.
+    if (to === null && !document.hasFocus()) return;
+    if (!open || !root) return;
+    if (to instanceof Node && root.contains(to)) return;
+    if (to !== null) {
+      close(false);
+      return;
+    }
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (open && root && !(active instanceof Node && root.contains(active))) close(false);
+    }, 0);
+  }
+
   function onKey(event: KeyboardEvent): void {
     if (event.key === 'Escape' && open) {
       // The page's own Escape (leave the selection) must not also fire, nor the dialog's own (it would close).
@@ -188,17 +233,12 @@
 
 <svelte:window onclick={onWindowClick} />
 
-<!-- Focus that leaves the choice (Tab) closes the popup: it must not stay open behind the next control. -->
+<!-- Focus that leaves the choice (Tab) closes the popup (see onFocusOut). -->
 <div
   class="multi"
   bind:this={root}
   onkeydown={onKey}
-  onfocusout={(e) => {
-    const to = e.relatedTarget;
-    // The window lost the focus (another window, Alt+Tab): the choice is still where the person left it.
-    if (to === null && !document.hasFocus()) return;
-    if (open && root && !(to instanceof Node && root.contains(to))) close(false);
-  }}
+  onfocusout={onFocusOut}
   role="presentation"
 >
   <!-- The button and its x share one box: the x is placed against the button, not against the choice, which a grid or
