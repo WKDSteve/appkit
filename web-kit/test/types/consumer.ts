@@ -28,6 +28,21 @@ import {
   type TreeFile,
 } from '../../src/github.js';
 import {
+  META_FILE,
+  META_SCHEMA,
+  MAX_FILE_BYTES,
+  MAX_FILES,
+  WorkingCopyError,
+  askToPersist,
+  gitBlobSha,
+  workingCopy,
+  type CopyInfo,
+  type FileChange,
+  type Source,
+  type WorkingCopy,
+  type WorkingCopyErrorKind,
+} from '../../src/working-copy.js';
+import {
   assemble,
   checkPartIds,
   CSP_STRICT,
@@ -282,3 +297,29 @@ const ghRepo: Repo | undefined = undefined;
 const ghFile: TreeFile = { path: 'a', sha: 'a'.repeat(40), size: 1 };
 export const githubUse = [gh, template, ghCalls, ghKind, ghRepo, ghFile, splitRepo, validBranch, writablePath, bytesToBase64, base64ToBytes, API, TIMEOUT_MS, BLOB_BATCH, MAX_REPO_PAGES, COMPARE_LIMIT, MAX_TOKEN_NAME, TOKEN_DAYS] as const;
 
+
+// -- appkit-web/working-copy, the copy of a repository or folder in the page's private storage -------------------------
+
+declare const opfsRoot: import('../../src/folder.js').WritableDirHandle;
+const wc: WorkingCopy = workingCopy({ root: opfsRoot, keep: keepWork });
+const wcCalls: Array<Promise<unknown>> = [
+  wc.info().then((i: CopyInfo | null) => (i?.source.kind === 'github' ? i.source.repo : i?.source.name)),
+  wc.loadFromGitHub(gh, 'o/r', 'main', Date.now()),
+  wc.loadFromFolder(opfsRoot).then((r) => r.skipped.notKept),
+  wc.read('work/a.md'),
+  wc.write('work/a.md', 'x'),
+  wc.remove('work/a.md'),
+  wc.list(),
+  wc.status().then((s: FileChange[]) => s.map((c) => c.kind)),
+  wc.pull(gh).then((p) => p.conflicts),
+  wc.theirs('work/a.md'),
+  wc.resolve('work/a.md', 'mine'),
+  wc.commit(gh, { headline: 'h' }),
+  wc.exportTo(opfsRoot),
+  wc.forget(),
+  gitBlobSha(new Uint8Array()),
+  askToPersist(),
+];
+const wcKind = (e: unknown): WorkingCopyErrorKind | null => (e instanceof WorkingCopyError ? e.kind : null);
+const wcSource: Source = { kind: 'folder', name: 'vault' };
+export const workingCopyUse = [wc, wcCalls, wcKind, wcSource, META_SCHEMA, META_FILE, MAX_FILE_BYTES, MAX_FILES] as const;
