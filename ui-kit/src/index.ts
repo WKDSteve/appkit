@@ -120,6 +120,23 @@ export { hasPairing, MAX_VALUE, readRoute, routeHash, routeHref, type Route } fr
 export { ASK_MS, askForSession, shareSession, type AskOptions, type ChannelLike, type ShareOptions } from './handoff';
 export { takePairingCode, type HistoryLike, type LocationLike } from './pair';
 export {
+  problemStep,
+  repoPanelLabels,
+  repoProblem,
+  REVOKE_URL,
+  TOKEN_SOON_DAYS,
+  tokenDaysLeft,
+  type RepoActions,
+  type RepoChange,
+  type RepoChoice,
+  type RepoInfo,
+  type RepoNextStep,
+  type RepoPanelLabels,
+  type RepoProblem,
+  type RepoSource,
+  type RepoToken,
+} from './repo';
+export {
   backoffSeconds,
   IDLE_MS,
   MAX_BUFFER,
