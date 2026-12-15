@@ -135,6 +135,15 @@ describe('FileView', () => {
     expect(img.getAttribute('alt')).toBe('pic.png');
   });
 
+  it('an SVG only as the background of a role=img, never an <img> the browser offers to open on its own', () => {
+    const body = show(FileView, { name: 'dir/pic.svg', url: 'blob:http://localhost/9a8b', labels });
+    expect(body.querySelector('img')).toBeNull();
+    const picture = body.querySelector<HTMLElement>('[role="img"]')!;
+    expect(picture.getAttribute('aria-label')).toBe('pic.svg');
+    expect(picture.style.backgroundImage).toBe('url("blob:http://localhost/9a8b")');
+    expect(body.querySelector('[src], a[href^="blob:"]')).toBeNull();
+  });
+
   it('a picture with an unsafe URL is not drawn', () => {
     const body = show(FileView, { name: 'pic.svg', url: 'javascript:alert(1)', labels });
     expect(body.querySelector('img')).toBeNull();
@@ -201,6 +210,7 @@ describe('FileView', () => {
     ['json', { name: 'a.json', text: '{"k": [1, true]}\n' }],
     ['csv', { name: 'a.csv', text: 'x,y\n1,2\n' }],
     ['image', { name: 'a.png', url: '/a.png' }],
+    ['svg', { name: 'a.svg', url: 'blob:http://localhost/1' }],
     ['pdf', { name: 'a.pdf', url: '/a.pdf', onreveal: () => {} }],
     ['other', { name: 'a.zip', onreveal: () => {} }],
   ])('axe finds nothing: %s', async (_kind, props) => {

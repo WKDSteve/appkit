@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A file shown by its kind (`fileKind` of its name): a picture as `<img>`, markdown through the app's reader (the
+  // A file shown by its kind (`fileKind` of its name): a picture as `<img>` (an SVG only as a background), markdown through the app's reader (the
   // `markdown` snippet; without it as plain text), CSV and TSV as a table, other text coloured by `CodeView`, PDF and
   // HTML only as a link into a new tab (never inside the page: they could run script or ask for more than the page
   // may), and the rest as its name with "show in folder" when the app can do that. The module reads no file: the app
@@ -10,6 +10,7 @@
   import type { Snippet } from 'svelte';
   import CodeView from './CodeView.svelte';
   import CsvTable from './CsvTable.svelte';
+  import Picture from './Picture.svelte';
   import { fileKind, MAX_PREVIEW_TEXT, safeFileUrl, type FileViewLabels } from './files';
   import { fill } from './i18n';
   import { tooltip } from './tooltip';
@@ -53,7 +54,9 @@
 <div class="file-view" data-kind={kind.kind}>
   {#if kind.kind === 'image'}
     {#if href}
-      <img class="file-image" src={href} alt={base} />
+      <!-- An SVG only as a background: an <img> the browser offers to open on its own, and an SVG opened there runs
+           its scripts in the page's origin (Picture.svelte). -->
+      <Picture src={href} alt={base} background={kind.ext === 'svg'} cls="file-image" />
     {:else}
       <p class="file-note">{labels.noPreview}</p>
     {/if}
@@ -102,11 +105,11 @@
 </div>
 
 <style>
-  .file-image {
+  .file-view :global(.file-image) {
     display: block;
     max-width: 100%;
     height: auto;
-    background: var(--surface-2);
+    background-color: var(--surface-2);
     border-radius: var(--radius);
   }
   .file-note {

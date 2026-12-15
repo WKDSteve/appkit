@@ -3,6 +3,7 @@
   import type { ImageSource, Inline, RefInline } from './markdown';
   import { markHidden } from './text';
   import Inlines from './Inlines.svelte';
+  import Picture from './Picture.svelte';
 
   // `images` is the app's way to the files of `assets/`: without it every image stays its description. `inLink`:
   // an image inside a link is not a button of its own (a button inside a link is no valid element). `onref`: what a
@@ -75,10 +76,10 @@
       {:else if images.open && !inLink}
         {@const open = images.open}
         <button type="button" class="img-open" title={alt} onclick={() => open(src, url, alt)}
-          ><img class="md-img" src={url} {alt} decoding="async" /></button
+          ><Picture src={url} {alt} background={images.background?.(url) ?? false} cls="md-img" decoding="async" /></button
         >
       {:else}
-        <img class="md-img" src={url} {alt} decoding="async" />
+        <Picture src={url} {alt} background={images.background?.(url) ?? false} cls="md-img" decoding="async" />
       {/if}
     {:else}
       <span class="alt">{markHidden(item.alt)}</span>
@@ -104,7 +105,7 @@
   .missing {
     font-style: italic;
   }
-  .md-img {
+  :global(.picture.md-img) {
     display: inline-block;
     max-width: 100%;
     max-height: 24rem;

@@ -152,7 +152,7 @@ describe('Blocks with images', () => {
 
   it('draws an <img> with the address the app gives, and its description as alt', () => {
     const body = html('![Lua syntax](assets/lua.svg)', source({ 'assets/lua.svg': blob }));
-    expect(body).toContain(`<img class="md-img`);
+    expect(body).toContain(`<img class="picture md-img`);
     expect(body).toContain(`src="${blob}"`);
     expect(body).toContain('alt="Lua syntax"');
     expect(body).not.toContain('<svg');
@@ -182,6 +182,29 @@ describe('Blocks with images', () => {
       expect(body, url).not.toContain('<img');
       expect(body, url).toContain('Image missing');
     }
+  });
+
+  it('draws a picture the app names a background (an SVG) as the background of a role=img, never as <img>', () => {
+    const background = (map: Record<string, string>, open?: ImageSource['open']): ImageSource => ({
+      ...source(map, open),
+      background: (url) => url === blob,
+    });
+    for (const body of [
+      html('![Lua syntax](assets/lua.svg)', background({ 'assets/lua.svg': blob })),
+      html('![Lua syntax](assets/lua.svg)', background({ 'assets/lua.svg': blob }, () => undefined)),
+      html('[![Lua syntax](assets/lua.svg)](https://example.org)', background({ 'assets/lua.svg': blob })),
+    ]) {
+      expect(body).not.toContain('<img');
+      expect(body).toContain('role="img"');
+      expect(body).toContain('aria-label="Lua syntax"');
+      expect(body).toContain(`background-image: url(&quot;${blob}&quot;)`);
+      expect(body).not.toContain(`src="${blob}"`);
+    }
+    // Another address of the same text stays an <img> (a raster picture).
+    const png = 'blob:http://localhost/2a3b';
+    const mixed = html('![A](assets/lua.svg) ![B](assets/b.png)', background({ 'assets/lua.svg': blob, 'assets/b.png': png }));
+    expect(mixed).toContain(`src="${png}"`);
+    expect(mixed).not.toContain(`src="${blob}"`);
   });
 
   it('makes the image a button to see it larger when the app can, but not inside a link', () => {

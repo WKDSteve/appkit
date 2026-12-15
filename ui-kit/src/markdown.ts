@@ -95,6 +95,12 @@ export interface ImageSource {
   url(src: string): string | null | undefined;
   missing: string;
   open?(src: string, url: string, alt: string): void;
+  /**
+   * Whether the picture at this address is drawn only as a background (`Picture.svelte`): an SVG, or bytes of no raster
+   * kind the app knows. An `<img>` the browser offers to open on its own, and an SVG opened there runs its scripts in
+   * the origin of the app. Without it every picture is an `<img>`.
+   */
+  background?(url: string): boolean;
 }
 
 // Kept here for the apps that import it from this module; the function lives in `image-url.ts`, which does not load
