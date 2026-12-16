@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { emojiData, emojiPickerLabels, loadEmojis, packEmojis, searchEmojis, unpackEmojis, type EmojiEntry } from './emoji';
 import { packedText } from '../tools/emoji-data.mjs';
 import deFile from './emoji-data/de.json?raw';
+import noticesFile from '../THIRD_PARTY_NOTICES.md?raw';
+import packageFile from '../package.json?raw';
 import enFile from './emoji-data/en.json?raw';
 import { kitTexts, lookup } from './i18n';
 
@@ -125,5 +127,16 @@ describe('emojiPickerLabels', () => {
       const labels = emojiPickerLabels((key) => lookup(kitTexts[lang], key));
       for (const [name, text] of Object.entries(labels)) expect(text, `${lang} ${name}`).not.toMatch(/^kit\./);
     }
+  });
+});
+
+describe('the notices of the emoji data', () => {
+  it('name the version of emojibase-data the files are packed from, with both licenses', () => {
+    const pkg = JSON.parse(packageFile) as { devDependencies: Record<string, string>; files: string[] };
+    const notices = noticesFile;
+    expect(notices).toContain(`emojibase-data](https://emojibase.dev) ${pkg.devDependencies['emojibase-data']},`);
+    expect(notices).toContain('Copyright (c) 2017-2019 Miles Johnson');
+    expect(notices).toContain('UNICODE LICENSE V3');
+    expect(pkg.files).toContain('THIRD_PARTY_NOTICES.md');
   });
 });

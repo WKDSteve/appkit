@@ -58,7 +58,8 @@
   },
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "browserslist": [
     "baseline widely available"
