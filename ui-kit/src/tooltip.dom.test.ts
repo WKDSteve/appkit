@@ -41,16 +41,24 @@ describe('the popup of the keyboard focus', () => {
     expect(tip.hidden).toBe(true);
   });
 
-  it('given back after a click of the mouse goes with the pointer', () => {
+  it('given back after a click of the mouse shows no popup; the pointer resting on it and Tab still do', () => {
     const { a, b, tip, fire } = page();
     fire(b, 'mousedown');
     fire(b, 'mouseup');
-    // A dialog closed by that click gives the focus back: no press is under way any more.
+    // A dialog closed by that click gives the focus back: no focus of the person, so no popup over the page.
     a.focus();
+    expect(tip.hidden).toBe(true);
+    fire(a, 'mouseover');
+    vi.advanceTimersByTime(SHOW_DELAY_MS);
     expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe('First');
     fire(document.body, 'mouseover');
     vi.advanceTimersByTime(HIDE_DELAY_MS + 1);
     expect(tip.hidden).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    b.focus();
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe('Second');
   });
 
   it('of the pointer goes when the pointer leaves, as before', () => {
@@ -86,9 +94,61 @@ describe('the popup and the press of the mouse', () => {
     fire(a, 'mousedown');
     fire(a, 'mouseup');
     a.blur();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     b.focus();
     expect(tip.hidden).toBe(false);
     expect(tip.textContent).toBe('Second');
+  });
+});
+
+// The meeting page of tasks-desktop: a click opens a dialog, which puts the focus on its first control (the move handle
+// of a float, with a hint). That focus showed the popup at once, the mouseover of the resting pointer took it away only
+// after HIDE_DELAY_MS, and an Escape in between closed the popup instead of the dialog (7 of 10 runs of its e2e test).
+describe('the popup of the first control of a dialog the page opens', () => {
+  function dialogPage() {
+    document.body.innerHTML =
+      '<button id="open" data-hint="Open">Open</button><dialog id="d" open><button id="move" data-hint="Move">M</button></dialog>';
+    uninstall = installTooltips(document, window, { regionLabel: () => 'Hints' });
+    const open = document.getElementById('open') as HTMLButtonElement;
+    const move = document.getElementById('move') as HTMLButtonElement;
+    const tip = document.getElementById(TIP_ID) as HTMLElement;
+    const escape = () => {
+      const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      move.dispatchEvent(e);
+      return e;
+    };
+    return { open, move, tip, escape };
+  }
+  const mouse = (el: Element, type: string) => el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+
+  it('opened by a click of the mouse: no popup, and the first Escape reaches the dialog', () => {
+    const { open, move, tip, escape } = dialogPage();
+    mouse(open, 'mousedown');
+    open.focus();
+    mouse(open, 'mouseup');
+    // the click opens the dialog, which focuses its first control
+    move.focus();
+    expect(document.activeElement).toBe(move);
+    expect(tip.hidden).toBe(true);
+    expect(escape().defaultPrevented).toBe(false);
+  });
+
+  it('opened by a key: the hint shows for the keyboard, and Escape closes the popup first', () => {
+    const { open, move, tip, escape } = dialogPage();
+    open.focus();
+    open.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    move.focus();
+    expect(document.activeElement).toBe(move);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe('Move');
+    expect(escape().defaultPrevented).toBe(true);
+    expect(tip.hidden).toBe(true);
+  });
+
+  it('before any press or key (a dialog open from the start) the focus shows the popup as before', () => {
+    const { move, tip } = dialogPage();
+    move.focus();
+    expect(tip.hidden).toBe(false);
   });
 });
 

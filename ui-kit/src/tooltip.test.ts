@@ -313,7 +313,8 @@ describe('the popup in a page', () => {
     p.fire('focusin', b);
     expect(p.host.hidden).toBe(true);
     p.fire('mouseup', b);
-    // Once the button is up the focus of the keyboard shows at once.
+    // Once the button is up the focus of the keyboard (Tab) shows at once.
+    p.fire('keydown', b, { key: 'Tab' });
     p.fire('focusout', b);
     p.fire('focusin', a);
     expect(p.host.hidden).toBe(false);
