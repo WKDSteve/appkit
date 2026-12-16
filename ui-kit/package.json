@@ -77,15 +77,15 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
-    "emojibase-data": "18.0.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "axe-core": "4.11.4",
+    "emojibase-data": "18.0.0",
     "jsdom": "^30.1.2",
     "modern-web-guidance": "1.0.0",
     "svelte": "^5.57.1",
     "svelte-check": "^4.7.6",
     "typescript": "^6.0.3",
-    "vite": "^8.3.2",
+    "vite": "^8.3.8",
     "vitest": "^5.0.3"
   }
 }
