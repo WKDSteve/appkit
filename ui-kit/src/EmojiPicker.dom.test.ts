@@ -69,7 +69,7 @@ describe('EmojiPicker', () => {
     expect(select.selectedOptions[0]?.textContent).toMatch(/smileys/i);
     expect(buttons().length).toBeGreaterThan(50);
     expect(buttons()[0]?.getAttribute('aria-label')).toBe('grinning face');
-    expect(state()).toBe(`${buttons().length} emojis`);
+    expect(state()).toBe(`Shown: ${buttons().length}`);
     // one tab stop in the list
     expect(buttons().filter((b) => b.tabIndex === 0)).toHaveLength(1);
   });
