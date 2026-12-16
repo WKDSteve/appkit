@@ -1,6 +1,6 @@
 // The emojis of the picker (`EmojiPicker.svelte`): their names and keywords in the language of the page, by group, from
-// emojibase-data (MIT, Miles Johnson; the data of Unicode CLDR). Loaded with `import()` when the picker opens, never
-// from the network at run time and never in the start of a page: the data of one language is about 570 kB.
+// emojibase-data (MIT, Miles Johnson; the data of Unicode CLDR), packed into `src/emoji-data/`. Loaded with `import()`
+// when the picker opens, never from the network at run time and never in the start of a page (about 180 kB a language).
 
 /** One emoji as the picker offers it. */
 export interface EmojiEntry {
@@ -106,17 +106,48 @@ export function emojiData(compact: unknown, messages: unknown): EmojiData {
   return { emojis: emojis.map((e) => e.entry), groups };
 }
 
+/**
+ * The emojis of one language as the kit keeps them (`src/emoji-data/<lang>.json`, written by `tools/emoji-data.mjs`
+ * from emojibase-data): the groups, and each emoji as `[emoji, label, tags, group]`. A third of the data of emojibase,
+ * which also carries the skin tones, the order and the code points: a page that bundles everything (the web variant
+ * of an app) takes it whole.
+ */
+export interface PackedEmojis {
+  groups: EmojiGroup[];
+  emojis: [string, string, string[], number][];
+}
+
+export function packEmojis(data: EmojiData): PackedEmojis {
+  return { groups: [...data.groups], emojis: data.emojis.map((e) => [e.emoji, e.label, [...e.tags], e.group]) };
+}
+
+/** The emojis of a packed file; anything that is not as described is left out. */
+export function unpackEmojis(packed: unknown): EmojiData {
+  const { groups, emojis } = (packed ?? {}) as { groups?: unknown; emojis?: unknown };
+  const entries: EmojiEntry[] = [];
+  for (const raw of Array.isArray(emojis) ? (emojis as unknown[]) : []) {
+    if (!Array.isArray(raw)) continue;
+    const [emoji, label, tags, group] = raw as unknown[];
+    if (typeof emoji !== 'string' || typeof label !== 'string' || typeof group !== 'number' || !Array.isArray(tags)) continue;
+    entries.push({ emoji, label, tags: tags.filter((w): w is string => typeof w === 'string'), group });
+  }
+  const named: EmojiGroup[] = [];
+  for (const raw of Array.isArray(groups) ? (groups as unknown[]) : []) {
+    const { group, name } = (raw ?? {}) as { group?: unknown; name?: unknown };
+    if (typeof group === 'number' && typeof name === 'string') named.push({ group, name });
+  }
+  return { emojis: entries, groups: named };
+}
+
 const loaded = new Map<EmojiLang, Promise<EmojiData>>();
 
 /** The emojis in `lang`, loaded once per page. A failed load is tried again next time. */
 export function loadEmojis(lang: EmojiLang): Promise<EmojiData> {
   let data = loaded.get(lang);
   if (!data) {
-    data = (
-      lang === 'de'
-        ? Promise.all([import('emojibase-data/de/compact.json'), import('emojibase-data/de/messages.json')])
-        : Promise.all([import('emojibase-data/en/compact.json'), import('emojibase-data/en/messages.json')])
-    ).then(([list, messages]) => emojiData(list.default as unknown, messages.default as unknown));
+    data = (lang === 'de' ? import('./emoji-data/de.json') : import('./emoji-data/en.json')).then((file) =>
+      unpackEmojis(file.default as unknown),
+    );
     data.catch(() => loaded.delete(lang));
     loaded.set(lang, data);
   }

@@ -1,6 +1,9 @@
 // The data of the emoji picker: what is taken from emojibase, in which order, and what a search finds.
 import { describe, expect, it } from 'vitest';
-import { emojiData, emojiPickerLabels, loadEmojis, searchEmojis, type EmojiEntry } from './emoji';
+import { emojiData, emojiPickerLabels, loadEmojis, packEmojis, searchEmojis, unpackEmojis, type EmojiEntry } from './emoji';
+import { packedText } from '../tools/emoji-data.mjs';
+import deFile from './emoji-data/de.json?raw';
+import enFile from './emoji-data/en.json?raw';
 import { kitTexts, lookup } from './i18n';
 
 const entry = (emoji: string, label: string, tags: string[] = [], group = 0): EmojiEntry => ({ emoji, label, tags, group });
@@ -35,6 +38,30 @@ describe('emojiData', () => {
 
   it('gives nothing for data that are not a list', () => {
     expect(emojiData({}, null)).toEqual({ emojis: [], groups: [] });
+  });
+});
+
+describe('the packed data', () => {
+  it('are what tools/emoji-data.mjs makes of emojibase-data (run it after raising emojibase-data)', () => {
+    for (const [lang, file] of [['en', enFile], ['de', deFile]] as const) {
+      expect(file === packedText(lang), `src/emoji-data/${lang}.json is stale`).toBe(true);
+    }
+  });
+
+  it('unpack to what was packed, and leave out what is not an emoji', () => {
+    const data = { emojis: [entry('🚀', 'rocket', ['space'], 5)], groups: [{ group: 5, name: 'travel' }] };
+    expect(unpackEmojis(JSON.parse(JSON.stringify(packEmojis(data))))).toEqual(data);
+    expect(unpackEmojis({ emojis: [['🚀', 'rocket', 'space', 5], 'x', ['😀', 'grin', [1, 'face'], 0]], groups: [{ group: '1' }] })).toEqual({
+      emojis: [entry('😀', 'grin', ['face'], 0)],
+      groups: [],
+    });
+    expect(unpackEmojis(null)).toEqual({ emojis: [], groups: [] });
+  });
+
+  it('keep the joiner of an emoji (written as an escape in the file)', async () => {
+    const en = await loadEmojis('en');
+    expect(en.emojis.find((e) => e.label === 'face in clouds')?.emoji).toBe('\u{1F636}\u200D\u{1F32B}\uFE0F');
+    expect(en.emojis.find((e) => e.label === 'flag: England')?.emoji.length).toBe(14);
   });
 });
 

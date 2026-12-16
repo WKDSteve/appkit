@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      emojibase-data:
-        specifier: 18.0.0
-        version: 18.0.0(emojibase@18.0.0)
       markdown-it:
         specifier: ^15.0.3
         version: 15.0.3
@@ -24,6 +21,9 @@ importers:
       axe-core:
         specifier: 4.11.4
         version: 4.11.4
+      emojibase-data:
+        specifier: 18.0.0
+        version: 18.0.0(emojibase@18.0.0)
       jsdom:
         specifier: ^30.1.2
         version: 30.1.2
