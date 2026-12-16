@@ -223,8 +223,8 @@ export function installTooltips(
   let keyboard = false;
   // The button of the mouse is down: the focus that comes with it is the press, not the keyboard.
   let pressing = false;
-  // The last hand on the machine was the mouse (a press since the last key): the focus a dialog the click opened puts on
-  // its first control is no focus of the person. Unlike `keyboard` it starts false: before any press or key a dialog
+  // The last hand on the machine was the mouse (a press since the last key): the first focus a dialog gets then is no
+  // focus of the person, mostly the one a dialog the click opened puts on its first control. Unlike `keyboard` it starts false: before any press or key a dialog
   // open from the start shows the popup of its first control as before.
   let mouseLast = false;
   // The open dialogs that had a focus since they opened: the next focus into one of them is not the one its opening
@@ -479,11 +479,15 @@ export function installTooltips(
     // A field the page focused (autofocus, a dialog's first field) is described only: the popup would cover the dialog,
     // and the first Escape would close the popup instead of the dialog. Tab or the pointer shows it.
     if (field && !tabbed) return;
-    // The first control of a dialog a click of the mouse opened shows no popup either: it would open over the dialog (the
-    // move handle of a float), and an Escape before the pointer took it away closed the popup instead of the dialog.
-    // Only that focus, the first one a dialog gets after it opened; a focus the page moves anywhere else after a click,
-    // in that dialog later too, shows its popup as before. A dialog opened by a key shows it: the keyboard keeps its hints.
-    if (mouseLast && !tabbed && opening) return;
+    // The first focus a dialog gets while the mouse was the last hand shows no popup either: it would open over the
+    // dialog (the move handle of a float), and an Escape before the pointer took it away closed the popup instead of the
+    // dialog. It is described all the same, so a screen reader still reads the hint (JAWS sends Enter of its virtual
+    // cursor as a click). Only that focus; a focus the page moves anywhere else after a click, in that dialog later too,
+    // shows its popup as before. A dialog opened by a key shows it: any key makes `mouseLast` false.
+    if (mouseLast && opening) {
+      if (!field && e.target instanceof win.Element) describe(e.target as HTMLElement, el);
+      return;
+    }
     show(el, true);
   };
   /** The focus is the first one an open dialog gets since it opened (the one its opening gave); notes the dialog. */

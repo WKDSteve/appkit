@@ -123,7 +123,12 @@ describe('the popup of the first control of a dialog the page opens', () => {
     move.focus();
     expect(document.activeElement).toBe(move);
     expect(tip.hidden).toBe(true);
+    // a screen reader still reads its hint: it is described, only the popup is left out
+    expect(move.getAttribute('aria-describedby')?.split(' ')).toContain(DESC_ID);
+    expect(document.getElementById(DESC_ID)?.textContent).toBe('Move');
     expect(escape().defaultPrevented).toBe(false);
+    move.blur();
+    expect(move.hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('inside a dialog already open, a focus the page moves after a click shows its popup as before', () => {
