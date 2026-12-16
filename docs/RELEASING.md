@@ -17,6 +17,11 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
 3. **Tag and push.** `git tag -a vX.Y.Z -m "..."` on the green commit, `git push origin vX.Y.Z`.
 4. **A tag is never moved or deleted.** A mistake is fixed in the next version. Each app checks in its
    CI that the commit its `Cargo.lock` pins is the one its tag names now, so a moved tag is noticed.
+   A tag that turned out wrong stays, and is listed here; an app never takes it:
+   - `v0.113.0` and `v0.113.1`: the hint popup of `ui-kit` (`tooltip.ts`) held back too much. v0.113.0 left out the
+     popup of every focus the page gave after a click (the info buttons and floats of the apps lost their hint),
+     v0.113.1 also that of a focus from the body into an open dialog (a button disabled while it works drops the focus
+     there). Take `v0.113.2` or later.
 5. **Every app takes a fix of the guard.** A change to the guard, the pairing, the sessions or the
    limits that closes a hole is taken by every app that uses the kit, not only by the one that found
    it: the change names the apps and their tasks.
