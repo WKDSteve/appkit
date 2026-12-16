@@ -227,6 +227,9 @@ export function installTooltips(
   // its first control is no focus of the person. Unlike `keyboard` it starts false: before any press or key a dialog
   // open from the start shows the popup of its first control as before.
   let mouseLast = false;
+  // The open dialogs that had a focus since they opened: the next focus into one of them is not the one its opening
+  // gave, also when it comes from nowhere (a button that was disabled while it worked dropped the focus to the body).
+  const focusedDialogs = new WeakSet<Element>();
   // A press inside the popup keeps it: it goes with a press outside or Escape, not with the pointer or the focus.
   let pinned = false;
   let showTimer: number | undefined;
@@ -464,6 +467,7 @@ export function installTooltips(
   }
 
   const onFocusIn = (e: Event): void => {
+    const opening = firstFocusOfDialog(e.target);
     const el = hintOf(e.target);
     // A document without selectors (a test without a real DOM) has no fields to tell apart.
     const field =
@@ -477,19 +481,18 @@ export function installTooltips(
     if (field && !tabbed) return;
     // The first control of a dialog a click of the mouse opened shows no popup either: it would open over the dialog (the
     // move handle of a float), and an Escape before the pointer took it away closed the popup instead of the dialog.
-    // Only that focus, the one that comes into an open dialog from outside it; a focus the page moves anywhere else
-    // after a click shows its popup as before. A dialog opened by a key shows it: the keyboard keeps its hints.
-    if (mouseLast && !tabbed && intoOpenDialog(e)) return;
+    // Only that focus, the first one a dialog gets after it opened; a focus the page moves anywhere else after a click,
+    // in that dialog later too, shows its popup as before. A dialog opened by a key shows it: the keyboard keeps its hints.
+    if (mouseLast && !tabbed && opening) return;
     show(el, true);
   };
-  /** The focus came into an open dialog from outside it (or from nowhere): the dialog was just opened. */
-  function intoOpenDialog(e: Event): boolean {
-    const target = e.target;
+  /** The focus is the first one an open dialog gets since it opened (the one its opening gave); notes the dialog. */
+  function firstFocusOfDialog(target: EventTarget | null): boolean {
     if (!(target instanceof win.Element) || typeof target.closest !== 'function') return false;
     const dialog = target.closest('dialog');
-    if (!dialog || !dialog.open) return false;
-    const from = (e as FocusEvent).relatedTarget;
-    return !(from instanceof win.Node && dialog.contains(from));
+    if (!dialog || !dialog.open || focusedDialogs.has(dialog)) return false;
+    focusedDialogs.add(dialog);
+    return true;
   }
   const onFocusOut = (): void => {
     undescribe();
@@ -535,6 +538,8 @@ export function installTooltips(
     }
   };
   const onDialogClose = (e: Event): void => {
+    // A dialog opened again gives its first focus again.
+    if (e.target instanceof win.Element) focusedDialogs.delete(e.target);
     if (pinned && e.target instanceof win.Node && e.target.contains(host)) hide();
   };
   const onScroll = (): void => {

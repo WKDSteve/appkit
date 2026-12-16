@@ -138,6 +138,40 @@ describe('the popup of the first control of a dialog the page opens', () => {
     expect(tip.textContent).toBe('Size');
   });
 
+  it('a focus that comes back into a dialog from the body after a click shows its popup (a button disabled while it worked)', () => {
+    const { open, move, size, tip } = dialogPage();
+    mouse(open, 'mousedown');
+    mouse(open, 'mouseup');
+    move.focus();
+    expect(tip.hidden).toBe(true);
+    mouse(move, 'mousedown');
+    mouse(move, 'mouseup');
+    // the pressed control is disabled while it works: the focus falls to the body, without a related target
+    move.blur();
+    expect(document.activeElement).toBe(document.body);
+    size.focus();
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe('Size');
+  });
+
+  it('a dialog closed and opened again by a click holds back the popup of its first focus again', () => {
+    const { open, move, tip } = dialogPage();
+    const dialog = document.getElementById('d') as HTMLDialogElement;
+    mouse(open, 'mousedown');
+    mouse(open, 'mouseup');
+    move.focus();
+    expect(tip.hidden).toBe(true);
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new Event('close'));
+    open.focus();
+    mouse(open, 'mousedown');
+    mouse(open, 'mouseup');
+    dialog.setAttribute('open', '');
+    move.focus();
+    expect(document.activeElement).toBe(move);
+    expect(tip.hidden).toBe(true);
+  });
+
   it('a focus the page gives outside any dialog after a click shows its popup as before', () => {
     const { open, tip } = dialogPage();
     mouse(document.body, 'mousedown');
