@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -208,3 +210,29 @@ class CiRunsQuery(unittest.TestCase):
         self.assertIn("event=push", url)
         self.assertIn("branch=main", url)
         self.assertIn("workflows/ci.yml/runs", url)
+
+
+# The answer of gh is UTF-8 whatever the code page of the machine: a commit message with a sign outside cp1252 ("●",
+# tasks-desktop 270dcbe) broke the rolling build of every app of the kit on the Windows runner (UnicodeDecodeError).
+# The child runs without the UTF-8 mode and, on Linux, in the C locale, as the runner's Python does; only the program
+# that gh() starts is swapped for one that prints the answer as bytes, the arguments of subprocess.run stay its own.
+CHILD = r"""
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import pick_target
+real = subprocess.run
+fake = [sys.executable, "-c", "import sys; sys.stdout.buffer.write('{\"message\": \"\u25cfPlan\"}'.encode('utf-8'))"]
+subprocess.run = lambda args, **kw: real(fake + list(args[1:]), **kw)
+out = pick_target.gh("api", "repos/o/r/commits")
+sys.stdout.buffer.write(out.encode("utf-8"))
+"""
+
+
+class GhOutput(unittest.TestCase):
+    def test_reads_the_answer_as_utf_8_in_any_code_page(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHONUTF8", "PYTHONIOENCODING", "LC_", "LANG"))}
+        env.update({"PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C"})
+        here = str(Path(__file__).resolve().parent)
+        done = subprocess.run([sys.executable, "-c", CHILD, here], capture_output=True, env=env, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
+        self.assertEqual(done.stdout.decode("utf-8"), '{"message": "\u25cfPlan"}')

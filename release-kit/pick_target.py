@@ -168,7 +168,9 @@ def ci_runs_url(repo: str, workflow: str, branch: str) -> str:
 
 
 def gh(*args: str) -> str:
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+    # gh answers in UTF-8; without `encoding` Python reads it in the code page of the machine (cp1252 on the Windows
+    # runner), and a commit message with a sign outside it ("●") stopped the rolling build of every app of the kit.
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 def open_run_commits(runs: list[dict]) -> list[str]:
