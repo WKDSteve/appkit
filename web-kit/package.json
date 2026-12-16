@@ -16,7 +16,8 @@
     "./e2e-node": "./src/e2e-node.js",
     "./code-ref": "./src/code-ref.js",
     "./github": "./src/github.js",
-    "./working-copy": "./src/working-copy.js"
+    "./working-copy": "./src/working-copy.js",
+    "./lua-bundle": "./src/lua-bundle.js"
   },
   "files": [
     "src",

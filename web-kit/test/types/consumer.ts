@@ -111,6 +111,20 @@ import {
 import { folderCache, forgetFolderCache, noCache, type ValueStore } from 'appkit-web/folder-cache';
 import { WATCH_MS, watchFolder, type Watcher, type WatchDeps } from 'appkit-web/watch';
 import { MAX_BYTES, blocks, problems as refProblems, taskProblems } from 'appkit-web/code-ref';
+import {
+  bundleJson,
+  checkout,
+  childrenOf,
+  gitFiles,
+  lex,
+  luaBundle,
+  luaFiles,
+  parseLock,
+  requiresOf,
+  stripComments,
+  type LuaBundle,
+  type LuaModuleReport,
+} from 'appkit-web/lua-bundle';
 
 // -- appkit-web/code-ref: the check of a code-ref/1 a page makes before it uses one ------------------------------------
 
@@ -323,3 +337,17 @@ const wcCalls: Array<Promise<unknown>> = [
 const wcKind = (e: unknown): WorkingCopyErrorKind | null => (e instanceof WorkingCopyError ? e.kind : null);
 const wcSource: Source = { kind: 'folder', name: 'vault' };
 export const workingCopyUse = [wc, wcCalls, wcKind, wcSource, META_SCHEMA, META_FILE, MAX_FILE_BYTES, MAX_FILES] as const;
+
+// -- appkit-web/lua-bundle, as an app's build bundles its engine ---------------------------------------------------------
+
+const lock: Record<string, string> = parseLock('commit = x', { commits: ['commit', 'lib_commit'] });
+const engineDir: string = checkout('TASKS_ENGINE_DIR', 'tasks.nvim', { REPOS_DIR: 'r' });
+const pinned: Map<string, Uint8Array> = gitFiles(engineDir, 'a'.repeat(40), ['lua/']);
+const engineLua: Map<string, string> = luaFiles(engineDir, 'a'.repeat(40), ['lua/', 'standalone/']);
+const made: LuaBundle = luaBundle({ sources: [engineLua], entries: ['x.api'], whole: ['x.core'], leftOut: ['x.c'], children: true });
+const firstReport: LuaModuleReport | undefined = made.report[0];
+const lexed = lex('return 1');
+const code: string = stripComments('return 1', lexed.comments);
+const needs: string[] = requiresOf(lexed.tokens).literal;
+const json: string = bundleJson({ engine: lock, modules: made.modules });
+export const luaBundleUse = [pinned, firstReport, code, needs, json, childrenOf(engineLua, 'x')] as const;
