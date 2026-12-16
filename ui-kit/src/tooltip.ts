@@ -218,13 +218,14 @@ export function installTooltips(
   let viaFocus = false;
   // The last key was Tab: the focus that follows is the person moving through the page.
   let tabbed = false;
-  // The last hand on the machine was on the keyboard: a popup its focus opened stays while the pointer moves.
+  // The last hand on the machine was on the keyboard. The focus a dialog gives back after a click of the mouse is also a
+  // focus without a press, and that popup goes with the pointer as any other.
   let keyboard = false;
   // The button of the mouse is down: the focus that comes with it is the press, not the keyboard.
   let pressing = false;
-  // The last hand on the machine was the mouse (a press since the last key): a focus the page gives now is no focus of
-  // the person (a dialog a click opened puts it on its first control, one a click closed gives it back). Unlike
-  // `keyboard` it starts false: before any press a focus the page gives shows its popup as before.
+  // The last hand on the machine was the mouse (a press since the last key): the focus a dialog the click opened puts on
+  // its first control is no focus of the person. Unlike `keyboard` it starts false: before any press or key a dialog
+  // open from the start shows the popup of its first control as before.
   let mouseLast = false;
   // A press inside the popup keeps it: it goes with a press outside or Escape, not with the pointer or the focus.
   let pinned = false;
@@ -474,12 +475,22 @@ export function installTooltips(
     // A field the page focused (autofocus, a dialog's first field) is described only: the popup would cover the dialog,
     // and the first Escape would close the popup instead of the dialog. Tab or the pointer shows it.
     if (field && !tabbed) return;
-    // A control the page focused after a click of the mouse shows no popup either: the dialog the click opened would
-    // open with it over its first control (the move handle of a float), and an Escape before the pointer took it away
-    // closed the popup instead of the dialog. Tab and the other keys show it at once; the pointer resting on it does.
-    if (mouseLast && !tabbed) return;
+    // The first control of a dialog a click of the mouse opened shows no popup either: it would open over the dialog (the
+    // move handle of a float), and an Escape before the pointer took it away closed the popup instead of the dialog.
+    // Only that focus, the one that comes into an open dialog from outside it; a focus the page moves anywhere else
+    // after a click shows its popup as before. A dialog opened by a key shows it: the keyboard keeps its hints.
+    if (mouseLast && !tabbed && intoOpenDialog(e)) return;
     show(el, true);
   };
+  /** The focus came into an open dialog from outside it (or from nowhere): the dialog was just opened. */
+  function intoOpenDialog(e: Event): boolean {
+    const target = e.target;
+    if (!(target instanceof win.Element) || typeof target.closest !== 'function') return false;
+    const dialog = target.closest('dialog');
+    if (!dialog || !dialog.open) return false;
+    const from = (e as FocusEvent).relatedTarget;
+    return !(from instanceof win.Node && dialog.contains(from));
+  }
   const onFocusOut = (): void => {
     undescribe();
     if (!pinned) hide();
