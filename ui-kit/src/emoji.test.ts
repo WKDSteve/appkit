@@ -1,5 +1,5 @@
 // The data of the emoji picker: what is taken from emojibase, in which order, and what a search finds.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { emojiData, emojiPickerLabels, loadEmojis, packEmojis, searchEmojis, unpackEmojis, type EmojiEntry } from './emoji';
 import { packedText } from '../tools/emoji-data.mjs';
 import deFile from './emoji-data/de.json?raw';
@@ -86,6 +86,18 @@ describe('searchEmojis', () => {
     expect(searchEmojis(list, 'heiss')).toEqual([]);
     expect(searchEmojis(list, 'heiß').map((e) => e.emoji)).toEqual(['☕']);
     expect(searchEmojis(list, ' 🚀 ').map((e) => e.emoji)).toEqual(['🚀']);
+  });
+
+  it('folds the words of the loaded emojis once, not again on each search', async () => {
+    const en = await loadEmojis('en');
+    const normalize = vi.spyOn(String.prototype, 'normalize');
+    try {
+      expect(searchEmojis(en.emojis, 'rocket').map((e) => e.emoji)).toContain('🚀');
+      // only the query is folded
+      expect(normalize.mock.calls.length).toBeLessThan(5);
+    } finally {
+      normalize.mockRestore();
+    }
   });
 
   it('finds nothing for an empty search', () => {

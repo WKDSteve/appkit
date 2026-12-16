@@ -25,7 +25,8 @@
 
   /** The emojis in a row: the keys Up and Down move by as many. */
   const COLUMNS = 8;
-  /** The most hits of a search drawn at once. */
+  /** The most hits of a search drawn at once. A group is drawn whole: the largest has about 400 emojis, and the
+   * search could not reach the rest of it by browsing. */
   const MAX_HITS = 200;
 
   let dialog: HTMLDialogElement | undefined = $state();
@@ -43,7 +44,7 @@
     if (!data) return [];
     return searching ? searchEmojis(data.emojis, query) : data.emojis.filter((e) => e.group === group);
   });
-  const shown = $derived(hits.slice(0, MAX_HITS));
+  const shown = $derived(searching ? hits.slice(0, MAX_HITS) : hits);
 
   $effect(() => {
     if (!dialog) return;
@@ -115,7 +116,6 @@
   class="emoji-picker"
   aria-label={labels.title}
   use:closeOnBackdrop
-  oncancel={() => onclose()}
   onclose={() => {
     if (!dialog?.open) onclose();
   }}

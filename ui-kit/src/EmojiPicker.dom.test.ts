@@ -91,6 +91,22 @@ describe('EmojiPicker', () => {
     expect(state()).toBe('The first 200 hits; type more to narrow them.');
   });
 
+  it('draws a whole group, also one of more than 200 emojis', async () => {
+    const data = await loadEmojis('en');
+    const sizes = new Map<number, number>();
+    for (const e of data.emojis) sizes.set(e.group, (sizes.get(e.group) ?? 0) + 1);
+    const [big, size] = [...sizes].toSorted((a, b) => b[1] - a[1])[0]!;
+    expect(size).toBeGreaterThan(200);
+    await show();
+    const select = document.querySelector('select')!;
+    select.value = String(big);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    await tick();
+    expect(buttons()).toHaveLength(size);
+    expect(state()).toBe(`Shown: ${size}`);
+  });
+
   it('moves by the arrow keys, a row is eight, Up from the first row goes back to the search', async () => {
     await show();
     await key(search(), 'ArrowDown');
@@ -116,6 +132,16 @@ describe('EmojiPicker', () => {
     expect(onpick).toHaveBeenCalledWith('🚀');
     expect(onclose).toHaveBeenCalledTimes(1);
     expect(document.querySelector('dialog')?.hasAttribute('open')).toBe(false);
+  });
+
+  it('tells the app once when Escape closes it', async () => {
+    const { onclose } = await show();
+    const dialog = document.querySelector('dialog')!;
+    // the browser fires cancel on Escape and then closes the dialog
+    if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+    flushSync();
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(onclose).toHaveBeenCalledTimes(1);
   });
 
   it('finds by the German names when the page speaks German', async () => {

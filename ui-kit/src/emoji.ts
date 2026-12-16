@@ -1,6 +1,6 @@
 // The emojis of the picker (`EmojiPicker.svelte`): their names and keywords in the language of the page, by group, from
 // emojibase-data (MIT, Miles Johnson; the data of Unicode CLDR), packed into `src/emoji-data/`. Loaded with `import()`
-// when the picker opens, never from the network at run time and never in the start of a page (about 180 kB a language).
+// when the picker opens, never from the network at run time and never in the start of a page (about 150 to 160 kB a language).
 
 /** One emoji as the picker offers it. */
 export interface EmojiEntry {
@@ -129,7 +129,9 @@ export function unpackEmojis(packed: unknown): EmojiData {
     if (!Array.isArray(raw)) continue;
     const [emoji, label, tags, group] = raw as unknown[];
     if (typeof emoji !== 'string' || typeof label !== 'string' || typeof group !== 'number' || !Array.isArray(tags)) continue;
-    entries.push({ emoji, label, tags: tags.filter((w): w is string => typeof w === 'string'), group });
+    const entry: EmojiEntry = { emoji, label, tags: tags.filter((w): w is string => typeof w === 'string'), group };
+    wordsOf(entry);
+    entries.push(entry);
   }
   const named: EmojiGroup[] = [];
   for (const raw of Array.isArray(groups) ? (groups as unknown[]) : []) {
@@ -159,6 +161,18 @@ function folded(word: string): string {
   return word.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 }
 
+/** The folded words of the names and keywords of each emoji, made once (on load for the packed files). */
+const searchWords = new WeakMap<EmojiEntry, string[]>();
+
+function wordsOf(e: EmojiEntry): string[] {
+  let words = searchWords.get(e);
+  if (!words) {
+    words = [e.label, ...e.tags].flatMap((w) => folded(w).split(/[\s:,-]+/u));
+    searchWords.set(e, words);
+  }
+  return words;
+}
+
 /**
  * The emojis a search finds: every word of `query` begins a word of the name or a keyword ("smi fa" finds "smiling
  * face"); the emoji itself finds itself. An empty query finds nothing (the picker shows a group then).
@@ -169,7 +183,7 @@ export function searchEmojis(emojis: readonly EmojiEntry[], query: string): Emoj
   const asked = folded(text).split(/\s+/u);
   return emojis.filter((e) => {
     if (e.emoji === text) return true;
-    const words = [e.label, ...e.tags].flatMap((w) => folded(w).split(/[\s:,-]+/u));
+    const words = wordsOf(e);
     return asked.every((a) => words.some((w) => w.startsWith(a)));
   });
 }
