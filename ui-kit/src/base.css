@@ -37,8 +37,14 @@ h2,
 h3 {
   margin: 0 0 0.5em;
   line-height: 1.25;
-  /* No single word on the last line. Where the browser does not know it, the line breaks as always. */
-  text-wrap: balance;
+}
+/* No single word on the last line. Where the browser does not know it, the line breaks as always. */
+@supports (text-wrap: balance) {
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
 }
 /* Numbers that are compared or change all the time keep one width, so that a column does not tremble. */
 table,
@@ -199,14 +205,20 @@ pre {
 /* A float the person can move and size (floating.ts): the browser's grip in its lower right corner, and the
    handles. They are global: the handle is added by the action, outside the styles of the dialog's component. */
 dialog.floating {
-  resize: both;
   min-width: min(240px, calc(100vw - 16px));
   min-height: min(120px, calc(100vh - 16px));
+}
+/* Where the browser has no grip (Safari on iOS), the handles of floating.ts size the float alone. */
+@supports (resize: both) {
+  dialog.floating {
+    resize: both;
+  }
 }
 dialog.floating [data-float-handle],
 dialog.floating .float-head {
   cursor: move;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
 }
 dialog.floating .float-move {

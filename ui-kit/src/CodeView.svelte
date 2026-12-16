@@ -72,6 +72,7 @@
     margin-right: 1.5ch;
     text-align: right;
     color: var(--muted);
+    -webkit-user-select: none;
     user-select: none;
   }
 </style>

@@ -336,6 +336,11 @@ jobs:
           exit $code
       - run: pnpm check
       - run: pnpm test
+      # Every CSS feature of the kit (its files and each component's <style>) against the target in .mwgrc: Biome's
+      # useBaseline (biome.jsonc, an exact devDependency). A gate: a feature outside Baseline widely available that no
+      # @supports guards is red.
+      - name: Baseline of the CSS
+        run: pnpm lint:css
       - run: pnpm audit --audit-level high
       # Informative only (never red): legacy web-platform patterns that a newer platform feature replaces, judged against
       # the target in .mwgrc (Baseline widely available). The scanner is an exact devDependency of ui-kit, so the

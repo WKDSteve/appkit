@@ -796,8 +796,14 @@
     inset: auto;
     margin: 0.2rem 0 0;
     color: inherit;
-    position-area: block-end span-inline-end;
-    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+  /* The same test as canAnchorPopover in menu.ts: without it no popup is a popover, and this rule does not apply. */
+  @supports (position-area: block-end) and (anchor-name: --a) {
+    .mb-menu .mb-popup[popover],
+    .mb-menu:last-child .mb-popup[popover] {
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    }
   }
   .mb-item {
     display: flex;

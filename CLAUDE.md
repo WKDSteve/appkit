@@ -23,7 +23,7 @@ CI (`.github/workflows/ci.yml`) runs on pushes to `main`. Run what you touched b
 - Tools and hygiene: `python tools/run-unittests.py tools` (the same tests as `python -m unittest discover tools`, four
   processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`,
   `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css`
-- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test`
+- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)
 
 Commits: `type(scope): what changed` (scopes such as `hub`, `ui-kit`, `web-kit`, `release-kit`), a body that says why.
@@ -45,6 +45,10 @@ Commits: `type(scope): what changed` (scopes such as `hub`, `ui-kit`, `web-kit`,
   scanner is an exact devDependency of `ui-kit` (the pnpm supply-chain policy applies):
   `DISABLE_TELEMETRY=1 pnpm -C ui-kit exec modern-web-guidance legacy-scan src --json`, the same for `../web-kit/src`.
   CI runs it as an informative step in the `ui-kit` and `web-kit` jobs. Raise its version on purpose.
+- Every CSS feature of `ui-kit` (its files and each component's `<style>`) is checked against the same target by
+  Biome's `useBaseline` (`ui-kit/biome.jsonc`, `pnpm lint:css`, an exact devDependency; 0 findings on 2026-12-16). CI
+  runs it as a gate. A finding is fixed with `@supports` and a fallback; an exception in `biome.jsonc` only where the
+  fallback stands next to it (a prefix, a font list), held by `ui-kit/lint/baseline.test.mjs`.
 - `.claude/settings.json` sets `DISABLE_TELEMETRY=1` and allows only `npx -y modern-web-guidance@latest *`.
 - A field is at least 16 px (iOS Safari zooms in below that): a component that sets its own `font: inherit` on an
   `input` sizes it again with `max(1rem, var(--font-size))` (`base.test.ts` reads Palette and DocsDialog). A target

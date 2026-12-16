@@ -189,4 +189,11 @@ its `tools/check-appkit-tokens.py`).
 pnpm install --frozen-lockfile
 pnpm check
 pnpm test
+pnpm lint:css
 ```
+
+`pnpm lint:css` checks every CSS feature of the kit, in its files and in the `<style>` of each component, against
+Baseline widely available, the target of the repository (Biome's `useBaseline`, `biome.jsonc`). Code inside `@supports`
+is not checked; that is where a newer feature goes, with the fallback outside it. `lint/baseline.test.mjs` keeps the
+target equal to `.mwgrc`, the two exceptions next to their fallback (`-webkit-user-select` before `user-select`, a font
+list after `ui-monospace`) and shows that the rule finds a feature outside the target.
