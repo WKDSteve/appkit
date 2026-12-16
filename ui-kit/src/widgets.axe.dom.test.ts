@@ -8,10 +8,13 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CodePlaces from './CodePlaces.svelte';
 import ContextMenu from './ContextMenu.svelte';
+import EmojiPicker from './EmojiPicker.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
 import SignOutButton from './SignOutButton.svelte';
 import { contextTarget, ContextRegistry } from './contextmenu';
+import { emojiPickerLabels, loadEmojis } from './emoji';
+import { kitTexts, lookup } from './i18n';
 import type { Menu } from './menu';
 import { installTooltips, TIP_ID } from './tooltip';
 
@@ -156,6 +159,27 @@ describe('axe on the widgets', () => {
     });
     flushSync();
     expect(document.querySelectorAll('.code-places li')).toHaveLength(3);
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('EmojiPicker, open with a group and with the hits of a search', async () => {
+    // jsdom has no modal: showModal() only sets `open`.
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    await loadEmojis('en');
+    const labels = emojiPickerLabels((key) => lookup(kitTexts.en, key));
+    app = mount(EmojiPicker, { target: document.body, props: { open: true, lang: 'en', labels, onpick: noop, onclose: noop } });
+    flushSync();
+    for (let i = 0; i < 4; i++) await tick();
+    expect(document.querySelectorAll('ul.emojis button').length).toBeGreaterThan(50);
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+    const input = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+    input.value = 'rocket';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await settle();
+    expect(document.querySelector('select')).toBeNull();
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
   });
 

@@ -21,6 +21,7 @@
     "./device": "./src/device.ts",
     "./contextmenu": "./src/contextmenu.ts",
     "./docs": "./src/docs.ts",
+    "./emoji": "./src/emoji.ts",
     "./files": "./src/files.ts",
     "./floating": "./src/floating.ts",
     "./floats": "./src/floats.ts",
@@ -71,6 +72,7 @@
     "svelte": "^5.0.0"
   },
   "dependencies": {
+    "emojibase-data": "18.0.0",
     "markdown-it": "^15.0.3"
   },
   "devDependencies": {
