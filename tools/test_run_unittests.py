@@ -37,24 +37,31 @@ class Suite(unittest.TestCase):
         )
 
     def test_every_test_runs_once_across_the_processes(self):
-        # Each test appends its name to a file: after the run every name is there exactly once.
-        log = self.tmp / "ran.txt"
+        # Each test leaves a file of its own, named after it, in one folder: after the run every name is there, and a
+        # test that ran twice fails on the second one (the file is created exclusively, mode "x"). One shared log
+        # that every test appends to would not do: on Windows an append is no atomic step across processes, and
+        # under load two of them overwrite each other's line (measured: 8 processes lost about a fifth of 1200
+        # lines), so a name went missing although the run was right (appkit run 49641310212).
+        ran = self.tmp / "ran"
+        ran.mkdir()
         for module in ("test_a", "test_b"):
             self.write(f"{module}.py", f"""
                 import unittest
-                LOG = {str(log)!r}
+                RAN = {str(ran)!r}
                 class T(unittest.TestCase):
                 {"".join(f'''
                     def test_{i}(self):
-                        with open(LOG, "a", encoding="utf-8") as f:
-                            f.write("{module}.{i}\\n")
+                        with open(RAN + "/{module}.{i}", "x", encoding="utf-8"):
+                            pass
                 ''' for i in range(5))}
             """)
         done = self.run_it("--jobs", "3", "--chunk", "2")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("10 of 10 tests in 6 chunks, 3 at a time", done.stdout)
-        names = log.read_text(encoding="utf-8").split()
-        self.assertEqual(sorted(names), sorted(f"{m}.{i}" for m in ("test_a", "test_b") for i in range(5)))
+        self.assertEqual(
+            sorted(p.name for p in ran.iterdir()),
+            sorted(f"{m}.{i}" for m in ("test_a", "test_b") for i in range(5)),
+        )
 
     def test_a_failure_fails_the_run_and_shows_its_output(self):
         self.write("test_a.py", """
