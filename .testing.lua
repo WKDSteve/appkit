@@ -28,166 +28,205 @@ local pnpm = windows and "pnpm.cmd" or "pnpm"
 -- The paths of the Rust workspace, of mobile-plugin (its own workspace) and of the dependency policy.
 local RUST = "crates,Cargo.toml,Cargo.lock,rust-toolchain.toml,rustfmt.toml,schemas,assets"
 local MOBILE = "mobile-plugin"
-local POLICY = "Cargo.lock,deny.toml,lock-age-allow.json,mobile-plugin/Cargo.lock,mobile-plugin/deny.toml"
+local POLICY =
+  "Cargo.lock,deny.toml,lock-age-allow.json,mobile-plugin/Cargo.lock,mobile-plugin/deny.toml"
 
 ---A command that runs only when the diff reaches `paths` (tools/ci-affected.py).
 ---@param paths string comma separated files and folders
 ---@param command string[]
 ---@return string[]
 local function affected(paths, command)
-	local run = { "python", "tools/ci-affected.py", "--paths", paths, "--" }
-	for _, word in ipairs(command) do
-		run[#run + 1] = word
-	end
-	return run
+  local run = { "python", "tools/ci-affected.py", "--paths", paths, "--" }
+  for _, word in ipairs(command) do
+    run[#run + 1] = word
+  end
+  return run
 end
 
 return {
-	ci = {
-		default = "full",
-		profiles = {
-			fast = { "fmt", "mobile-fmt", "control-chars", "rule-ids", "process-starts", "color-literals" },
-			quick = {
-				"fast",
-				"tools-test",
-				"clippy",
-				"ui-install",
-				"ui-check",
-				"ui-test",
-				"ui-lint-css",
-				"web-test",
-				"web-check",
-			},
-			full = {
-				"quick",
-				"rust-test",
-				"mobile-clippy",
-				"mobile-test",
-				"release-kit-test",
-				"ci-kit-test",
-				"deny",
-				"mobile-deny",
-				"lock-age",
-				"mobile-lock-age",
-				"audit",
-				"ui-audit",
-			},
-		},
-		steps = {
-			-- hygiene: the jobs hygiene of ci.yml
-			fmt = { run = { "cargo", "fmt", "--all", "--check" }, timeout = "5m" },
-			["mobile-fmt"] = {
-				run = { "cargo", "fmt", "--manifest-path", "mobile-plugin/Cargo.toml", "--check" },
-				timeout = "5m",
-			},
-			["tools-test"] = { run = { "python", "tools/run-unittests.py", "tools" }, timeout = "15m" },
-			["control-chars"] = { run = { "python", "tools/check-control-chars.py" }, timeout = "2m" },
-			["rule-ids"] = { run = { "python", "tools/check-rule-ids.py" }, timeout = "2m" },
-			["process-starts"] = { run = { "python", "tools/check-process-starts.py" }, timeout = "2m" },
-			["color-literals"] = {
-				run = {
-					"python",
-					"tools/check-color-literals.py",
-					"--root",
-					"ui-kit/src",
-					"--tokens",
-					"ui-kit/src/tokens.css",
-				},
-				timeout = "2m",
-			},
+  ci = {
+    default = "full",
+    profiles = {
+      fast = {
+        "fmt",
+        "mobile-fmt",
+        "control-chars",
+        "rule-ids",
+        "process-starts",
+        "color-literals",
+      },
+      quick = {
+        "fast",
+        "tools-test",
+        "clippy",
+        "ui-install",
+        "ui-check",
+        "ui-test",
+        "ui-lint-css",
+        "web-test",
+        "web-check",
+      },
+      full = {
+        "quick",
+        "rust-test",
+        "mobile-clippy",
+        "mobile-test",
+        "release-kit-test",
+        "ci-kit-test",
+        "deny",
+        "mobile-deny",
+        "lock-age",
+        "mobile-lock-age",
+        "audit",
+        "ui-audit",
+      },
+    },
+    steps = {
+      -- hygiene: the jobs hygiene of ci.yml
+      fmt = { run = { "cargo", "fmt", "--all", "--check" }, timeout = "5m" },
+      ["mobile-fmt"] = {
+        run = { "cargo", "fmt", "--manifest-path", "mobile-plugin/Cargo.toml", "--check" },
+        timeout = "5m",
+      },
+      ["tools-test"] = { run = { "python", "tools/run-unittests.py", "tools" }, timeout = "15m" },
+      ["control-chars"] = { run = { "python", "tools/check-control-chars.py" }, timeout = "2m" },
+      ["rule-ids"] = { run = { "python", "tools/check-rule-ids.py" }, timeout = "2m" },
+      ["process-starts"] = { run = { "python", "tools/check-process-starts.py" }, timeout = "2m" },
+      ["color-literals"] = {
+        run = {
+          "python",
+          "tools/check-color-literals.py",
+          "--root",
+          "ui-kit/src",
+          "--tokens",
+          "ui-kit/src/tokens.css",
+        },
+        timeout = "2m",
+      },
 
-			-- the job rust of ci.yml (the Windows leg)
-			clippy = {
-				run = affected(RUST, {
-					"cargo",
-					"clippy",
-					"--workspace",
-					"--all-targets",
-					"--all-features",
-					"--locked",
-					"--",
-					"-D",
-					"warnings",
-				}),
-				timeout = "40m",
-			},
-			["rust-test"] = {
-				run = affected(RUST, { "cargo", "test", "--workspace", "--all-features", "--locked" }),
-				timeout = "40m",
-			},
-			["mobile-clippy"] = {
-				run = affected(MOBILE, {
-					"cargo",
-					"clippy",
-					"--manifest-path",
-					"mobile-plugin/Cargo.toml",
-					"--all-targets",
-					"--locked",
-					"--",
-					"-D",
-					"warnings",
-				}),
-				timeout = "40m",
-			},
-			["mobile-test"] = {
-				run = affected(MOBILE, { "cargo", "test", "--manifest-path", "mobile-plugin/Cargo.toml", "--locked" }),
-				timeout = "40m",
-			},
+      -- the job rust of ci.yml (the Windows leg)
+      clippy = {
+        run = affected(RUST, {
+          "cargo",
+          "clippy",
+          "--workspace",
+          "--all-targets",
+          "--all-features",
+          "--locked",
+          "--",
+          "-D",
+          "warnings",
+        }),
+        timeout = "40m",
+      },
+      ["rust-test"] = {
+        run = affected(RUST, { "cargo", "test", "--workspace", "--all-features", "--locked" }),
+        timeout = "40m",
+      },
+      ["mobile-clippy"] = {
+        run = affected(MOBILE, {
+          "cargo",
+          "clippy",
+          "--manifest-path",
+          "mobile-plugin/Cargo.toml",
+          "--all-targets",
+          "--locked",
+          "--",
+          "-D",
+          "warnings",
+        }),
+        timeout = "40m",
+      },
+      ["mobile-test"] = {
+        run = affected(
+          MOBILE,
+          { "cargo", "test", "--manifest-path", "mobile-plugin/Cargo.toml", "--locked" }
+        ),
+        timeout = "40m",
+      },
 
-			-- the job supply-chain; audit and the pnpm audit read the network (an advisory database), so a red run of them
-			-- is never kept for its tree
-			deny = { run = affected(POLICY .. "," .. RUST, { "cargo", "deny", "check" }), timeout = "10m" },
-			["mobile-deny"] = {
-				run = affected(
-					MOBILE .. "," .. POLICY,
-					{ "cargo", "deny", "--manifest-path", "mobile-plugin/Cargo.toml", "check" }
-				),
-				timeout = "10m",
-			},
-			["lock-age"] = {
-				run = affected(POLICY, { "python", "tools/check-lock-age.py", "--min-days", "7" }),
-				timeout = "5m",
-			},
-			["mobile-lock-age"] = {
-				run = affected(
-					POLICY,
-					{ "python", "tools/check-lock-age.py", "--min-days", "7", "--lock", "mobile-plugin/Cargo.lock" }
-				),
-				timeout = "5m",
-			},
-			audit = { run = { "cargo", "audit" }, timeout = "10m", volatile = true },
+      -- the job supply-chain; audit and the pnpm audit read the network (an advisory database), so a red run of them
+      -- is never kept for its tree
+      deny = {
+        run = affected(POLICY .. "," .. RUST, { "cargo", "deny", "check" }),
+        timeout = "10m",
+      },
+      ["mobile-deny"] = {
+        run = affected(
+          MOBILE .. "," .. POLICY,
+          { "cargo", "deny", "--manifest-path", "mobile-plugin/Cargo.toml", "check" }
+        ),
+        timeout = "10m",
+      },
+      ["lock-age"] = {
+        run = affected(POLICY, { "python", "tools/check-lock-age.py", "--min-days", "7" }),
+        timeout = "5m",
+      },
+      ["mobile-lock-age"] = {
+        run = affected(
+          POLICY,
+          {
+            "python",
+            "tools/check-lock-age.py",
+            "--min-days",
+            "7",
+            "--lock",
+            "mobile-plugin/Cargo.lock",
+          }
+        ),
+        timeout = "5m",
+      },
+      audit = { run = { "cargo", "audit" }, timeout = "10m", volatile = true },
 
-			-- the jobs release-kit and ci-kit (the Windows leg)
-			["release-kit-test"] = {
-				run = affected(
-					"release-kit,tools/run-unittests.py",
-					{ "python", "tools/run-unittests.py", "--pattern", "test_*.py", "release-kit" }
-				),
-				timeout = "30m",
-			},
-			["ci-kit-test"] = {
-				run = affected("ci-kit", { "python", "-m", "unittest", "discover", "-s", "ci-kit", "-p", "test_*.py" }),
-				timeout = "10m",
-			},
+      -- the jobs release-kit and ci-kit (the Windows leg)
+      ["release-kit-test"] = {
+        run = affected(
+          "release-kit,tools/run-unittests.py",
+          { "python", "tools/run-unittests.py", "--pattern", "test_*.py", "release-kit" }
+        ),
+        timeout = "30m",
+      },
+      ["ci-kit-test"] = {
+        run = affected(
+          "ci-kit",
+          { "python", "-m", "unittest", "discover", "-s", "ci-kit", "-p", "test_*.py" }
+        ),
+        timeout = "10m",
+      },
 
-			-- the jobs ui-kit and web-kit (web-kit installs nothing of its own: it uses the install of ui-kit)
-			["ui-install"] = {
-				run = affected(
-					"ui-kit,web-kit",
-					{ pnpm, "--dir", "ui-kit", "install", "--frozen-lockfile", "--prefer-offline" }
-				),
-				timeout = "10m",
-			},
-			["ui-check"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "check" }), timeout = "10m" },
-			["ui-test"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "test" }), timeout = "15m" },
-			["ui-lint-css"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "lint:css" }), timeout = "10m" },
-			["ui-audit"] = {
-				run = { pnpm, "--dir", "ui-kit", "audit", "--audit-level", "high" },
-				timeout = "5m",
-				volatile = true,
-			},
-			["web-test"] = { run = affected("web-kit", { pnpm, "--dir", "web-kit", "test" }), timeout = "10m" },
-			["web-check"] = { run = affected("web-kit,ui-kit", { pnpm, "--dir", "web-kit", "check" }), timeout = "10m" },
-		},
-	},
+      -- the jobs ui-kit and web-kit (web-kit installs nothing of its own: it uses the install of ui-kit)
+      ["ui-install"] = {
+        run = affected(
+          "ui-kit,web-kit",
+          { pnpm, "--dir", "ui-kit", "install", "--frozen-lockfile", "--prefer-offline" }
+        ),
+        timeout = "10m",
+      },
+      ["ui-check"] = {
+        run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "check" }),
+        timeout = "10m",
+      },
+      ["ui-test"] = {
+        run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "test" }),
+        timeout = "15m",
+      },
+      ["ui-lint-css"] = {
+        run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "lint:css" }),
+        timeout = "10m",
+      },
+      ["ui-audit"] = {
+        run = { pnpm, "--dir", "ui-kit", "audit", "--audit-level", "high" },
+        timeout = "5m",
+        volatile = true,
+      },
+      ["web-test"] = {
+        run = affected("web-kit", { pnpm, "--dir", "web-kit", "test" }),
+        timeout = "10m",
+      },
+      ["web-check"] = {
+        run = affected("web-kit,ui-kit", { pnpm, "--dir", "web-kit", "check" }),
+        timeout = "10m",
+      },
+    },
+  },
 }
