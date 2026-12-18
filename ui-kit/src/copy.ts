@@ -170,9 +170,12 @@ function blockHtml(block: Block): string {
   }
 }
 
-/** The Markdown as HTML for the clipboard (rich text): never for the page, which draws with `Blocks`. */
+/**
+ * The Markdown as HTML for the clipboard (rich text): never for the page, which draws with `Blocks`. A text over
+ * `MAX_SOURCE` is read too (the page's limit is for drawing; a copy reads once, on a person's request).
+ */
 export function markdownHtml(text: string): string {
-  return blocksHtml(parseMarkdown(text));
+  return blocksHtml(parseMarkdown(text, { unlimited: true }));
 }
 
 /** What goes onto the clipboard: the plain text, and the rich text beside it (`html` only). */

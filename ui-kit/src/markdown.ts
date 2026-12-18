@@ -56,6 +56,12 @@ export interface ParseOptions {
    */
   assets?: boolean;
   /**
+   * Read a text over `MAX_SOURCE` too, instead of returning it as one preformatted block. The limit keeps the page
+   * from hanging while it reads what it draws; a copy to the clipboard is asked for by a person and reads once, so it
+   * sets this (`markdownHtml`). The page never does.
+   */
+  unlimited?: boolean;
+  /**
    * The references of the app: asked for each code span (`code`), each address of a link (`link`, the raw address,
    * before it is checked) and each word of the text (`text`: a run without blanks, without the brackets, quotes and
    * signs of a sentence around it). A target whose `href` is no fragment (`#…`) is dropped: the reader never makes a
@@ -171,9 +177,9 @@ function refOf(ctx: Ctx, raw: string, where: RefWhere): RefInline | null {
   return href === null ? null : { t: 'ref', kind: target.kind, href, children: [] };
 }
 
-/** Read Markdown into blocks. Text over the limit is one preformatted block. */
+/** Read Markdown into blocks. Text over the limit is one preformatted block (unless `unlimited`). */
 export function parseMarkdown(source: string, options: ParseOptions = {}): Block[] {
-  if (source.length > MAX_SOURCE) return [{ t: 'pre', text: source, lang: '' }];
+  if (source.length > MAX_SOURCE && options.unlimited !== true) return [{ t: 'pre', text: source, lang: '' }];
   const tokens = md.parse(source, {}) as unknown as Tok[];
   const cursor = { i: 0 };
   const ctx: Ctx = { assets: options.assets === true, refs: options.refs, inLink: false };

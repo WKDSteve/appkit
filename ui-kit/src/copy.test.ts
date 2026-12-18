@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_SOURCE } from './markdown-links';
 import { COPY_FORMATS, copyPayload, isCopyFormat, markdownHtml, plainLinks, writeCopy, type ClipboardItemMaker } from './copy';
 
 describe('plainLinks (the rules of plain_lines in markdown.nvim)', () => {
@@ -73,6 +74,14 @@ describe('markdownHtml', () => {
   });
   it('gives an image its description', () => {
     expect(markdownHtml('![A plan](assets/plan.png)')).toBe('<p>A plan</p>');
+  });
+  it('reads a text over MAX_SOURCE too: paragraphs, lists and links, not one code block', () => {
+    const block = '# T\n\nA [doc](https://a.example/d) **b**\n\n- x\n- y\n\n';
+    const text = block.repeat(Math.ceil(MAX_SOURCE / block.length) + 1);
+    expect(text.length).toBeGreaterThan(MAX_SOURCE);
+    const html = markdownHtml(text);
+    expect(html.startsWith('<h1>T</h1><p>A <a href="https://a.example/d">doc</a> <strong>b</strong></p><ul>')).toBe(true);
+    expect(html).not.toContain('<pre>');
   });
 });
 
