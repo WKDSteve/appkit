@@ -1,9 +1,1 @@
-[
-  {
-    "crate": "ecdsa",
-    "version": "0.17.1",
-    "advisory": "RUSTSEC-2026-0675",
-    "reason": "fixes RUSTSEC-2026-0675 (cargo audit, cargo deny on 0.17.0 via p256 of appkit-hub; 0.17.0 is also yanked, RUSTSEC-2026-0486); 0.17.1 is the first fixed version, published 2026-12-09",
-    "until": "2026-12-17"
-  }
-]
+[]
