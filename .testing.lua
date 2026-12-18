@@ -1,0 +1,193 @@
+-- .testing.lua -- the `ci` section of appkit: the pipeline of `testing ci commit` (testing.nvim docs/CI.md, "Native
+-- apps") as process steps, taken from .github/workflows/ci.yml, so a commit is checked in a worktree of its own and
+-- never in the checkout other sessions work in. appkit has no Lua spec.
+--
+--   testing ci commit HEAD --base=origin/main --no-wsl -- --cached   the full run before a push (profile `full`)
+--   testing ci commit <sha> --quick --no-wsl -- --cached              per commit (profile `quick`)
+--
+-- Profiles: `fast` = the cheap checks that reach every diff (formatting, the tools' own guards); `quick` = fast, the
+-- tests of the tools and what the diff reaches of the pages and of clippy; `full` = quick and the rest of CI (Rust
+-- tests of the workspace and of mobile-plugin, the release kit and the CI kit, deny, audit, lock age, the pnpm audit).
+--
+-- What costs minutes runs through tools/ci-affected.py: it compares the commit with origin/main and runs the command
+-- only when a changed file is below one of its paths, else it says so and ends green (nothing the step checks can have
+-- changed). Where git cannot say it runs. So a commit that only touches tools/ never builds the Rust workspace.
+--
+-- Not here, because they need more than the tree: the MSRV check of appkit-uninstall / appkit-check-start with the
+-- toolchain 1.90.0 (a `rustup toolchain install` first), the hosted jobs rust (macos/ubuntu), release-kit install.sh
+-- on other systems and ci-kit (GitHub's own runners; `testing ci remote` shows them), and the legacy-scan.
+--
+-- A worktree has no `target/` and no `node_modules`: start the run with CARGO_TARGET_DIR set to the target of the main
+-- checkout (cargo locks it; mobile-plugin builds into it too, with a lock of its own) and pnpm links from its store
+-- (`ui-install`). cargo and node live on Windows, not in WSL2: every run here takes `--no-wsl`.
+
+-- On Windows pnpm is a shell script libuv cannot spawn, so the step starts the pnpm.cmd shim; elsewhere it is `pnpm`.
+local windows = package.config:sub(1, 1) == "\\"
+local pnpm = windows and "pnpm.cmd" or "pnpm"
+
+-- The paths of the Rust workspace, of mobile-plugin (its own workspace) and of the dependency policy.
+local RUST = "crates,Cargo.toml,Cargo.lock,rust-toolchain.toml,rustfmt.toml,schemas,assets"
+local MOBILE = "mobile-plugin"
+local POLICY = "Cargo.lock,deny.toml,lock-age-allow.json,mobile-plugin/Cargo.lock,mobile-plugin/deny.toml"
+
+---A command that runs only when the diff reaches `paths` (tools/ci-affected.py).
+---@param paths string comma separated files and folders
+---@param command string[]
+---@return string[]
+local function affected(paths, command)
+	local run = { "python", "tools/ci-affected.py", "--paths", paths, "--" }
+	for _, word in ipairs(command) do
+		run[#run + 1] = word
+	end
+	return run
+end
+
+return {
+	ci = {
+		default = "full",
+		profiles = {
+			fast = { "fmt", "mobile-fmt", "control-chars", "rule-ids", "process-starts", "color-literals" },
+			quick = {
+				"fast",
+				"tools-test",
+				"clippy",
+				"ui-install",
+				"ui-check",
+				"ui-test",
+				"ui-lint-css",
+				"web-test",
+				"web-check",
+			},
+			full = {
+				"quick",
+				"rust-test",
+				"mobile-clippy",
+				"mobile-test",
+				"release-kit-test",
+				"ci-kit-test",
+				"deny",
+				"mobile-deny",
+				"lock-age",
+				"mobile-lock-age",
+				"audit",
+				"ui-audit",
+			},
+		},
+		steps = {
+			-- hygiene: the jobs hygiene of ci.yml
+			fmt = { run = { "cargo", "fmt", "--all", "--check" }, timeout = "5m" },
+			["mobile-fmt"] = {
+				run = { "cargo", "fmt", "--manifest-path", "mobile-plugin/Cargo.toml", "--check" },
+				timeout = "5m",
+			},
+			["tools-test"] = { run = { "python", "tools/run-unittests.py", "tools" }, timeout = "15m" },
+			["control-chars"] = { run = { "python", "tools/check-control-chars.py" }, timeout = "2m" },
+			["rule-ids"] = { run = { "python", "tools/check-rule-ids.py" }, timeout = "2m" },
+			["process-starts"] = { run = { "python", "tools/check-process-starts.py" }, timeout = "2m" },
+			["color-literals"] = {
+				run = {
+					"python",
+					"tools/check-color-literals.py",
+					"--root",
+					"ui-kit/src",
+					"--tokens",
+					"ui-kit/src/tokens.css",
+				},
+				timeout = "2m",
+			},
+
+			-- the job rust of ci.yml (the Windows leg)
+			clippy = {
+				run = affected(RUST, {
+					"cargo",
+					"clippy",
+					"--workspace",
+					"--all-targets",
+					"--all-features",
+					"--locked",
+					"--",
+					"-D",
+					"warnings",
+				}),
+				timeout = "40m",
+			},
+			["rust-test"] = {
+				run = affected(RUST, { "cargo", "test", "--workspace", "--all-features", "--locked" }),
+				timeout = "40m",
+			},
+			["mobile-clippy"] = {
+				run = affected(MOBILE, {
+					"cargo",
+					"clippy",
+					"--manifest-path",
+					"mobile-plugin/Cargo.toml",
+					"--all-targets",
+					"--locked",
+					"--",
+					"-D",
+					"warnings",
+				}),
+				timeout = "40m",
+			},
+			["mobile-test"] = {
+				run = affected(MOBILE, { "cargo", "test", "--manifest-path", "mobile-plugin/Cargo.toml", "--locked" }),
+				timeout = "40m",
+			},
+
+			-- the job supply-chain; audit and the pnpm audit read the network (an advisory database), so a red run of them
+			-- is never kept for its tree
+			deny = { run = affected(POLICY .. "," .. RUST, { "cargo", "deny", "check" }), timeout = "10m" },
+			["mobile-deny"] = {
+				run = affected(
+					MOBILE .. "," .. POLICY,
+					{ "cargo", "deny", "--manifest-path", "mobile-plugin/Cargo.toml", "check" }
+				),
+				timeout = "10m",
+			},
+			["lock-age"] = {
+				run = affected(POLICY, { "python", "tools/check-lock-age.py", "--min-days", "7" }),
+				timeout = "5m",
+			},
+			["mobile-lock-age"] = {
+				run = affected(
+					POLICY,
+					{ "python", "tools/check-lock-age.py", "--min-days", "7", "--lock", "mobile-plugin/Cargo.lock" }
+				),
+				timeout = "5m",
+			},
+			audit = { run = { "cargo", "audit" }, timeout = "10m", volatile = true },
+
+			-- the jobs release-kit and ci-kit (the Windows leg)
+			["release-kit-test"] = {
+				run = affected(
+					"release-kit,tools/run-unittests.py",
+					{ "python", "tools/run-unittests.py", "--pattern", "test_*.py", "release-kit" }
+				),
+				timeout = "30m",
+			},
+			["ci-kit-test"] = {
+				run = affected("ci-kit", { "python", "-m", "unittest", "discover", "-s", "ci-kit", "-p", "test_*.py" }),
+				timeout = "10m",
+			},
+
+			-- the jobs ui-kit and web-kit (web-kit installs nothing of its own: it uses the install of ui-kit)
+			["ui-install"] = {
+				run = affected(
+					"ui-kit,web-kit",
+					{ pnpm, "--dir", "ui-kit", "install", "--frozen-lockfile", "--prefer-offline" }
+				),
+				timeout = "10m",
+			},
+			["ui-check"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "check" }), timeout = "10m" },
+			["ui-test"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "test" }), timeout = "15m" },
+			["ui-lint-css"] = { run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "lint:css" }), timeout = "10m" },
+			["ui-audit"] = {
+				run = { pnpm, "--dir", "ui-kit", "audit", "--audit-level", "high" },
+				timeout = "5m",
+				volatile = true,
+			},
+			["web-test"] = { run = affected("web-kit", { pnpm, "--dir", "web-kit", "test" }), timeout = "10m" },
+			["web-check"] = { run = affected("web-kit,ui-kit", { pnpm, "--dir", "web-kit", "check" }), timeout = "10m" },
+		},
+	},
+}

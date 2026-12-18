@@ -26,6 +26,12 @@ CI (`.github/workflows/ci.yml`) runs on pushes to `main`. Run what you touched b
 - `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)
 
+Before a push the whole stand is checked in a worktree of its own with `testing ci commit` (`.testing.lua`, the steps of
+`.github/workflows/ci.yml`; profiles `fast`, `quick`, `full`): `nvim -n -i NONE --headless -u NONE -l "$REPOS_DIR/testing.nvim/scripts/testing.lua" ci commit HEAD --base=origin/main --no-wsl --root=<appkit> -- --cached`
+(`--quick --no-wsl` per commit; cargo and node live on Windows, so never `--wsl`; set `CARGO_TARGET_DIR` to the `target/`
+of the main checkout). Expensive steps run through `tools/ci-affected.py` and only when the diff reaches their folders.
+Not in it: the MSRV check (toolchain 1.90.0), the hosted macOS/ubuntu jobs and ci-kit (`testing ci remote`).
+
 Commits: `type(scope): what changed` (scopes such as `hub`, `ui-kit`, `web-kit`, `release-kit`), a body that says why.
 
 ## Web platform
