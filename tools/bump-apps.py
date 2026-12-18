@@ -8,6 +8,8 @@
     python tools/bump-apps.py v0.23.2 --hold-back           a crate the bump made too young goes back to appkit's version
     python tools/bump-apps.py v0.23.2 --worktree            bump and commit each app in a worktree of its HEAD (see below)
     python tools/bump-apps.py v0.23.2 --allow-downgrade     also an app that already pins a newer tag (see below)
+    python tools/bump-apps.py v0.23.2 --apps pult --app-dir <worktree>   the one app in a folder of any name
+    python tools/bump-apps.py v0.23.2 --no-tests            skip the app's unit tests (pnpm test) after the bump
 
 A bump never lowers a pin: an app whose clone, or whose upstream after a fetch (origin/main without one), already
 pins a newer tag than the one asked for is skipped and counts as not done, also in a --dry-run ("would lower").
@@ -539,6 +541,75 @@ def lock_drift(before: str, after: str) -> list[str]:
     return found
 
 
+DEPS = re.compile(r"^dependencies = \[.*?^\]", re.M | re.S)
+
+
+def lock_blocks(text: str) -> list[tuple[tuple[str, str, str] | None, str]]:
+    """A Cargo.lock cut into its pieces (the head, then each [[package]]), each with its (name, version, source) key."""
+    out = []
+    for part in re.split(r"(?=^\[\[package\]\])", text, flags=re.M):
+        name = re.search(r'^name = "([^"]+)"', part, re.M)
+        version = re.search(r'^version = "([^"]+)"', part, re.M)
+        source = re.search(r'^source = "([^"]+)"', part, re.M)
+        key = (name.group(1), version.group(1), source.group(1) if source else "") if name and version else None
+        out.append((key, part))
+    return out
+
+
+def restore_edges(before: str, after: str) -> str:
+    """`after` with the dependency list of each package outside appkit whose edges the refresh moved (what lock_drift
+    names) put back to the one it had in `before`; the new tag of appkit and the packages that came or went with it stay.
+    A package with no dependency list on one side is left as it is: lock_drift still names it."""
+    old, new = lock_edges(before), lock_edges(after)
+    moved = {k for k in old.keys() & new.keys() if APPKIT_REPO not in k[2] and old[k] != new[k]}
+    was = {key: DEPS.search(part) for key, part in lock_blocks(before) if key in moved}
+    result = []
+    for key, part in lock_blocks(after):
+        old_deps, now = was.get(key), DEPS.search(part)
+        if old_deps and now:
+            part = part[:now.start()] + old_deps.group(0) + part[now.end():]
+        result.append(part)
+    return "".join(result)
+
+
+def locked_check(lock: Path) -> str | None:
+    """None when Cargo takes the lock as it is (`cargo metadata --locked`), else the end of its complaint."""
+    res = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--quiet",
+                          "--manifest-path", str(lock.parent / "Cargo.toml")],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if res.returncode == 0:
+        return None
+    return " / ".join((res.stderr or res.stdout).strip().splitlines()[-3:]) or "cargo metadata failed"
+
+
+def gh_token() -> str:
+    return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+
+
+def run_app_tests(app: Path, mode: str) -> None:
+    """The unit tests of the app's page (`pnpm test` in its page folder) after the bump: a kit that takes over what
+    the app did itself breaks them without any pin noticing (tasks-desktop, v0.74.0). An app without a page has none
+    here. A folder without node_modules (a fresh worktree) is installed from its lock first."""
+    page_dir = LAYOUT[mode][2] if mode in LAYOUT else None
+    if not page_dir or not (app / page_dir / "package.json").is_file():
+        return
+    page = app / page_dir
+    token = gh_token()
+    pnpm = shutil.which("pnpm")
+    if not pnpm:
+        raise RuntimeError("pnpm is not on PATH")
+    with tempfile.TemporaryDirectory() as folder:
+        rc = Path(folder) / "pnpm-auth.npmrc"
+        rc.write_text(f"//codeload.github.com/:_authToken={token}\n", encoding="utf-8")
+        env = dict(os.environ, NPM_CONFIG_USERCONFIG=str(rc))
+        try:
+            if not (page / "node_modules").is_dir():
+                run([pnpm, "install", "--frozen-lockfile"], page, env, secret=token)
+            run([pnpm, "test"], page, env, secret=token)
+        except RuntimeError as err:
+            raise RuntimeError(f"the tests of {app.name} are red after the bump (--no-tests skips them): {err}") from err
+
+
 def snapshot_locks(targets: list[Path]) -> dict[Path, str]:
     """The Cargo.lock files among a bump's targets, as they are before the refresh."""
     return {p: read_exact(p) for p in targets if p.name == "Cargo.lock" and p.is_file()}
@@ -550,11 +621,24 @@ def settle_lock_drift(before: dict[Path, str], root: Path, allow: bool) -> list[
     check_lock_tags and the lock-age gate do not see them."""
     lines = []
     for lock, text in before.items():
-        if lock.is_file():
-            lines += [f"{os.path.relpath(lock, root)}: {d}" for d in lock_drift(text, read_exact(lock))]
+        if not lock.is_file():
+            continue
+        moved = [f"{os.path.relpath(lock, root)}: {d}" for d in lock_drift(text, read_exact(lock))]
+        if moved and not allow:
+            # put the foreign edges back, and keep the result only when Cargo takes the lock as it is
+            refreshed = read_exact(lock)
+            lock.write_text(restore_edges(text, refreshed), encoding="utf-8", newline="")
+            complaint = locked_check(lock)
+            if complaint is None and not lock_drift(text, read_exact(lock)):
+                for line in moved:
+                    print(f"   put back outside appkit: {line}")
+                continue
+            lock.write_text(refreshed, encoding="utf-8", newline="")
+            moved = [f"{m}   (not put back: {complaint or 'edges remain'})" for m in moved]
+        lines += moved
     if lines and not allow:
-        raise RuntimeError("the refresh moved dependencies outside appkit (--allow-lock-drift to take them, named "
-                           "in the commit):\n      " + "\n      ".join(lines))
+        raise RuntimeError("the refresh moved dependencies outside appkit that could not be put back (--allow-lock-drift "
+                           "to take them, named in the commit):\n      " + "\n      ".join(lines))
     for line in lines:
         print(f"   moved outside appkit: {line}")
     return lines
@@ -876,6 +960,8 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
                     settle_lock_age(tree, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                                     Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")), lock)
             drift = settle_lock_drift(before, tree, getattr(args, "allow_lock_drift", False))
+            if not getattr(args, "no_tests", True):
+                run_app_tests(tree, mode)
         except RuntimeError as err:
             print(f"   FAILED: {err}\n   (nothing committed; the worktree is removed)")
             return False
@@ -918,7 +1004,8 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
 
 def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespace) -> bool:
     mode = APPS[name]
-    app = repos / name
+    app_dir = getattr(args, "app_dir", None)
+    app = Path(app_dir) if app_dir else repos / name
     print(f"\n== {name} ({mode})")
     if not (app / ".git").exists():
         print("   skipped: no clone at " + str(app))
@@ -970,6 +1057,8 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
                 settle_lock_age(app, getattr(args, "min_days", 7), getattr(args, "hold_back", False),
                                 Path(getattr(args, "appkit_lock", APPKIT / "Cargo.lock")), lock)
         drift = settle_lock_drift(before, app, getattr(args, "allow_lock_drift", False))
+        if not getattr(args, "no_tests", True):
+            run_app_tests(app, mode)
     except RuntimeError as err:
         print(f"   FAILED: {err}\n   (files are edited, not committed: git -C {app} diff / git checkout -- . to undo)")
         return False
@@ -1001,6 +1090,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--allow-downgrade", action="store_true",
                         help="bump an app whose pin (in the clone or on its upstream) is newer than the tag")
     parser.add_argument("--repos-dir", help="folder with the clones (default: the parent of this clone)")
+    parser.add_argument("--app-dir", help="the folder of the one app in --apps (a worktree whose name is not the app's,"
+                                          " e.g. <repo>/.claude/worktrees/<chat>); instead of <repos-dir>/<app>")
+    parser.add_argument("--no-tests", action="store_true",
+                        help="do not run the app's unit tests (pnpm test in its page folder) after the bump")
     args = parser.parse_args(argv)
 
     if not TAG.match(args.tag):
@@ -1010,6 +1103,9 @@ def main(argv: list[str] | None = None) -> int:
     unknown = [n for n in names if n not in APPS]
     if unknown:
         print(f"error: unknown app(s): {', '.join(unknown)} (known: {', '.join(APPS)})", file=sys.stderr)
+        return 2
+    if args.app_dir and len(names) != 1:
+        print("error: --app-dir needs exactly one app in --apps", file=sys.stderr)
         return 2
     appkit = APPKIT
     args.appkit_lock = appkit / "Cargo.lock"

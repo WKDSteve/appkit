@@ -41,7 +41,12 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    puts it back to the version of appkit's own `Cargo.lock` and checks again. A bump moves the kit only: each
    `Cargo.lock` is compared before and after the refresh, and an edge of another crate that `cargo update -p` moved
    (windows-sys under tempfile, rustix, errno, whose ranges span several 0.x lines) is named and the app is not done;
-   `--allow-lock-drift` takes it and names it in the body of the bump commit. It refuses a tag that is not on
+   `--allow-lock-drift` takes it and names it in the body of the bump commit. Before it gives up, the script puts
+   each such edge back to the state before the refresh and checks the lock with `cargo metadata --locked`: when Cargo
+   takes it, the edge is named ("put back outside appkit") and the bump goes on; when Cargo refuses (an edge is
+   needed by the new tag), the lock stays as refreshed and the app is not done. After the checks a page app
+   (`ui/`, `web/`) runs its unit tests (`pnpm test`, after `pnpm install --frozen-lockfile` in a folder without
+   `node_modules`): red tests name the app as not done, `--no-tests` skips them. It refuses a tag that is not on
    origin, and skips an app whose files to edit hold uncommitted work. It never lowers a pin: an app whose
    clone or upstream (after a fetch) already pins a newer tag is skipped, also in `--dry-run` ("would lower");
    `--allow-downgrade` lowers it on purpose. Then push each app (read `git log origin/main..HEAD` first) and
@@ -50,6 +55,10 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    A tag that asks an app for more than its pins (a change of its own code, such as `v0.56.0`: the hub is a
    window program) gets an entry in `BY_HAND` of the script. The bump prints it for each app whose pin is
    older ("by hand, not part of the bump commit"); the app makes that change in a commit of its own.
+
+   A session that works in a worktree of the app (`<repo>/.claude/worktrees/<chat>`, whose name is not the app's)
+   bumps it in place: `python tools/bump-apps.py vX.Y.Z --apps <app> --app-dir <that worktree>` (exactly one app; no
+   junction named after the app in a scratch folder).
 
    Other sessions at work in the apps are no reason to wait: `--worktree` (implies `--commit`) makes each
    bump in a throw-away git worktree of the app's `HEAD`, so their uncommitted work neither skips the app nor

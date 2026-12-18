@@ -1254,6 +1254,7 @@ class LockDriftTest(unittest.TestCase):
         self.args.worktree = True
         out = io.StringIO()
         with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                mock.patch.object(bump, "locked_check", return_value="a package is not in the lock"), \
                 contextlib.redirect_stdout(out):
             self.assertFalse(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
         self.assertIn("tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0", out.getvalue())
@@ -1263,10 +1264,34 @@ class LockDriftTest(unittest.TestCase):
         app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
         out = io.StringIO()
         with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                mock.patch.object(bump, "locked_check", return_value="a package is not in the lock"), \
                 contextlib.redirect_stdout(out):
             self.assertFalse(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
         self.assertIn("Cargo.lock: tempfile 3.27.0: windows-sys 0.61.2 -> 0.52.0", out.getvalue())
+        self.assertIn("not put back: a package is not in the lock", out.getvalue())
         self.assertEqual(len(self.git(app, "log", "--oneline").splitlines()), 1)
+        self.assertIn('"windows-sys 0.52.0"', (app / "Cargo.lock").read_text(), "the refreshed lock is left as it was")
+
+    def test_a_foreign_edge_is_put_back_when_cargo_takes_the_lock(self) -> None:
+        app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
+        out = io.StringIO()
+        with mock.patch.object(bump, "run"), mock.patch.object(bump, "refresh_locks", side_effect=self.refresh), \
+                mock.patch.object(bump, "locked_check", return_value=None) as check, contextlib.redirect_stdout(out):
+            self.assertTrue(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        check.assert_called_once()
+        lock = (app / "Cargo.lock").read_text()
+        self.assertIn('"windows-sys 0.61.2"', lock)
+        self.assertNotIn('"windows-sys 0.52.0"', lock)
+        self.assertIn("tag=v0.23.2#" + NEW_SHA, lock, "the kit itself stays at the new tag")
+        self.assertIn("put back outside appkit: Cargo.lock: tempfile 3.27.0", out.getvalue())
+        self.assertNotIn("outside appkit", self.git(app, "log", "-1", "--format=%B"))
+
+    def test_restore_edges_touches_only_the_moved_package(self) -> None:
+        before = drift_lock("0.61.2", second=True)
+        after = drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True)
+        fixed = bump.restore_edges(before, after)
+        self.assertEqual(bump.lock_drift(before, fixed), [])
+        self.assertEqual(fixed, drift_lock("0.61.2", "v0.23.2", NEW_SHA, second=True))
 
     def test_allowed_drift_is_committed_and_named_in_the_commit(self) -> None:
         app = self.pult(drift_lock("0.52.0", "v0.23.2", NEW_SHA, second=True))
@@ -1283,6 +1308,90 @@ class LockDriftTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(bump.bump_app("pult", self.tmp, "v0.23.2", NEW_SHA, self.args))
         self.assertNotIn("outside appkit", self.git(app, "log", "-1", "--format=%B"))
+
+
+class AppDirTest(unittest.TestCase):
+    """--app-dir: the one app is bumped in a folder of any name (a worktree), no junction named after the app."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.args = type("Args", (), {"dry_run": False, "commit": True, "no_lock": False})()
+
+    def test_the_app_is_bumped_in_the_given_folder_whatever_it_is_called(self) -> None:
+        repos = self.tmp / "repos"
+        repos.mkdir()
+        tree = make_app(self.tmp, "claude-chat-ai-bump", full=False)
+        subprocess.run(["git", "-C", str(tree), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(tree), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "s"],
+                       check=True)
+        self.args.app_dir = str(tree)
+        with mock.patch.object(bump, "run"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(bump.bump_app("ai-desktop", repos, "v0.23.2", NEW_SHA, self.args))
+        self.assertIn(f"@{NEW_SHA} # v0.23.2", (tree / ".github" / "workflows" / "rolling.yml").read_text())
+
+    def test_without_the_option_the_app_is_looked_up_by_name(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(bump.bump_app("ai-desktop", self.tmp, "v0.23.2", NEW_SHA, self.args))
+        self.assertIn("no clone at", out.getvalue())
+
+    def test_the_option_needs_exactly_one_app(self) -> None:
+        with mock.patch.object(bump, "resolve_tag", return_value=NEW_SHA), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(bump.main(["v0.23.2", "--apps", "pult,takt", "--app-dir", str(self.tmp)]), 2)
+
+
+class AppTestsTest(unittest.TestCase):
+    """After the bump the app's own unit tests (`pnpm test` in its page folder) run; red ones make it not done."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.args = type("Args", (), {"dry_run": False, "commit": False, "no_lock": False, "no_tests": False})()
+        self.app = make_app(self.tmp, "tasks-desktop", full=True)
+        subprocess.run(["git", "-C", str(self.app), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(self.app), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(self.app), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "s"],
+                       check=True)
+
+    def bump_with(self, fail_tests: bool) -> tuple[bool, list[list[str]], str]:
+        calls: list[list[str]] = []
+
+        def run(cmd, cwd, env=None, secret=""):
+            calls.append(cmd)
+            if fail_tests and cmd[-1] == "test":
+                raise RuntimeError("failed:\n      3 tests failed")
+
+        out = io.StringIO()
+        with mock.patch.object(bump, "run", side_effect=run), mock.patch.object(bump, "refresh_locks"), \
+                mock.patch.object(bump, "gh_token", return_value="tok"), \
+                mock.patch.object(bump.shutil, "which", return_value="pnpm"), contextlib.redirect_stdout(out):
+            ok = bump.bump_app("tasks-desktop", self.tmp, "v0.23.2", NEW_SHA, self.args)
+        return ok, calls, out.getvalue()
+
+    def test_green_tests_leave_the_app_done_and_install_a_folder_without_modules_first(self) -> None:
+        ok, calls, _ = self.bump_with(fail_tests=False)
+        self.assertTrue(ok)
+        self.assertEqual([c[1:] for c in calls if c[0] == "pnpm"], [["install", "--frozen-lockfile"], ["test"]])
+
+    def test_red_tests_make_the_app_not_done(self) -> None:
+        ok, _, out = self.bump_with(fail_tests=True)
+        self.assertFalse(ok)
+        self.assertIn("tests of tasks-desktop are red after the bump", out)
+        self.assertIn("3 tests failed", out)
+
+    def test_no_tests_skips_them(self) -> None:
+        self.args.no_tests = True
+        ok, calls, _ = self.bump_with(fail_tests=True)
+        self.assertTrue(ok)
+        self.assertNotIn("test", [c[-1] for c in calls])
+
+    def test_an_app_without_a_page_runs_no_tests(self) -> None:
+        with mock.patch.object(bump, "run") as run:
+            bump.run_app_tests(self.app, "kit")
+            bump.run_app_tests(self.app, "cargo")
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
