@@ -1,0 +1,16 @@
+[package]
+name = "appkit-install"
+version = "0.0.0"
+edition.workspace = true
+# Like appkit-uninstall: an app with an older minimum (takt: 1.90) takes this crate too.
+rust-version = "1.90"
+license.workspace = true
+publish = false
+description = "`<app> install`: a program puts its release files in place all-or-nothing, makes its Start menu entry and its Settings > Apps entry, and takes all of it back when a step fails, with no shell and no script run by an installer"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The folders of the tests, removed also when a test fails.
+appkit-scratch = { path = "../appkit-scratch" }

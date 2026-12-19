@@ -92,6 +92,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "appkit-install"
+version = "0.0.0"
+dependencies = [
+ "appkit-scratch",
+]
+
+[[package]]
 name = "appkit-keyring"
 version = "0.0.0"
 dependencies = [
