@@ -31,3 +31,12 @@ fn the_port_of_the_demo_app_is_the_one_in_the_list() {
         .expect("the port of Demo is in the list");
     assert!(entry.owner.contains("Demo"), "{}", entry.owner);
 }
+
+#[test]
+fn telemetry_desktop_owns_17620() {
+    let entry = APP_PORTS
+        .iter()
+        .find(|e| e.port == 17620)
+        .expect("17620 is in the list");
+    assert_eq!(entry.owner, "telemetry-desktop");
+}

@@ -47,6 +47,10 @@ pub const APP_PORTS: &[PortUse] = &[
         owner: "pult",
     },
     PortUse {
+        port: 17620,
+        owner: "telemetry-desktop",
+    },
+    PortUse {
         port: 17650,
         owner: "streamtap (sink)",
     },

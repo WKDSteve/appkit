@@ -234,7 +234,7 @@ source <(tasks-desktop completions bash)
 
 The default ports of the apps that run side by side are listed in
 [`appkit-testkit/src/ports.rs`](crates/appkit-testkit/src/ports.rs); `tests/ports.rs` fails when
-two share one. Free: 17612–17614, 17619–17649.
+two share one. Free: 17612–17614, 17621–17649.
 
 ## Checks
 
