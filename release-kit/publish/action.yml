@@ -36,6 +36,7 @@
 #           extra: |
 #             scripts/uninstall.ps1
 #             scripts/uninstall.sh
+#           notices: ui/node_modules/appkit-ui/THIRD_PARTY_NOTICES.md   # every archive must hold it, it is attached too
 #           notes-file: .github/rolling-notes.md
 #           title: my-app ${{ github.ref_name }}      # a release only; default: the tag
 #           version: 1.2.3                            # the program's own version, for version.json (rolling build)
@@ -118,6 +119,10 @@ inputs:
     description: More files of the repository to attach and check (one path per line).
     required: false
     default: ""
+  notices:
+    description: A notices file of the repository (THIRD_PARTY_NOTICES.md). Every .tar.gz and .zip among the built files must hold a file of that name (the app copies it into the stage folder before packing), else the publish stops; the file is attached to the release too.
+    required: false
+    default: ""
   notes-file:
     description: The words of the release page (the rolling build adds the commit below them). {tag} in it is the tag.
     required: false
@@ -162,6 +167,7 @@ runs:
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
+        NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}
@@ -193,6 +199,7 @@ runs:
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
+        NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}
@@ -234,6 +241,7 @@ runs:
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
+        NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}
@@ -264,6 +272,7 @@ runs:
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
+        NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}

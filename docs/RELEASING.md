@@ -56,6 +56,11 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    window program) gets an entry in `BY_HAND` of the script. The bump prints it for each app whose pin is
    older ("by hand, not part of the bump commit"); the app makes that change in a commit of its own.
 
+   `release-kit/publish` takes `notices:` (the notices file of an embedded kit, `THIRD_PARTY_NOTICES.md` of
+   `appkit-ui` for a hub app): the app's workflow copies the file into the stage folder before it packs, and the
+   publish stops when an archive lacks it (`release-kit/README.md`). That is a change of the app's workflow, not
+   of its pins, so the apps take it by hand after the bump.
+
    A session that works in a worktree of the app (`<repo>/.claude/worktrees/<chat>`, whose name is not the app's)
    bumps it in place: `python tools/bump-apps.py vX.Y.Z --apps <app> --app-dir <that worktree>` (exactly one app; no
    junction named after the app in a scratch folder).

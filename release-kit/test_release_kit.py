@@ -2027,6 +2027,45 @@ class PublishTest(unittest.TestCase):
         self.assertIn("two files are called install.ps1", res.stderr)
         self.assertEqual(self.calls(), [])
 
+    def notices_dist(self, with_notice: bool) -> Path:
+        """A dist folder whose archives (tar.gz and zip) hold THIRD_PARTY_NOTICES.md, or do not."""
+        import io
+        import tarfile
+        import zipfile
+
+        notice = self.tmp / "THIRD_PARTY_NOTICES.md"
+        notice.write_text("emojibase-data MIT\n", encoding="utf-8")
+        with tarfile.open(self.dist / "demo-hub-linux-x86_64.tar.gz", "w:gz") as t:
+            names = ["demo-hub"] + (["THIRD_PARTY_NOTICES.md"] if with_notice else [])
+            for name in names:
+                info = tarfile.TarInfo("./" + name)
+                info.size = 1
+                t.addfile(info, io.BytesIO(b"x"))
+        with zipfile.ZipFile(self.dist / "demo-hub-win.zip", "w") as z:
+            z.writestr("demo-hub.exe", "x")
+            if with_notice:
+                z.writestr("THIRD_PARTY_NOTICES.md", "x")
+        return notice
+
+    def test_notices_in_every_archive_are_attached_too(self) -> None:
+        notice = self.notices_dist(True)
+        res = self.publish(NOTICES=notice.as_posix(), EXPECT="3")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("THIRD_PARTY_NOTICES.md", "".join(self.calls()))
+
+    def test_an_archive_without_the_notices_stops_the_publish(self) -> None:
+        notice = self.notices_dist(False)
+        res = self.publish(NOTICES=notice.as_posix(), EXPECT="3")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("does not hold THIRD_PARTY_NOTICES.md", res.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_missing_notices_file_stops_the_publish(self) -> None:
+        res = self.publish(NOTICES=(self.tmp / "none.md").as_posix())
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("no such notices file", res.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_the_stamped_scripts_carry_the_channel(self) -> None:
         # A fake gh that keeps a copy of what is uploaded.
         keep = self.tmp / "kept"

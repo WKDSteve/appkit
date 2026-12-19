@@ -35,6 +35,7 @@ fail() {
 SHA="${SHA:-}"
 APP="${APP:-}"
 EXTRA="${EXTRA:-}"
+NOTICES="${NOTICES:-}"
 NOTES_FILE="${NOTES_FILE:-}"
 TITLE="${TITLE:-}"
 VERSION="${VERSION:-}"
@@ -166,6 +167,23 @@ while IFS= read -r extra; do
     [ -f "$extra" ] || fail "no such extra file: $extra"
     add "$extra"
 done <<< "$EXTRA"
+
+# Notices of the code the program embeds (THIRD_PARTY_NOTICES.md of appkit-ui): MIT wants the notice in every copy, so
+# every archive among the built files must hold the file (the app puts it into the stage folder before it packs), and
+# the file itself goes up beside the files, which also covers a bare program (the rolling build of Windows).
+if [ -n "$NOTICES" ]; then
+    [ -f "$NOTICES" ] || fail "no such notices file: $NOTICES"
+    notice_name="$(basename "$NOTICES")"
+    for name in "${built[@]}"; do
+        case "$name" in
+            *.tar.gz | *.tgz | *.zip) ;;
+            *) continue ;;
+        esac
+        "$PYTHON" "$KIT/archive_has.py" "$FILES/$name" "$notice_name" ||
+            fail "the archive $name does not hold $notice_name: copy $NOTICES into the stage folder before packing"
+    done
+    add "$NOTICES"
+fi
 
 # The install scripts of the kit, stamped for this app and this channel.
 stamp() {

@@ -304,6 +304,13 @@ is stamped with both and picks by `uname -s`; `--kind` on the command line wins 
 the second set. The asset of a macOS build need not name `{triple}`: it is Apple silicon by definition.
 `extra` attaches more files of the repository (an `uninstall.ps1`), checked like the rest.
 
+`notices` names the notices file of the code the program embeds (a hub that embeds `appkit-ui` passes
+`ui/node_modules/appkit-ui/THIRD_PARTY_NOTICES.md`: emojibase-data is MIT, which wants the notice in every copy). The
+workflow copies the file into the stage folder before it packs the archive (`cp ... stage/`, next to `LICENSE`); `publish`
+then opens every `.tar.gz`, `.tgz` and `.zip` among the built files and **stops** when one lacks a file of that name (at
+the top or in one folder), and attaches the file to the release as well, which also covers a bare program (the rolling
+Windows `.exe`). A bare program is not opened. Without `notices` nothing changes.
+
 The release page of a tag: `title` is its title (default: the tag; one line), and `{tag}` in the file of
 `notes-file` is replaced by the tag, so the notes can link the files of exactly that release
 (`…/releases/tag/{tag}`). The rolling build names its commit in its title itself. A draft
