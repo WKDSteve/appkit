@@ -24,6 +24,8 @@ use appkit_core::child::{self, Environment, Leftovers, Run, Start, Stream};
 use appkit_core::family;
 use appkit_core::identity::AppIdentity;
 
+mod apps_entry;
+
 use crate::cli_entry;
 use crate::env::Env;
 use crate::instance;
@@ -42,6 +44,8 @@ pub struct Background<'a> {
     /// What `uninstall` tells the person to run to delete the program file, which a running
     /// program cannot delete (`scripts/uninstall`): the script is the app's, shipped with it.
     pub uninstall_script: &'a str,
+    /// The version of the app (`env!("CARGO_PKG_VERSION")` of the app): what Settings > Apps shows for it.
+    pub version: &'a str,
 }
 
 impl Background<'_> {
@@ -679,6 +683,7 @@ fn autostart_in(identity: &AppIdentity, env: &Env, reg: &dyn Registry) -> Option
         },
         extra_files: &[],
         uninstall_script: "",
+        version: "0.0.0",
     };
     startup_entry(&other, Autostart::Status, Path::new(""), env, reg)
         .ok()
@@ -780,6 +785,11 @@ fn system_registry(words: &[&str]) -> Result<RegOutput, String> {
         ["delete", key, "/v", value, "/f"] => match winreg::delete(key, value) {
             Ok(true) => answer(true, String::new(), String::new()),
             Ok(false) => answer(false, String::new(), "the value is not there".to_owned()),
+            Err(e) => answer(false, String::new(), e),
+        },
+        ["delete", key, "/f"] => match winreg::delete_key(key) {
+            Ok(true) => answer(true, String::new(), String::new()),
+            Ok(false) => answer(false, String::new(), "the key is not there".to_owned()),
             Err(e) => answer(false, String::new(), e),
         },
         _ => Err(format!(
@@ -1324,6 +1334,10 @@ async fn install_steps_beside(
             &env,
             Ok(&SystemRegistry as &dyn Registry),
         )?);
+        // The tests of the program leave the registry of the machine alone, the entry included.
+        if env.get(&no_login_sync(app)).is_none() {
+            out.push_str(&apps_entry::install_step(app, &target, &SystemRegistry));
+        }
     } else {
         // It may be registered for another copy: then it is pointed here.
         let sync = env.get(&no_login_sync(app)).is_none();
@@ -1890,6 +1904,9 @@ async fn uninstall_steps(app: &Background<'_>, opts: UninstallOptions) -> Result
     } else {
         step(autostart(app, Autostart::Off), &mut out);
         step(remove_shortcut(app, &env), &mut out);
+        if cfg!(windows) {
+            step(apps_entry::uninstall_step(app, &SystemRegistry), &mut out);
+        }
     }
     if let Some(path) = command_path(app, &env) {
         step(
@@ -2317,6 +2334,7 @@ mod tests {
         },
         extra_files: &EXTRA,
         uninstall_script: "scripts/rules-uninstall",
+        version: "0.0.0",
     };
     const RUN_VALUE: &str = "rules-desktop";
 

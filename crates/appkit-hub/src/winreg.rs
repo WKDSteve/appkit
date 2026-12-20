@@ -11,9 +11,9 @@ use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
 };
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteKeyValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW,
-    RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ, REG_SZ,
-    RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
+    RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
+    RegQueryInfoKeyW, RegSetKeyValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
 };
 
 /// The largest value that is read: a path, or a command line.
@@ -350,6 +350,26 @@ pub fn delete(key: &str, value: &str) -> Result<bool, String> {
     }
 }
 
+/// Remove `key` with everything below it. Whether it was there: a key that is not there is not an error.
+///
+/// # Errors
+///
+/// What the system said (a key that is there and may not be removed).
+pub fn delete_key(key: &str) -> Result<bool, String> {
+    let (root, sub) = split(key)?;
+    // Never a root itself: `RegDeleteTreeW` with no subkey empties the whole root.
+    if sub.len() <= 1 {
+        return Err(format!("not a key below a root: {key}"));
+    }
+    // SAFETY: `sub` ends with a NUL.
+    let code = unsafe { RegDeleteTreeW(root, sub.as_ptr()) };
+    match code {
+        ERROR_SUCCESS => Ok(true),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(false),
+        other => Err(os_error(other)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,6 +394,18 @@ mod tests {
             delete(r"HKCU\Software\appkit-test-no-such-key-6f1c", "x"),
             Ok(false)
         );
+    }
+
+    /// Removing a key that is not there is no error, and a root is never removed (it would empty the hive). The test
+    /// writes nothing.
+    #[test]
+    fn a_key_that_is_not_there_is_not_an_error_and_a_root_is_refused() {
+        assert_eq!(
+            delete_key(r"HKCU\Software\appkit-test-no-such-key-6f1c"),
+            Ok(false)
+        );
+        assert!(delete_key("HKCU").is_err());
+        assert!(delete_key(r"HKCU\").is_err());
     }
 
     /// Listing the values of a key of every Windows: the system variables have `windir` and `Path`, one of them is an

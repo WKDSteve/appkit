@@ -82,6 +82,7 @@ pub(crate) fn other(identity: &AppIdentity) -> Background<'_> {
         },
         extra_files: &[],
         uninstall_script: "",
+        version: "0.0.0",
     }
 }
 

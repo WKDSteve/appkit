@@ -682,6 +682,7 @@ mod tests {
         },
         extra_files: &[],
         uninstall_script: "scripts/rules-uninstall",
+        version: "0.0.0",
     };
     const APP: SetupApp<'static> = SetupApp {
         background: &BACKGROUND,

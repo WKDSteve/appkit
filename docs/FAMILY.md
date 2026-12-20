@@ -70,6 +70,16 @@ Every install makes the app a command named after the app, in any new terminal: 
 - The tests of a hub program (`<PREFIX>_NO_LOGIN_SYNC`) make no starter unless they set
   `APPKIT_FAMILY_DIR`, and then never touch the `PATH` of the user.
 
+### Settings > Apps
+
+On Windows `install` also lists the app in Settings > Apps: the key
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<app>-hub` (no administrator rights) with
+`DisplayName`, `Publisher`, `DisplayVersion` (`Background::version`, the version of the app), `InstallLocation`,
+`DisplayIcon` and `UninstallString` (`"<program>" uninstall`). An update replaces the values; `uninstall` removes the
+key with the rest. The name is not the bare `<app>`: that key is the one a setup writes, and `install` refuses
+beside it. The program file itself stays after `uninstall` (a running program cannot delete itself; the script
+named in `Background::uninstall_script` does). The tests of a hub program (`NO_LOGIN_SYNC`) never write it.
+
 ### Tab completion
 
 `<app> completions powershell` prints a `Register-ArgumentCompleter` block, `<app> completions bash` a `complete`
