@@ -11,6 +11,7 @@ is copied into the app except a one-line `uses:` and the file of paths.
 | `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
 | `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
 | `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. |
+| `pnpm-resolution/` | A GitHub Action: the `resolution:` of every appkit package of the page's `pnpm-lock.yaml` still carries `path: <folder>` (`check_pnpm_resolution.py`). One check for all apps, see below. |
 
 ## The shape every app's CI has
 
@@ -103,6 +104,35 @@ has solved that.
 
 The kit says which runner a job may take; it does not change any. A public repository may use hosted runners (free),
 a private one has none here.
+
+## The pnpm resolution check (`pnpm-resolution/`)
+
+A `pnpm add` or `pnpm update` can rewrite the `resolution:` of `appkit-ui` / `appkit-web` in `pnpm-lock.yaml` without
+`path: ui-kit` / `path: web-kit`. The machine that ran it keeps working; a fresh `pnpm install --frozen-lockfile` extracts the
+whole repository and finds no package files. This was a copy in `tools/check-appkit-pin.py` of every app; it lives here once.
+
+- The packages are **read from the lock**: everything it takes from `WKDSteve/appkit` (a dependency with a
+  `github:WKDSteve/appkit#<tag>&path:<folder>` specifier, or an entry of `packages:` named by that repository). An app that
+  takes `appkit-ui` alone (rules-desktop) is checked for that alone; nothing is listed per app. `require` names packages
+  that must be there (an app that always has both says `appkit-ui,appkit-web`).
+- Every entry of a package needs `path: <its folder>` in its `resolution`. The pnpm 10.29.2 form `{path, tarball}` is valid,
+  as is `{gitHosted: true, path, tarball}`; `integrity` and `gitHosted` are not demanded (an `integrity` written earlier
+  fails to extract the new tarball). A resolution without `path:` is reported, as is a dependency without a package entry or a key
+  that lost its `#path:`.
+- Not part of it: the pin of `Cargo.lock` to the tag and the actions of the release-kit (the app's `check-appkit-pin.py`).
+
+In the app's hygiene job, after the checkout, pinned like every part of the kit:
+
+```yaml
+      - uses: WKDSteve/appkit/ci-kit/pnpm-resolution@<sha> # vX.Y.Z
+        with:
+          lock: ui/pnpm-lock.yaml        # the default
+          require: appkit-ui             # optional
+```
+
+Locally (from the app): `python <appkit>/ci-kit/check_pnpm_resolution.py --lock ui/pnpm-lock.yaml`; exit 0 holds, 1 lists
+the findings, 2 means the lock cannot be read. The job `ci-kit` of this repository shows it on a test app: the lock
+fixtures of the four apps (`testdata/pnpm-locks/`) go through the action.
 
 ## Tests
 

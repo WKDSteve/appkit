@@ -1,0 +1,36 @@
+# ci-kit/pnpm-resolution: the `resolution:` of the appkit packages in the pnpm lock of the page keeps its `path:`.
+#
+#   - uses: WKDSteve/appkit/ci-kit/pnpm-resolution@<sha> # vX.Y.Z
+#     with:
+#       lock: ui/pnpm-lock.yaml     # the default
+#       require: appkit-ui          # optional: names that must be in the lock (comma separated)
+#
+# Put it in the hygiene job, which needs the checkout of the app. The check lives in the kit (check_pnpm_resolution.py)
+# and runs from the commit the app pinned, so there is no copy in the app that could drift. The packages are read from
+# the lock (everything it takes from WKDSteve/appkit), nothing is listed per app. The pin of Cargo.lock to the tag is not
+# part of it: that stays with the app.
+
+name: ci-kit pnpm-resolution
+description: Fail when a pnpm lock entry of an appkit package lost `path: <folder>` in its resolution.
+
+inputs:
+  lock:
+    description: The pnpm-lock.yaml of the page.
+    required: false
+    default: ui/pnpm-lock.yaml
+  require:
+    description: Package names that must be in the lock, separated by commas (default none).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        LOCK: ${{ inputs.lock }}
+        REQUIRE: ${{ inputs.require }}
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        & $py "${{ github.action_path }}/../check_pnpm_resolution.py" --lock $env:LOCK --require=$env:REQUIRE
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

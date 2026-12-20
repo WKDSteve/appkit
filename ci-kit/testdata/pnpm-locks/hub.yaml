@@ -1,0 +1,37 @@
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      appkit-ui:
+        specifier: github:WKDSteve/appkit#v0.114.0&path:ui-kit
+        version: https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:ui-kit(svelte@5.57.2)
+      appkit-web:
+        specifier: github:WKDSteve/appkit#v0.114.0&path:web-kit
+        version: https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:web-kit
+      markdown-it:
+        specifier: 15.0.3
+        version: 15.0.3
+
+packages:
+
+  argparse@3.0.4:
+    resolution: {integrity: sha512-x}
+
+  appkit-ui@https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:ui-kit:
+    resolution: {gitHosted: true, path: ui-kit, tarball: https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf}
+    version: 0.0.0
+
+  appkit-web@https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:web-kit:
+    resolution: {gitHosted: true, path: web-kit, tarball: https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf}
+    version: 0.0.0
+
+snapshots:
+
+  appkit-ui@https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:ui-kit(svelte@5.57.2):
+    dependencies:
+      svelte: 5.57.2
+
+  appkit-web@https://codeload.github.com/WKDSteve/appkit/tar.gz/3e0e19e6c3a5fc5330a888a4a288adf1854c50bf#path:web-kit: {}
+
