@@ -11,7 +11,7 @@
 # part of it: that stays with the app.
 
 name: ci-kit pnpm-resolution
-description: Fail when a pnpm lock entry of an appkit package lost `path: <folder>` in its resolution.
+description: "Fail when a pnpm lock entry of an appkit package lost its path in the resolution."
 
 inputs:
   lock:

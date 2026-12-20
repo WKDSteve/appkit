@@ -266,6 +266,17 @@ class KitFiles(unittest.TestCase):
                 with self.subTest(path=path.name, ref=ref):
                     self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
+    def test_the_manifest_of_every_action_is_valid_yaml_in_the_places_github_parses_strictly(self):
+        # A plain scalar with ": " (`description: ... path: <folder> ...`) is "Mapping values are not allowed": the runner
+        # refuses the whole action. No YAML library is needed to see it on the header lines.
+        for path in KIT.glob("*/action.yml"):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                match = re.match(r"^(?:name|description):\s+([^\"'\s].*)$", line)
+                if match:
+                    with self.subTest(path=path.parent.name, line=number):
+                        self.assertNotIn(": ", match.group(1))
+                        self.assertNotRegex(match.group(1), r"\s#")
+
     def test_the_lock_age_cache_is_saved_only_after_a_check_that_went_through(self):
         # A check that stopped half way keeps the dates it found; saved under the key of Cargo.lock, that half cache
         # would be a hit for every later run and never be completed.
