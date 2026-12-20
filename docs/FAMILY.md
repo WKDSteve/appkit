@@ -77,8 +77,9 @@ On Windows `install` also lists the app in Settings > Apps: the key
 `DisplayName`, `Publisher`, `DisplayVersion` (`Background::version`, the version of the app), `InstallLocation`,
 `DisplayIcon` and `UninstallString` (`"<program>" uninstall`). An update replaces the values; `uninstall` removes the
 key with the rest. The name is not the bare `<app>`: that key is the one a setup writes, and `install` refuses
-beside it. The program file itself stays after `uninstall` (a running program cannot delete itself; the script
-named in `Background::uninstall_script` does). The tests of a hub program (`NO_LOGIN_SYNC`) never write it.
+beside it. `uninstall` moves the installed program file to `%TEMP%\<binary>-removed-<pid>.exe` (a running program
+cannot delete itself, but can be renamed; the next uninstall sweeps the file, as `appkit-uninstall` does); any other
+program (a build in a repository) is left, and the script named in `Background::uninstall_script` deletes it. The tests of a hub program (`NO_LOGIN_SYNC`) never write it.
 
 ### Tab completion
 

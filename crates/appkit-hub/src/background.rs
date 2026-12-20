@@ -967,7 +967,7 @@ fn uninstall_closing(
             dir.display()
         ));
     }
-    out.push_str(&program_left_text(app, exe));
+    out.push_str(&program_step(app, env, exe));
     push_setup_note(out, setup);
 }
 
@@ -1978,6 +1978,60 @@ fn remove_old_start_script(dir: &Path) {
     let _ = std::fs::remove_file(dir.join("start-hub.vbs"));
 }
 
+/// The program file at the end of `uninstall`. The installed program (Windows) cannot delete itself, but it can be
+/// renamed while it runs: it is moved to the folder for temporary files (what `appkit-uninstall` does), so that
+/// "Uninstall" in Settings > Apps leaves nothing in the install folder. Any other program (a build in a repository, a
+/// setup's) is never moved: it says who deletes it. The tests of the program (`NO_LOGIN_SYNC`) leave it alone.
+fn program_step(app: &Background<'_>, env: &Env, exe: &Path) -> String {
+    let installed = installed_program(app, env).ok();
+    if cfg!(windows)
+        && env.get(&no_login_sync(app)).is_none()
+        && let Some(installed) = installed
+    {
+        let temp = env.path("TEMP").unwrap_or_else(std::env::temp_dir);
+        if let Ok(moved) = move_program_aside(app, exe, &installed, &temp) {
+            return format!(
+                "the program file is moved to {} (the next uninstall sweeps it)\n",
+                moved.display()
+            );
+        }
+    }
+    program_left_text(app, exe)
+}
+
+/// Move `exe` to `temp` as `<binary>-removed-<pid>.exe` when it is the program that `install` put at `installed`, and
+/// take the earlier ones away (nothing runs from them by now); the install folder goes when it is empty then.
+///
+/// # Errors
+///
+/// `exe` is not the installed program, or the move failed: nothing is changed then.
+fn move_program_aside(
+    app: &Background<'_>,
+    exe: &Path,
+    installed: &Path,
+    temp: &Path,
+) -> Result<PathBuf, String> {
+    match (std::fs::canonicalize(exe), std::fs::canonicalize(installed)) {
+        (Ok(a), Ok(b)) if a == b => {}
+        _ => return Err("not the installed program".to_owned()),
+    }
+    let head = format!("{}-removed-", app.identity().binary);
+    for entry in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&head) && name.ends_with(".exe") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let moved = temp.join(format!("{head}{}.exe", std::process::id()));
+    std::fs::rename(exe, &moved).map_err(|e| format!("cannot move {}: {e}", exe.display()))?;
+    if let Some(dir) = installed.parent() {
+        // Only an empty folder goes; `remove_dir` refuses one with anything in it.
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(moved)
+}
+
 /// What `uninstall` says about the program file it leaves, and who deletes it.
 fn program_left_text(app: &Background<'_>, exe: &Path) -> String {
     format!(
@@ -2844,6 +2898,30 @@ mod tests {
             shell_folder(&env, &desktop, &LinkPlace::StartMenu).unwrap(),
             PathBuf::from(r"C:\Users\a\AppData\Roaming\Microsoft\Windows\Start Menu\Programs")
         );
+    }
+
+    #[test]
+    fn uninstall_moves_the_installed_program_aside_and_nothing_else() {
+        let root = Scratch::new("hub-move-aside");
+        let (bin, temp) = (root.join("bin"), root.join("temp"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+        let installed = bin.join(APP.identity().program_file());
+        std::fs::write(&installed, "program").unwrap();
+        // An earlier removal left its file: it is swept.
+        let old = temp.join("rules-hub-removed-1.exe");
+        std::fs::write(&old, "old").unwrap();
+        // A build somewhere else is never moved.
+        let build = root.join("rules-hub.exe");
+        std::fs::write(&build, "build").unwrap();
+        assert!(move_program_aside(&APP, &build, &installed, &temp).is_err());
+        assert!(build.is_file() && installed.is_file());
+
+        let moved = move_program_aside(&APP, &installed, &installed, &temp).unwrap();
+        assert!(!installed.exists(), "the install folder holds no program");
+        assert_eq!(std::fs::read_to_string(&moved).unwrap(), "program");
+        assert!(!old.exists(), "an earlier file is swept");
+        assert!(!bin.exists(), "an empty install folder goes");
     }
 
     #[test]
