@@ -176,7 +176,7 @@ jobs:
       - run: python tools/check-rule-ids.py
       # No process is started by hand: only through appkit_core::child and appkit_hub::launch (docs/PROCESSES.md).
       - run: python tools/check-process-starts.py
-      - run: python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css
+      - run: python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css
 
   # install.sh on the systems it installs for: the stamp and the install tests on a real Mac (the app kind: BSD tar,
   # awk, mktemp, cp) and on Linux. publish.sh and install.ps1 stay with the job below (bash 3.2 of macOS has no mapfile).

@@ -66,6 +66,10 @@ import MenuBar, { type Menu } from 'appkit-ui/MenuBar.svelte';
 import { installTooltips, tooltip } from 'appkit-ui/tooltip';
 ```
 
+A page that draws no areas, no file text and no `base.css` (a phone page that counts every byte of its start) loads
+`appkit-ui/tokens-core.css` instead of `tokens.css`: the same tokens without `--area-*` and `--tok-*`, about 1.5 kB
+less of minified CSS. Never both.
+
 Take what is large from its own path, never from the root (`appkit-ui`): a bundler keeps a module that the root
 reaches whenever it cannot prove the module free of side effects, used or not. The markdown parser
 (`parseMarkdown`, markdown-it, about 100 kB) is therefore only `appkit-ui/markdown`; the root offers the light

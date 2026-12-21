@@ -9,7 +9,8 @@ The kit knows no app; code moves here when a second app needs it, not ahead of t
 - Security: [SECURITY.md](SECURITY.md). The guard of `appkit-hub` (`crates/appkit-hub/src/guard.rs`) has eight steps
   in a fixed order, and the page gets a strict CSP with Trusted Types. Do not loosen either to make a feature work.
 - Processes start only through `appkit_core::child` and `appkit_hub::launch` ([docs/PROCESSES.md](docs/PROCESSES.md)).
-- Colours in the CSS of `ui-kit` come from `ui-kit/src/tokens.css` only.
+- Colours in the CSS of `ui-kit` come from `ui-kit/src/tokens.css` only (`tokens-core.css` repeats a part of it, held
+  by `tokens.test.ts`).
 - Releases and how the apps take a tag: [docs/RELEASING.md](docs/RELEASING.md), `tools/bump-apps.py`. An app picks up
   the kit only by its pins (crates, `appkit-ui`, `appkit-web`, release-kit); this file and `.mwgrc` do not reach
   the apps, each app has its own.
@@ -22,7 +23,7 @@ CI (`.github/workflows/ci.yml`) runs on pushes to `main`. Run what you touched b
   `cargo test --workspace --all-features --locked`
 - Tools and hygiene: `python tools/run-unittests.py tools` (the same tests as `python -m unittest discover tools`, four
   processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`,
-  `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css`
+  `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css`
 - `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)
 

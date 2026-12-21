@@ -3,6 +3,7 @@
 // person with red-green blindness (simulated, Machado et al. 2009, severity 1).
 import { describe, expect, it } from 'vitest';
 import css from './tokens.css?raw';
+import core from './tokens-core.css?raw';
 import { TOKEN_CLASSES } from './highlight';
 
 type Pair = { light: string; dark: string };
@@ -134,5 +135,22 @@ describe('the colours of text', () => {
   it('--accent-text has at least 4.5:1 on --accent in both themes', () => {
     const [on, accent] = [token('accent-text'), token('accent')];
     for (const theme of themes) expect(contrast(on[theme], accent[theme]), theme).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('tokens-core.css', () => {
+  // comments out, one line per declaration or selector
+  const lines = (text: string) =>
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+  it('is tokens.css without the colours of areas and of highlighted text, and nothing else', () => {
+    const all = lines(css);
+    const without = all.filter((line) => !/^--(area|tok)-/.test(line));
+    expect(all.length - without.length).toBe(8 + TOKEN_CLASSES.length);
+    expect(lines(core)).toEqual(without);
   });
 });

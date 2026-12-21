@@ -100,6 +100,8 @@ return {
           "ui-kit/src",
           "--tokens",
           "ui-kit/src/tokens.css",
+          "--tokens",
+          "ui-kit/src/tokens-core.css",
         },
         timeout = "2m",
       },
