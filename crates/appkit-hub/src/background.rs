@@ -1827,12 +1827,14 @@ pub struct UninstallOptions {
 
 /// The files every hub keeps in the config folder; those of the app are added by [`Background`].
 /// Nothing else is ever removed there.
-const KIT_FILES: [&str; 6] = [
+const KIT_FILES: [&str; 7] = [
     "config.json",
     // The lock of its writers (`config::locked`), which stays beside it.
     "config.json.lock",
     "usage.json",
     "hub.json",
+    // The lock of a start (`instance::start_lock`), which stays beside it.
+    instance::START_LOCK_FILE,
     "control.secret",
     "hub.log",
 ];
@@ -3226,6 +3228,17 @@ mod tests {
         assert!(!dir.exists());
     }
 
+    /// So does a start, which leaves the file of its lock.
+    #[tokio::test]
+    async fn purging_takes_the_lock_file_of_a_start_too() {
+        let dir = settings_dir("start-lock");
+        drop(instance::start_lock(&dir).await.unwrap());
+        assert!(dir.join("hub.start.lock").is_file());
+        let text = purge_settings(&dir).unwrap();
+        assert!(text.contains("folder is removed"), "{text}");
+        assert!(!dir.exists());
+    }
+
     #[test]
     fn purging_leaves_a_file_that_is_not_the_apps_and_so_the_folder() {
         let dir = settings_dir("other");
@@ -3416,31 +3429,6 @@ mod tests {
         assert!(!started_now(""));
     }
 
-    /// A hub of this app on a port of the test: it answers `hello` with `instance`, as often as asked.
-    async fn answering_hub(instance: &str) -> u16 {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let body = serde_json::json!({ "app": IDENTITY.app, "instance": instance }).to_string();
-        tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let body = body.clone();
-                tokio::spawn(async move {
-                    let mut head = [0u8; 4096];
-                    let _ = stream.read(&mut head).await;
-                    let reply = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-                    let _ = stream.write_all(reply.as_bytes()).await;
-                });
-            }
-        });
-        port
-    }
-
     /// A child that ends at once: what `start` started, for `wait_for_hub`.
     fn ended_child() -> std::process::Child {
         #[cfg(windows)]
@@ -3471,7 +3459,7 @@ mod tests {
         let scratch = Scratch::new("bg-start-own");
         let dir = scratch.path().to_path_buf();
         let instance = "ab".repeat(16);
-        let port = answering_hub(&instance).await;
+        let port = instance::answering_hub(IDENTITY.app, &instance).await;
         let record = |pid: u32| appkit_core::registry::HubRecord {
             app: IDENTITY.app.to_owned(),
             port,

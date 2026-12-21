@@ -117,6 +117,11 @@ killed is not believed. On Windows the process must also have started before the
 that a process id the system gave to another program later is not taken for the app. No port is asked:
 before a real hand-over the caller talks to the app anyway (and checks `instance` there).
 
+A hub takes the lock of its start before it looks for another hub and drops it once its own `hub.json` is
+written (`appkit_hub::instance::start_lock`, the file `hub.start.lock` beside it): without it two starts at the
+same moment both find no hub, and when a stranger holds the wanted port each comes up on a free one. The system
+frees the lock when the process ends, also after a crash; the file stays and says nothing by itself.
+
 ## The API
 
 ```rust
