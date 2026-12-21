@@ -967,7 +967,12 @@ fn uninstall_closing(
             dir.display()
         ));
     }
-    out.push_str(&program_step(app, env, exe));
+    // After a failed step the program stays where the person can run `uninstall` again.
+    if failed.is_empty() {
+        out.push_str(&program_step(app, env, exe));
+    } else {
+        out.push_str(&program_left_text(app, exe));
+    }
     push_setup_note(out, setup);
 }
 
@@ -1904,9 +1909,6 @@ async fn uninstall_steps(app: &Background<'_>, opts: UninstallOptions) -> Result
     } else {
         step(autostart(app, Autostart::Off), &mut out);
         step(remove_shortcut(app, &env), &mut out);
-        if cfg!(windows) {
-            step(apps_entry::uninstall_step(app, &SystemRegistry), &mut out);
-        }
     }
     if let Some(path) = command_path(app, &env) {
         step(
@@ -1915,6 +1917,14 @@ async fn uninstall_steps(app: &Background<'_>, opts: UninstallOptions) -> Result
         );
     }
     unregister_from_family(app, &env);
+    // The entry in Settings > Apps goes only when every step went well: else it stays, to try again from there
+    // (the program file stays then too, see `uninstall_closing`).
+    if cfg!(windows) && env.get(&no_login_sync(app)).is_none() && failed.is_empty() {
+        match apps_entry::uninstall_step(app, &SystemRegistry) {
+            Ok(text) => out.push_str(&text),
+            Err(e) => failed.push(e),
+        }
+    }
     uninstall_closing(
         app,
         &env,
@@ -2922,6 +2932,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&moved).unwrap(), "program");
         assert!(!old.exists(), "an earlier file is swept");
         assert!(!bin.exists(), "an empty install folder goes");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_program_is_not_moved_after_a_failed_step_of_uninstall() {
+        let root = Scratch::new("hub-closing-failed");
+        let (bin, temp) = (root.join("bin"), root.join("temp"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+        let installed = bin.join(APP.identity().program_file());
+        std::fs::write(&installed, "program").unwrap();
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let env = Env::from_pairs([
+            (APP.identity().var("INSTALL_DIR"), path(&bin)),
+            (APP.identity().var("CONFIG_DIR"), path(&root.join("config"))),
+            ("TEMP".to_owned(), path(&temp)),
+        ]);
+        let closing = |failed: &mut Vec<String>| {
+            let mut out = String::new();
+            let opts = UninstallOptions::default();
+            uninstall_closing(&APP, &env, opts, &installed, None, &mut out, failed);
+            out
+        };
+        let out = closing(&mut vec!["the hub did not stop".to_owned()]);
+        assert!(installed.is_file(), "{out}");
+        assert!(out.contains("the program file is left at"), "{out}");
+
+        let out = closing(&mut Vec::new());
+        assert!(!installed.exists(), "{out}");
     }
 
     #[test]
