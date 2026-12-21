@@ -6,7 +6,8 @@ kits (`ui-kit` as `appkit-ui`, `web-kit` as `appkit-web`) alike: an app pins all
 tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the pins name one commit.
 
 1. **`main` is green.** The CI of the very commit that gets the tag passed on Linux and Windows,
-   with `cargo deny` and `cargo audit`.
+   with `cargo deny` and `cargo audit`. A macOS job that got no hosted runner does not turn the run red (job
+   `macos verdict`); it has tested nothing, so read the warning before a release that changes `cfg(unix)` code.
 2. **The version says what changed.** While the version is `0.x`, a change of anything public
    (a type, a function, a field, a route of the core, the order or the meaning of a check of the
    guard) raises the minor number (`0.1.0` to `0.2.0`); a fix that keeps all of it raises the patch
