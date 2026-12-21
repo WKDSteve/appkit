@@ -54,6 +54,7 @@
     "./text": "./src/text.ts",
     "./toast": "./src/toast.ts",
     "./tooltip": "./src/tooltip.ts",
+    "./viewTabMenu": "./src/viewTabMenu.ts",
     "./zones": "./src/zones.ts",
     "./*.svelte": "./src/*.svelte"
   },

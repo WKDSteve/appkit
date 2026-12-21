@@ -73,6 +73,21 @@ export {
   type SubmenuItem,
 } from './menu';
 export {
+  groupsOfTab,
+  isViewOfGroups,
+  viewMenu,
+  viewMenuItems,
+  type OfferedView,
+  type ViewEntry,
+  type ViewFacts,
+  type ViewGroup,
+  type ViewGroupForm,
+  type ViewMenuEntry,
+  type ViewMenuTexts,
+  type ViewRadio,
+  type ViewTab,
+} from './viewTabMenu';
+export {
   CONFLICT_CODES,
   CONFLICTS_MAX,
   DEFAULT_CONFLICT_MODE,
