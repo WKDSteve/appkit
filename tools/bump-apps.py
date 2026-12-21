@@ -183,6 +183,9 @@ BY_HAND = [
      "Some(&control.to_hex())) with the secret the hub wrote, so a secret that a next hub wrote before its record "
      "stays (remove_own takes whatever secret is there while hub.json still names the ending hub); a test where a "
      "next hub's secret is written between the end and the clean-up, where the app has one"),
+    ("v0.117.0", ("full",),
+     "every `Background` literal sets `version` (the app's env!(\"CARGO_PKG_VERSION\"), shown in Settings > Apps; "
+     "a literal that only stands for another app's login entry may say \"0.0.0\"): the build fails without it"),
 ]
 
 
