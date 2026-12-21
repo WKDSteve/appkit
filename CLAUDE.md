@@ -17,7 +17,7 @@ The kit knows no app; code moves here when a second app needs it, not ahead of t
 
 ## Checks
 
-CI (`.github/workflows/ci.yml`) runs on pushes to `main`. Run what you touched before you push:
+CI (`.github/workflows/ci.yml`, the macOS legs in `ci-macos.yml`) runs on pushes to `main`. Run what you touched before you push:
 
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
   `cargo test --workspace --all-features --locked`
@@ -31,7 +31,7 @@ Before a push the whole stand is checked in a worktree of its own with `testing 
 `.github/workflows/ci.yml`; profiles `fast`, `quick`, `full`): `nvim -n -i NONE --headless -u NONE -l "$REPOS_DIR/testing.nvim/scripts/testing.lua" ci commit HEAD --base=origin/main --no-wsl --root=<appkit> -- --cached`
 (`--quick --no-wsl` per commit; cargo and node live on Windows, so never `--wsl`; set `CARGO_TARGET_DIR` to the `target/`
 of the main checkout). Expensive steps run through `tools/ci-affected.py` and only when the diff reaches their folders.
-Not in it: the MSRV check (toolchain 1.90.0), the hosted macOS/ubuntu jobs and ci-kit (`testing ci remote`).
+Not in it: the MSRV check (toolchain 1.90.0), the hosted Ubuntu jobs and ci-kit (`testing ci remote`) and the hosted macOS jobs (`testing ci remote --workflow=ci-macos`).
 
 Commits: `type(scope): what changed` (scopes such as `hub`, `ui-kit`, `web-kit`, `release-kit`), a body that says why.
 

@@ -4,8 +4,9 @@
 # `pull_request` trigger: a pull request would run its own workflow code on that machine. Contributions are
 # checked by the maintainer before they land. ShellCheck of the release-kit shell scripts runs on the same runner.
 #
-# The exceptions are `ci-kit` (the actions of the CI kit as GitHub runs them) and `rust-other-systems`: there is no local macOS or Linux runner, so clippy and the tests of those
-# two systems run on GitHub's hosted runners (free for a public repository).
+# The exceptions are `ci-kit` (the actions of the CI kit as GitHub runs them) and the Linux legs: there is no local Linux
+# runner, so clippy and the tests of that system run on GitHub's hosted runners (free for a public repository). The macOS
+# legs are a workflow of their own (ci-macos.yml): a hosted Mac is at times not to be had, and that turned this run red.
 #
 # The jobs on the self-hosted runner check out with four git calls of their own instead of actions/checkout (public
 # repository, no token): actions/checkout makes about 46 git calls, six of them `git submodule` although there are none,
@@ -100,8 +101,8 @@ jobs:
       - run: cargo clippy --manifest-path mobile-plugin/Cargo.toml --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path mobile-plugin/Cargo.toml --locked
 
-  # Clippy and the tests on the systems of the code behind `cfg(not(windows))` and `cfg(unix)`, which the Windows runner
-  # neither lints nor runs. Formatting and the other jobs do not need a second system and stay on the runner.
+  # Clippy and the tests on Linux for the code behind `cfg(not(windows))` and `cfg(unix)`, which the Windows runner
+  # neither lints nor runs (the macOS leg: ci-macos.yml). Formatting and the other jobs stay on the runner.
   rust-other-systems:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -109,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [ubuntu-latest]
     # The Git Bash of the workflow's default exists on the Windows runner only.
     defaults:
       run:
@@ -178,8 +179,8 @@ jobs:
       - run: python tools/check-process-starts.py
       - run: python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css
 
-  # install.sh on the systems it installs for: the stamp and the install tests on a real Mac (the app kind: BSD tar,
-  # awk, mktemp, cp) and on Linux. publish.sh and install.ps1 stay with the job below (bash 3.2 of macOS has no mapfile).
+  # install.sh on Linux: the stamp and the install tests (a real Mac: ci-macos.yml). publish.sh and install.ps1 stay with
+  # the job below (bash 3.2 of macOS has no mapfile).
   release-kit-other-systems:
     name: release-kit install.sh (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -191,7 +192,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
         with:

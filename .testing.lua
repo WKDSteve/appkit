@@ -14,8 +14,9 @@
 -- changed). Where git cannot say it runs. So a commit that only touches tools/ never builds the Rust workspace.
 --
 -- Not here, because they need more than the tree: the MSRV check of appkit-uninstall / appkit-check-start with the
--- toolchain 1.90.0 (a `rustup toolchain install` first), the hosted jobs rust (macos/ubuntu), release-kit install.sh
--- on other systems and ci-kit (GitHub's own runners; `testing ci remote` shows them), and the legacy-scan.
+-- toolchain 1.90.0 (a `rustup toolchain install` first), the hosted jobs rust and release-kit install.sh on Ubuntu and
+-- ci-kit (GitHub's own runners; `testing ci remote` shows them), their macOS legs (workflow ci-macos:
+-- `testing ci remote --workflow=ci-macos`), and the legacy-scan.
 --
 -- A worktree has no `target/` and no `node_modules`: start the run with CARGO_TARGET_DIR set to the target of the main
 -- checkout (cargo locks it; mobile-plugin builds into it too, with a lock of its own) and pnpm links from its store

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 WORKFLOW = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows" / "ci.yml"
+MACOS_WORKFLOW = WORKFLOW.with_name("ci-macos.yml")
 
 
 def steps(text):
@@ -212,6 +213,48 @@ class TheCargoTargetsStayBetweenRuns(unittest.TestCase):
             self.assertIn(f" {target}", step)
         self.assertIn("$((20 * 1024 * 1024))", step)
         self.assertIn('rm -rf "$d"', step)
+
+
+def without_comments(block):
+    return [l for l in block.splitlines() if l.strip() and not l.lstrip().startswith("#")]
+
+
+def macos_findings(ci, macos):
+    """The macOS legs live in ci-macos.yml, so that an outage of hosted Macs does not turn `ci` red, and they are the
+    Ubuntu legs of ci.yml with another system, so that a step added there is not missing on the Mac."""
+    findings = []
+    for name, block in jobs(ci).items():
+        if any("macos" in line for line in without_comments(block)):
+            findings.append(f"{name}: a macOS job in ci.yml")
+    linux = {n: without_comments(b) for n, b in jobs(ci).items() if "os: [ubuntu-latest]" in b}
+    mac = {n: without_comments(b) for n, b in jobs(macos).items()}
+    if sorted(linux) != sorted(mac):
+        findings.append(f"ci-macos.yml has {sorted(mac)}, the Ubuntu legs of ci.yml are {sorted(linux)}")
+    for name in sorted(set(linux) & set(mac)):
+        if [l.replace("os: [ubuntu-latest]", "os: [macos-latest]") for l in linux[name]] != mac[name]:
+            findings.append(f"{name}: the macOS leg differs from the Ubuntu leg")
+    return findings
+
+
+class TheMacLegsAreAWorkflowOfTheirOwn(unittest.TestCase):
+    """A job that gets no hosted runner ends its whole run as failed (run 50832982924, `continue-on-error` or not)."""
+
+    def texts(self):
+        return tuple(p.read_text(encoding="utf-8").replace("\r\n", "\n") for p in (WORKFLOW, MACOS_WORKFLOW))
+
+    def test_the_mac_legs_are_in_their_own_workflow_and_like_the_linux_legs(self):
+        ci, macos = self.texts()
+        self.assertEqual(macos_findings(ci, macos), [])
+        self.assertEqual(len(jobs(macos)), 2, "rust and release-kit install.sh")
+
+    def test_the_check_sees_a_mac_leg_in_ci_and_a_drifted_or_missing_leg(self):
+        ci, macos = self.texts()
+        back = ci.replace("os: [ubuntu-latest]", "os: [macos-latest, ubuntu-latest]", 1)
+        self.assertIn("rust-other-systems: a macOS job in ci.yml", macos_findings(back, macos))
+        drifted = macos.replace("-- -D warnings", "")
+        self.assertEqual(macos_findings(ci, drifted), ["rust-other-systems: the macOS leg differs from the Ubuntu leg"])
+        short = macos.split("\n  # install.sh on a real Mac", 1)[0]
+        self.assertIn("ci-macos.yml has", "\n".join(macos_findings(ci, short)))
 
 
 if __name__ == "__main__":

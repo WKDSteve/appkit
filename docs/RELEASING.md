@@ -6,7 +6,15 @@ kits (`ui-kit` as `appkit-ui`, `web-kit` as `appkit-web`) alike: an app pins all
 tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the pins name one commit.
 
 1. **`main` is green.** The CI of the very commit that gets the tag passed on Linux and Windows,
-   with `cargo deny` and `cargo audit`.
+   with `cargo deny` and `cargo audit` (the workflow `ci`).
+
+   **macOS gates nothing.** The Mac legs (`rust (macos-latest)`, `release-kit install.sh (macos-latest)`) are the
+   workflow `ci-macos`, because GitHub's hosted Macs are at times not to be had and such a job ends its whole run as
+   failed. So a green `ci`, and `testing ci remote` without a flag, say nothing about macOS. Before a tag that changes
+   `release-kit/scripts/install.sh`, `release-kit/stamp.py` or code behind `cfg(unix)` / `cfg(target_os = "macos")`,
+   read the Mac run: `testing ci remote --workflow=ci-macos`. Red with zero steps ("was not acquired by Runner") is an
+   outage: rerun the failed jobs later (`gh run rerun <id> --failed`), or tag and say that macOS is unchecked. A red
+   step is a finding and is fixed.
 2. **The version says what changed.** While the version is `0.x`, a change of anything public
    (a type, a function, a field, a route of the core, the order or the meaning of a check of the
    guard) raises the minor number (`0.1.0` to `0.2.0`); a fix that keeps all of it raises the patch

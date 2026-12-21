@@ -1,0 +1,77 @@
+# The macOS legs of appkit's CI, a workflow of their own.
+#
+# GitHub's hosted Macs are at times out of capacity: a job that gets no runner is cancelled after 15 minutes whatever
+# its own `timeout-minutes` says, and the whole run ends as failed, `continue-on-error` or not. In `ci` that hid real
+# findings behind a red run, so the Mac legs run here: `ci` says nothing about macOS, and this run is red both for an
+# outage and for a real Mac failure (an outage shows zero steps and the annotation "was not acquired by Runner").
+# Nothing waits for this run. `testing ci remote` reads it only with `--workflow=ci-macos`.
+#
+# The jobs are the Ubuntu legs of ci.yml with another system; tools/test_ci_workflow.py keeps them alike. Change a step
+# in both files. Like ci.yml: pushes to main only, no `pull_request` trigger.
+
+name: ci-macos
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Clippy and the tests for the code behind `cfg(not(windows))` and `cfg(unix)`.
+  rust-other-systems:
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      # The image's toolchain can be older than the workspace's rust-version.
+      - run: rustup toolchain install stable --profile minimal --component clippy --no-self-update && rustup default stable
+      - run: cargo --version && rustc --version
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: cargo test (nothing left in the temp dir)
+        run: |
+          t="$RUNNER_TEMP/appkit-test-temp"
+          rm -rf "$t" && mkdir -p "$t"
+          TEMP="$t" TMP="$t" TMPDIR="$t" cargo test --workspace --all-features --locked
+          left="$(ls -A "$t")"
+          if [ -n "$left" ]; then
+            printf 'the tests left this in the temp dir:\n%s\n' "$left"
+            exit 1
+          fi
+
+  # install.sh on a real Mac: the stamp and the install tests (the app kind: BSD tar, awk, mktemp, cp).
+  release-kit-other-systems:
+    name: release-kit install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest test_release_kit.StampTest test_release_kit.InstallShTest -v
+        working-directory: release-kit

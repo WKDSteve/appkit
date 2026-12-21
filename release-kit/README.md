@@ -415,7 +415,8 @@ can add Linux and macOS as throw-away VMs in the same `build` matrix (reference:
   listing to a file first (the first Linux run of `hub-desktop` failed so).
 - **The self-hosted Windows CI is unchanged:** the hosted legs only build what CI already proved on Windows; the app's
   CI may add `clippy`/tests on `ubuntu-latest` and `macos-latest` for the code behind `cfg(unix)` (as appkit's own
-  `rust-other-systems` job does).
+  `rust-other-systems` jobs do; appkit keeps the macOS one in a workflow of its own, `ci-macos.yml`, because a hosted
+  Mac that cannot be had ends the whole run as failed).
 
 ## Attestation
 
