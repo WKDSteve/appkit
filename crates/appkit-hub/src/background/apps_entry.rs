@@ -194,16 +194,18 @@ mod tests {
     fn the_entry_names_the_app_the_version_the_place_and_the_command_that_takes_it_back() {
         let reg = Memory::default();
         let app = app("1.2.3");
-        let target = Path::new(r"C:\Users\x\AppData\Local\demo\demo-hub.exe");
-        write(&app, target, &reg).unwrap();
+        // Built with `join`: the tests run on Linux and macOS too, where `C:\a\b` is one file name.
+        let dir = Path::new("base").join("demo");
+        let target = dir.join("demo-hub.exe");
+        write(&app, &target, &reg).unwrap();
         let v = values(&reg, &app);
         assert_eq!(v["DisplayName"], "Demo");
         assert_eq!(v["Publisher"], "WKDSteve");
         assert_eq!(v["DisplayVersion"], "1.2.3");
-        assert_eq!(v["InstallLocation"], r"C:\Users\x\AppData\Local\demo");
+        assert_eq!(v["InstallLocation"], dir.display().to_string());
         assert_eq!(
             v["UninstallString"],
-            r#""C:\Users\x\AppData\Local\demo\demo-hub.exe" uninstall"#
+            format!("\"{}\" uninstall", target.display())
         );
         assert!(key(&app).starts_with(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\"));
     }
@@ -211,11 +213,12 @@ mod tests {
     #[test]
     fn an_update_replaces_the_version_and_the_place() {
         let reg = Memory::default();
-        write(&app("1.0.0"), Path::new(r"C:\a\demo-hub.exe"), &reg).unwrap();
-        write(&app("2.0.0"), Path::new(r"D:\b\demo-hub.exe"), &reg).unwrap();
+        let (first, second) = (Path::new("a"), Path::new("b"));
+        write(&app("1.0.0"), &first.join("demo-hub.exe"), &reg).unwrap();
+        write(&app("2.0.0"), &second.join("demo-hub.exe"), &reg).unwrap();
         let v = values(&reg, &app("2.0.0"));
         assert_eq!(v["DisplayVersion"], "2.0.0");
-        assert_eq!(v["InstallLocation"], r"D:\b");
+        assert_eq!(v["InstallLocation"], second.display().to_string());
     }
 
     /// The setup of the app writes `Uninstall\<app>`: an entry of `install` under that name would make the next
