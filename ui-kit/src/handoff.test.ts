@@ -124,6 +124,26 @@ describe('handoff of the session to a new tab', () => {
     expect(fresh.listening()).toBe(0);
   });
 
+  it.each([
+    ['in the order they were asked', [0, 1]],
+    ['the newer one first', [1, 0]],
+  ])('questions that overlap, expiring %s, leave one late listener: that of the newer', async (_name, order) => {
+    const make = bus();
+    const late = make();
+    const fresh = make();
+    const c = clock();
+    const taken: string[] = [];
+    const asked = [0, 1].map((i) =>
+      askForSession({ channel: fresh, random, ...c, onLate: (t) => taken.push(`${i}:${t}`) }),
+    );
+    for (const i of order) c.timers[i]?.run();
+    expect(await Promise.all(asked)).toEqual([null, null]);
+    expect(fresh.listening()).toBe(1);
+    late.postMessage({ appkitSession: 1, answer: NONCE, token: TOKEN });
+    expect(taken).toEqual([`1:${TOKEN}`]);
+    expect(fresh.listening()).toBe(0);
+  });
+
   it('an abort ends the question: null before the wait, and no late answer after it', async () => {
     const make = bus();
     const late = make();

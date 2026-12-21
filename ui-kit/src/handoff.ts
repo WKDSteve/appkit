@@ -89,23 +89,27 @@ export interface AskOptions {
   signal?: AbortSignal;
 }
 
-/** The late listener of the last question on each channel: the next question on that channel removes it. */
-const lateOn = new WeakMap<ChannelLike, () => void>();
+/** The late listener of each channel: the next question on that channel, or a later expiry, removes it. */
+const lateOn = new WeakMap<ChannelLike, { question: number; stop: () => void }>();
+
+/** Counts the questions, to tell which of two overlapping ones is the newer. */
+let questions = 0;
 
 /** Ask the open tabs of the page for a session: the token of the first that answers, or null after the wait. */
 export function askForSession(options: AskOptions): Promise<string | null> {
-  lateOn.get(options.channel)?.();
+  lateOn.get(options.channel)?.stop();
   if (options.signal?.aborted) return Promise.resolve(null);
   const bytes = options.random();
   const nonce = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
   if (!NONCE.test(nonce)) return Promise.resolve(null);
+  const question = ++questions;
   return new Promise((resolve) => {
     let timer: unknown = null;
     let waited = false;
     const stopListening = (): void => {
       options.channel.removeEventListener('message', onMessage);
       options.signal?.removeEventListener('abort', onAbort);
-      if (lateOn.get(options.channel) === stopListening) lateOn.delete(options.channel);
+      if (lateOn.get(options.channel)?.question === question) lateOn.delete(options.channel);
     };
     const onAbort = (): void => {
       stopListening();
@@ -127,8 +131,13 @@ export function askForSession(options: AskOptions): Promise<string | null> {
     options.channel.addEventListener('message', onMessage);
     timer = options.setTimeout(() => {
       waited = true;
-      if (options.onLate === undefined) stopListening();
-      else lateOn.set(options.channel, stopListening);
+      // Questions that overlap both reach this: only the newest of them stays for a late answer.
+      const late = lateOn.get(options.channel);
+      if (options.onLate === undefined || (late !== undefined && late.question > question)) stopListening();
+      else {
+        late?.stop();
+        lateOn.set(options.channel, { question, stop: stopListening });
+      }
       resolve(null);
     }, options.waitMs ?? ASK_MS);
     options.channel.postMessage({ appkitSession: 1, ask: nonce } satisfies Ask);
