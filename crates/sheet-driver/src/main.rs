@@ -8,6 +8,9 @@
 //!   cargo build -p sheet-driver --release
 //!   TESTING_DESKTOP_DRIVER=<the exe> testing sheets step <sheet>
 
+mod keys;
+#[cfg(windows)]
+mod press;
 mod protocol;
 #[cfg(windows)]
 mod uia;

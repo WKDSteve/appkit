@@ -32,6 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
 };
 
+use crate::keys::Chord;
+use crate::press::{self, Target};
 use crate::protocol::{By, Desktop, Node, Seen, Tree};
 
 /// `PW_CLIENTONLY | PW_RENDERFULLCONTENT`: the client area only (the bitmap has its size; without the flag the
@@ -125,8 +127,21 @@ impl Uia {
 
     /// The elements called `name` below the window.
     fn elements(&mut self, name: &str, by: By) -> Result<Vec<IUIAutomationElement>, String> {
+        self.window()?;
         let root = self.root.clone().ok_or("the window is not open")?;
         self.elements_in(&root, name, by)
+    }
+
+    /// The app's window and its process, as long as the window is there and still belongs to it.
+    fn window(&self) -> Result<Target, String> {
+        let (Some(hwnd), Some(pid)) = (self.hwnd, self.pid) else {
+            return Err("the window is not open".to_owned());
+        };
+        let target = Target { hwnd, pid };
+        if target.thread().is_none() {
+            return Err("the window of the app is gone (did the program end?)".to_owned());
+        }
+        Ok(target)
     }
 
     /// The elements called `name` below `root`; with [`By::TextPart`] the texts whose name contains it.
@@ -174,6 +189,16 @@ impl Uia {
             0 => Err(format!("no element is called {name:?}")),
             1 => Ok(found.remove(0)),
             n => Err(format!("{n} elements are called {name:?}")),
+        }
+    }
+
+    /// The driver with this window open, for a test.
+    #[cfg(test)]
+    pub fn of(target: Target) -> Self {
+        Self {
+            hwnd: Some(target.hwnd),
+            pid: Some(target.pid),
+            ..Self::default()
         }
     }
 
@@ -476,6 +501,7 @@ impl Desktop for Uia {
 
     fn tree(&mut self, max: usize) -> Result<Tree, String> {
         let automation = self.automation()?;
+        self.window()?;
         let root = self.root.clone().ok_or("the window is not open")?;
         // SAFETY: counted references.
         let walker = unsafe { automation.ControlViewWalker() }.map_err(|e| text(&e))?;
@@ -526,8 +552,12 @@ impl Desktop for Uia {
         Ok(Tree { title, nodes, cut })
     }
 
+    fn press(&mut self, chord: &Chord) -> Result<(), String> {
+        press::press(self.window()?, chord)
+    }
+
     fn shot(&mut self, file: &str) -> Result<(), String> {
-        let hwnd = HWND(self.hwnd.ok_or("the window is not open")? as *mut _);
+        let hwnd = HWND(self.window()?.hwnd as *mut _);
         let (width, height, mut pixels) = capture(hwnd)?;
         // GDI gives blue, green, red; the alpha of a window is no information.
         for px in pixels.as_chunks_mut::<4>().0 {

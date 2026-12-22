@@ -4,6 +4,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::keys::{self, Chord};
+
 /// How long `wait` looks by default, in milliseconds.
 const WAIT_MS: u64 = 2000;
 /// `expect` looks this long too: a window draws its change in a later frame, and what the driver
@@ -16,8 +18,8 @@ const POLL: Duration = Duration::from_millis(20);
 /// What this driver can, as one number testing.nvim compares with the level it needs (command
 /// `version`). Raise it with every change a sheet can see: a new step, a new field, a fix that
 /// changes what a step yields. 1: a shot of the client area down to its bottom edge (8e32a85),
-/// `scan`, `fill`, `contains`, `close`.
-pub const LEVEL: u64 = 1;
+/// `scan`, `fill`, `contains`, `close`. 2: `press`, and a step after the program ended says that its window is gone.
+pub const LEVEL: u64 = 2;
 
 /// How a step names its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -109,6 +111,9 @@ pub trait Desktop {
     fn set(&mut self, name: &str, value: f64) -> Result<(), String>;
     /// Puts `text` into the field called `name`, as a whole (what a screen reader's edit does, no keys).
     fn fill(&mut self, name: &str, text: &str) -> Result<(), String>;
+    /// Presses and releases a key in the app's window, which needs no focus for it; no other window gets it. A key that
+    /// ends the program is pressed all the same.
+    fn press(&mut self, chord: &Chord) -> Result<(), String>;
     /// Writes a picture of the window to `file`.
     fn shot(&mut self, file: &str) -> Result<(), String>;
     /// The elements of the window, at most `max` of them.
@@ -147,6 +152,9 @@ impl Desktop for NoDesktop {
     }
     fn fill(&mut self, _: &str, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
+    }
+    fn press(&mut self, chord: &Chord) -> Result<(), String> {
+        Err(format!("cannot press {chord}: {UNSUPPORTED}"))
     }
     fn shot(&mut self, _: &str) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
@@ -310,6 +318,11 @@ fn step(desktop: &mut dyn Desktop, sheet: &Sheet, step: &Value) -> Result<Option
             .and_then(Value::as_str)
             .ok_or_else(|| "fill needs a value, the text".to_owned())?;
         desktop.fill(name, text)?;
+    } else if let Some(press) = step.get("press") {
+        let press = press
+            .as_str()
+            .ok_or_else(|| "press names a key, a string".to_owned())?;
+        desktop.press(&keys::parse(press)?)?;
     } else if let Some(name) = step.get("shot").and_then(Value::as_str) {
         let file = sheet.shot_file(name)?;
         desktop.shot(&file)?;
@@ -528,6 +541,8 @@ mod tests {
         texts: Vec<String>,
         /// The tree `scan` reads.
         nodes: Vec<Node>,
+        /// The keys pressed.
+        pressed: Vec<String>,
     }
 
     impl Fake {
@@ -659,6 +674,10 @@ mod tests {
                 return Err(format!("{name:?} takes no text"));
             }
             field.text = Some(text.to_owned());
+            Ok(())
+        }
+        fn press(&mut self, chord: &Chord) -> Result<(), String> {
+            self.pressed.push(chord.to_string());
             Ok(())
         }
         fn shot(&mut self, file: &str) -> Result<(), String> {
@@ -1030,7 +1049,30 @@ mod tests {
     #[test]
     fn an_unknown_step_is_no_success() {
         let mut f = fake();
-        assert_eq!(run(&mut f, &json!({ "press": "Tab" }))["ok"], false);
+        assert_eq!(run(&mut f, &json!({ "hover": "mute" }))["ok"], false);
+    }
+
+    #[test]
+    fn press_hands_the_key_on_and_what_is_no_key_never_reaches_the_window() {
+        let mut f = fake();
+        for key in ["Space", "Escape", "?", "Shift+ArrowLeft"] {
+            let a = run(&mut f, &json!({ "press": key }));
+            assert_eq!(a["ok"], true, "{key}: {a}");
+        }
+        assert_eq!(f.pressed, ["Space", "Escape", "?", "Shift+ArrowLeft"]);
+        for body in [
+            json!({ "press": "Leertaste" }),
+            json!({ "press": "" }),
+            json!({ "press": 3 }),
+        ] {
+            let a = run(&mut f, &body);
+            assert_eq!(a["ok"], false, "{body}");
+            assert!(
+                a["reason"].as_str().is_some_and(|r| r.contains("press")),
+                "{a}"
+            );
+        }
+        assert_eq!(f.pressed.len(), 4);
     }
 
     fn node(parent: Option<usize>, role: &str, name: &str, matches: usize, is_it: bool) -> Node {
