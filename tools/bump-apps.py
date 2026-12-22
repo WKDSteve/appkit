@@ -186,6 +186,13 @@ BY_HAND = [
     ("v0.117.0", ("full",),
      "every `Background` literal sets `version` (the app's env!(\"CARGO_PKG_VERSION\"), shown in Settings > Apps; "
      "a literal that only stands for another app's login entry may say \"0.0.0\"): the build fails without it"),
+    ("v0.118.0", ("full", "cargo"),
+     "the start of a hub takes the lock of the kit: `let starting = appkit_hub::instance::start_lock(&dir).await?;` in "
+     "`serve` before the question `running_hub`, `drop(starting);` once hub.json is written; nothing fails without it, "
+     "but two starts at once with the wanted port held by another program bring up two hubs; an app with a start lock "
+     "of its own drops that one; a test that starts two hubs at once while a stranger that never answers holds the "
+     "port, red without the lock; an app that lists the files of its config folder (its docs, an uninstall of its "
+     "own) adds hub.start.lock"),
 ]
 
 

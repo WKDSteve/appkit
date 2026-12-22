@@ -1156,6 +1156,15 @@ class ByHandTest(unittest.TestCase):
         self.assertTrue(any(n.startswith("v0.64.0:") and "watcher_main" in n for n in notes), notes)
         self.assertFalse(any(n.startswith(("v0.56.0:", "v0.68.0:", "v0.81.0:")) for n in notes), "hub notes: " + str(notes))
 
+    def test_every_app_with_a_hub_is_told_of_the_lock_of_the_start(self) -> None:
+        """Nothing fails to build without it, so the note is all an app hears of it; docmap-desktop has no hub."""
+        def told(app: Path, mode: str) -> bool:
+            return any(n.startswith("v0.118.0:") and "start_lock" in n for n in bump.by_hand(app, mode, "v0.118.0"))
+
+        self.assertTrue(told(make_app(self.tmp, "rules-desktop", full=True), "full"))
+        self.assertTrue(told(make_cargo_app(self.tmp, "pult"), "cargo"))
+        self.assertFalse(told(make_core_app(self.tmp), "core"))
+
     def test_the_notes_of_the_kit_name_real_tags(self) -> None:
         for note_tag, modes, text in bump.BY_HAND:
             self.assertTrue(bump.TAG.match(note_tag), note_tag)
