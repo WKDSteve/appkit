@@ -1133,4 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Redirected on Windows, stdout has the code page: a character outside it (what an app's checks and tests print)
+    # is printed escaped then, as stderr does, instead of ending the run.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

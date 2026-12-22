@@ -8,6 +8,7 @@ the tag and its commit are given, and git runs in throw-away repositories.
 import contextlib
 import importlib.util
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -1401,6 +1402,56 @@ class AppTestsTest(unittest.TestCase):
             bump.run_app_tests(self.app, "kit")
             bump.run_app_tests(self.app, "cargo")
         run.assert_not_called()
+
+
+class OutputEncodingTest(unittest.TestCase):
+    """The script as a process whose standard output is cp1252 (what a redirected output has on Windows), in a
+    throw-away appkit with an origin and two apps; nothing is replaced, and no app of a real clone is reached."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def git(self, repo: Path, *args: str) -> str:
+        res = subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                              "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, text=True)
+        return res.stdout
+
+    def commit_all(self, repo: Path) -> None:
+        self.git(repo, "init", "-q")
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-q", "-m", "start")
+
+    def test_a_character_outside_the_code_page_does_not_end_the_run_at_the_first_red_app(self) -> None:
+        kit = self.tmp / "appkit"
+        (kit / "tools").mkdir(parents=True)
+        script = kit / "tools" / "bump-apps.py"
+        shutil.copyfile(Path(__file__).with_name("bump-apps.py"), script)
+        self.commit_all(kit)
+        self.git(kit, "tag", "--no-sign", "v0.23.2")
+        self.git(self.tmp, "clone", "-q", "--bare", str(kit), str(self.tmp / "origin.git"))
+        self.git(kit, "remote", "add", "origin", str(self.tmp / "origin.git"))
+        # the pin check of the first app is red and prints U+276F as vitest does, in UTF-8; the second app's is green
+        red = make_app(self.tmp, "ai-desktop", full=False)
+        (red / "tools" / "check-release-kit-pin.py").write_text(
+            "import sys\nsys.stdout.buffer.write((chr(0x276F) + ' a.test.ts\\n').encode('utf-8'))\nsys.exit(1)\n",
+            encoding="utf-8")
+        self.commit_all(red)
+        self.commit_all(make_workflows_app(self.tmp, "takt"))
+
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONUTF8"}
+        env["PYTHONIOENCODING"] = "cp1252"
+        done = subprocess.run([sys.executable, str(script), "v0.23.2", "--apps", "ai-desktop,takt"], env=env,
+                              capture_output=True)
+        out, err = done.stdout.decode("cp1252"), done.stderr.decode("cp1252")
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(done.returncode, 1, out + err)
+        self.assertIn("   FAILED: failed:", out)
+        self.assertIn(ascii(chr(0x276F)).strip("'") + " a.test.ts", out, "the finding, its character escaped")
+        self.assertIn("git checkout -- . to undo", out)
+        self.assertIn("== takt (workflows)", out)
+        self.assertIn("ok: pins agree on v0.23.2", out, "the next app was bumped")
+        self.assertIn("NOT done: ai-desktop", out)
 
 
 if __name__ == "__main__":
