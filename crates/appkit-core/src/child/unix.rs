@@ -398,7 +398,6 @@ mod measure_rlimit {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-
     /// Not a test of its own: the child of the test below. Without `APPKIT_RLIMIT_PROBE` it does nothing; with it,
     /// it takes that many MB, touches every page and says so.
     #[test]
