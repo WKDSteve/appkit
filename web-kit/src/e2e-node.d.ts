@@ -21,6 +21,10 @@ export function removeTree(path: string, options?: RemoveOptions): Promise<void>
 export function stopChild(child: ChildLike, timeoutMs?: number): Promise<void>;
 export function freePort(): Promise<number>;
 
+/** Runs `cleanup` after `error` stopped a start, then throws `error` (or one that names both when the cleanup failed too). */
+export function failAfterCleanup(error: unknown, cleanup: () => Promise<void>): Promise<never>;
+export function messageOf(error: unknown): string;
+
 /** What differs between the apps: the binary of the hub, the environment it runs with, and the origin it listens on. */
 export interface HubTarget {
   exe: string;

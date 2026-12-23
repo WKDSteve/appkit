@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { freePort, pairingLink, removeTree, sessionToken, stopChild } from '../src/e2e-node.js';
+import { failAfterCleanup, freePort, messageOf, pairingLink, removeTree, sessionToken, stopChild } from '../src/e2e-node.js';
 
 test('removeTree takes a folder away, and one that is not there is fine', async () => {
   const root = mkdtempSync(join(tmpdir(), 'appkit-web-e2e-node-'));
@@ -108,4 +108,33 @@ test('sessionToken exchanges the code of the link, and a refused exchange is an 
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('failAfterCleanup runs the cleanup and throws the original error when it went well', async () => {
+  const original = new Error('the hub did not start');
+  let cleaned = false;
+  await assert.rejects(
+    failAfterCleanup(original, async () => {
+      cleaned = true;
+    }),
+    (thrown) => thrown === original,
+  );
+  assert.equal(cleaned, true);
+});
+
+test('failAfterCleanup names both errors when the cleanup failed too, with the original as the cause', async () => {
+  const original = new Error('the hub did not start');
+  await assert.rejects(
+    failAfterCleanup(original, async () => {
+      throw new Error('EPERM on the vault');
+    }),
+    (thrown) =>
+      thrown.message === 'the hub did not start; the cleanup failed too: EPERM on the vault' && thrown.cause === original,
+  );
+});
+
+test('messageOf takes the text of an error and of anything else that was thrown', () => {
+  assert.equal(messageOf(new Error('x')), 'x');
+  assert.equal(messageOf('plain'), 'plain');
+  assert.equal(messageOf(42), '42');
 });

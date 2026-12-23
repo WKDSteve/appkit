@@ -30,6 +30,24 @@ export async function removeTree(path, options = {}) {
   throw new Error(`cannot remove ${path}: ${reason} (a process of the tests still holds a file in it?)`);
 }
 
+/**
+ * After `error` stopped a start: runs `cleanup`, then throws. `error` itself when the cleanup went well; otherwise an
+ * error that names both, so that a folder the cleanup could not remove is said and not left behind silently.
+ */
+export async function failAfterCleanup(error, cleanup) {
+  try {
+    await cleanup();
+  } catch (cleanupError) {
+    throw new Error(`${messageOf(error)}; the cleanup failed too: ${messageOf(cleanupError)}`, { cause: error });
+  }
+  throw error;
+}
+
+/** The text of an error, or of whatever was thrown. */
+export function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** Ends `child` and waits until it has ended (at most `timeoutMs`), so that its files are no longer held. */
 export async function stopChild(child, timeoutMs = 10_000) {
   if (child.exitCode !== null || child.signalCode !== null) return;
