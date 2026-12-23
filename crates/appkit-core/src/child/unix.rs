@@ -445,7 +445,19 @@ mod measure_rlimit {
                 });
             }
         }
-        match command.output() {
+        // A child that does not end within a minute is ended: a measurement must not hold the job of the CI.
+        let outcome = command.spawn().and_then(|mut child| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while child.try_wait()?.is_none() {
+                if std::time::Instant::now() > end {
+                    child.kill()?;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            child.wait_with_output()
+        });
+        match outcome {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout);
                 (
@@ -470,9 +482,9 @@ mod measure_rlimit {
                 let (held, how) = run(Some(resource), limit_mb * MB, 8);
                 let _ = write!(line, "; {name} {limit_mb} MB accepted+ran={held} ({how})");
             }
-            // Does an accepted limit hold? (a child that asks a gigabyte above it)
+            // Does an accepted limit hold? (a child that asks 256 MB above it)
             for limit_mb in [1024u64, 2048] {
-                let ask = usize::try_from(limit_mb).unwrap() + 1024;
+                let ask = usize::try_from(limit_mb).unwrap() + 256;
                 let (held, how) = run(Some(resource), limit_mb * MB, ask);
                 let _ = write!(
                     line,
