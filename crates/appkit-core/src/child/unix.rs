@@ -384,3 +384,96 @@ pub(super) fn kill_group(group: u32) {
         unsafe { libc::kill(-group, libc::SIGKILL) };
     }
 }
+
+/// What `setrlimit` does to a child on macOS, measured on the hosted Mac (`ci-macos.yml`): the kernel is said not to
+/// enforce an address-space limit a process sets for itself, and `Start::memory` says "none" there on that ground. This
+/// test runs the same child as the Linux test does (2 GB asked for under 256 MB) once without a limit and once under
+/// each of `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_RSS`, and says what happened on stderr as a `::notice::` line of the
+/// CI log (written past the capture of the test harness, so a passing test shows it too). It fails only when the
+/// control run without a limit does not hold the memory (then the measurement says nothing).
+#[cfg(all(test, target_os = "macos"))]
+mod measure_rlimit {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    const ASKED_MB: usize = 2048;
+    const LIMIT_BYTES: u64 = 256 * 1024 * 1024;
+
+    /// Not a test of its own: the child of the test below. Without `APPKIT_RLIMIT_PROBE` it does nothing; with it,
+    /// it takes that many MB, touches every page and says so.
+    #[test]
+    fn child_takes_memory() {
+        let Ok(mb) = std::env::var("APPKIT_RLIMIT_PROBE") else {
+            return;
+        };
+        let mb: usize = mb.parse().unwrap();
+        let mut held: Vec<u8> = Vec::new();
+        held.try_reserve_exact(mb * 1024 * 1024)
+            .expect("the allocation was refused");
+        held.resize(mb * 1024 * 1024, 1);
+        let sum: u64 = held.iter().step_by(4096).map(|b| u64::from(*b)).sum();
+        println!("held {mb} MB ({sum})");
+    }
+
+    fn run(resource: Option<libc::c_int>) -> (bool, String) {
+        let exe = std::env::current_exe().unwrap();
+        let mut command = Command::new(exe);
+        command
+            .args([
+                "--exact",
+                "child::unix::measure_rlimit::child_takes_memory",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("APPKIT_RLIMIT_PROBE", ASKED_MB.to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(resource) = resource {
+            // SAFETY: the closure runs in the forked child before the program is loaded and calls only `setrlimit`.
+            unsafe {
+                command.pre_exec(move || {
+                    let limit = libc::rlimit {
+                        rlim_cur: LIMIT_BYTES,
+                        rlim_max: LIMIT_BYTES,
+                    };
+                    if libc::setrlimit(resource, &limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        match command.output() {
+            Ok(out) => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                (
+                    out.status.success() && text.contains(&format!("held {ASKED_MB} MB")),
+                    format!("exit {:?}", out.status.code()),
+                )
+            }
+            Err(e) => (false, format!("not started: {e}")),
+        }
+    }
+
+    #[test]
+    fn what_setrlimit_does_to_a_child_on_this_mac() {
+        let (control, control_how) = run(None);
+        let rows = [
+            ("RLIMIT_AS", run(Some(libc::RLIMIT_AS))),
+            ("RLIMIT_DATA", run(Some(libc::RLIMIT_DATA))),
+            ("RLIMIT_RSS", run(Some(libc::RLIMIT_RSS))),
+        ];
+        let mut line = format!("::notice title=macOS rlimit measurement::asked {ASKED_MB} MB under {} MB; without a limit: held={control} ({control_how})", LIMIT_BYTES / 1024 / 1024);
+        for (name, (held, how)) in &rows {
+            let _ = write!(line, "; {name}: held={held} ({how})");
+        }
+        line.push('\n');
+        let _ = std::io::stderr().write_all(line.as_bytes());
+        assert!(
+            control,
+            "the control run without a limit did not hold {ASKED_MB} MB: {control_how}"
+        );
+    }
+}

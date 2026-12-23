@@ -15,3 +15,6 @@ crates/appkit-hub/src/background.rs 2 named exception: the hub in the background
 
 # A test program (it plays a child that starts a process of its own).
 crates/appkit-testkit/src/bin/child-probe.rs 4 the probe of the child tests (a grandchild, a start without standard handles, and the hidden console control start through CreateProcessW: its import and its call)
+
+# A measurement test on the hosted Mac (a plain start with its own setrlimit, which the helper cannot give: it sets its own limits).
+crates/appkit-core/src/child/unix.rs 1 test: what setrlimit does to a child on macOS
