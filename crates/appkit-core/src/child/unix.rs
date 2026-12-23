@@ -417,7 +417,7 @@ mod measure_rlimit {
         println!("held {mb} MB ({sum})");
     }
 
-    fn run(resource: Option<libc::c_int>) -> (bool, String) {
+    fn run(resource: Option<libc::c_int>, limit_bytes: u64, ask_mb: usize) -> (bool, String) {
         let exe = std::env::current_exe().unwrap();
         let mut command = Command::new(exe);
         command
@@ -427,7 +427,7 @@ mod measure_rlimit {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env("APPKIT_RLIMIT_PROBE", ASKED_MB.to_string())
+            .env("APPKIT_RLIMIT_PROBE", ask_mb.to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(resource) = resource {
@@ -435,8 +435,8 @@ mod measure_rlimit {
             unsafe {
                 command.pre_exec(move || {
                     let limit = libc::rlimit {
-                        rlim_cur: LIMIT_BYTES,
-                        rlim_max: LIMIT_BYTES,
+                        rlim_cur: limit_bytes,
+                        rlim_max: limit_bytes,
                     };
                     if libc::setrlimit(resource, &limit) != 0 {
                         return Err(std::io::Error::last_os_error());
@@ -449,7 +449,7 @@ mod measure_rlimit {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout);
                 (
-                    out.status.success() && text.contains(&format!("held {ASKED_MB} MB")),
+                    out.status.success() && text.contains(&format!("held {ask_mb} MB")),
                     format!("exit {:?}", out.status.code()),
                 )
             }
@@ -459,21 +459,32 @@ mod measure_rlimit {
 
     #[test]
     fn what_setrlimit_does_to_a_child_on_this_mac() {
-        let (control, control_how) = run(None);
-        let rows = [
-            ("RLIMIT_AS", run(Some(libc::RLIMIT_AS))),
-            ("RLIMIT_DATA", run(Some(libc::RLIMIT_DATA))),
-            ("RLIMIT_RSS", run(Some(libc::RLIMIT_RSS))),
-        ];
-        let mut line = format!("::notice title=macOS rlimit measurement::asked {ASKED_MB} MB under {} MB; without a limit: held={control} ({control_how})", LIMIT_BYTES / 1024 / 1024);
-        for (name, (held, how)) in &rows {
-            let _ = write!(line, "; {name}: held={held} ({how})");
+        const MB: u64 = 1024 * 1024;
+        let (control, control_how) = run(None, 0, 8);
+        let mut line = format!(
+            "::notice title=macOS rlimit measurement::without a limit: held={control} ({control_how})"
+        );
+        // Is the limit accepted at all, and from which size? (a child that takes 8 MB)
+        for (name, resource) in [("AS", libc::RLIMIT_AS), ("DATA", libc::RLIMIT_DATA)] {
+            for limit_mb in [256u64, 1024, 4096, 16384, 65536, 262_144] {
+                let (held, how) = run(Some(resource), limit_mb * MB, 8);
+                let _ = write!(line, "; {name} {limit_mb} MB accepted+ran={held} ({how})");
+            }
+            // Does an accepted limit hold? (a child that asks a gigabyte above it)
+            for limit_mb in [1024u64, 2048] {
+                let ask = usize::try_from(limit_mb).unwrap() + 1024;
+                let (held, how) = run(Some(resource), limit_mb * MB, ask);
+                let _ = write!(
+                    line,
+                    "; {name} {limit_mb} MB, asked {ask} MB: held={held} ({how})"
+                );
+            }
         }
         line.push('\n');
         let _ = std::io::stderr().write_all(line.as_bytes());
         assert!(
             control,
-            "the control run without a limit did not hold {ASKED_MB} MB: {control_how}"
+            "the control run without a limit did not run: {control_how}"
         );
     }
 }
