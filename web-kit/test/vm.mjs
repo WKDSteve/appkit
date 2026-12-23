@@ -2,10 +2,15 @@
 // `pnpm -C ../ui-kit install --frozen-lockfile` comes first. No module of the kit imports it. Not a test itself.
 
 import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { EngineVm } from '../src/lua-vm.js';
 import { shimModules, vimShim } from '../src/vim-shim.js';
 
-const { LuaFactory } = createRequire(new URL('../../ui-kit/package.json', import.meta.url))('wasmoon');
+const uiKit = createRequire(new URL('../../ui-kit/package.json', import.meta.url));
+const { LuaFactory } = uiKit('wasmoon');
+
+/** The path of a file of wasmoon's `dist/`, as an app's build reads it. */
+export const wasmoonFile = (name) => join(dirname(uiKit.resolve('wasmoon')), name);
 
 export const factory = () => new LuaFactory();
 

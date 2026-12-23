@@ -160,6 +160,19 @@ import {
   type FolderSelection,
   type LoadedFolder,
 } from 'appkit-web/folder-files';
+import {
+  base64ByAtob,
+  base64Bytes,
+  gunzip,
+  loadParts,
+  PART_IDS as ENGINE_PARTS,
+  startBlobWorker,
+  unpack,
+  WorkerClient,
+  type EngineParts,
+} from 'appkit-web/lua-client';
+import { serveEmbeddedWasm, startWorker, WASM_URL, type WorkerScope } from 'appkit-web/lua-worker';
+import { classic, WORKER_MODULES, workerSource } from 'appkit-web/worker-source';
 import { makeBaseline, refusalOfPath, sha256Hex, writeBack, type Baseline, type WriteBackResult } from 'appkit-web/write-back';
 
 // -- appkit-web/code-ref: the check of a code-ref/1 a page makes before it uses one ------------------------------------
@@ -460,4 +473,28 @@ export async function writeBackUse(loaded: LoadedFolder, mount: FolderMount): Pr
   if (result.status === 'written') mount.accept(changes);
   if (result.status === 'conflict') return result.conflicts.map((c) => c.path + c.reason).join();
   return refusalOfPath(select, 'a.md') ?? result.status;
+}
+
+// -- appkit-web/worker-source, lua-worker and lua-client: the engine in a worker -----------------------------------------
+
+export const workerText: string = workerSource({ loader: 'wasmoon' }) + classic('export const a = 1;') + WORKER_MODULES.join();
+declare const workerSelf: WorkerScope;
+startWorker(workerSelf, { factory: (url) => (url === WASM_URL ? factory : new LuaFactoryLike()) });
+serveEmbeddedWasm(workerSelf, new ArrayBuffer(0));
+
+export async function clientUse(loaded: LoadedFolder): Promise<CallResult> {
+  const { worker, ...parts }: EngineParts = await loadParts((id) => document.getElementById(id)?.textContent ?? null);
+  // a real Worker is the client's port
+  const client = new WorkerClient(startBlobWorker(worker, window, (blob, urls) => urls.createObjectURL(blob)));
+  client.onLog = (level, message) => console.log(level + 1, message);
+  const ms: number = await client.init({ ...parts, door, uploadDir: '/home/web/upload' });
+  const count: number = await client.mount('/folder', loaded.files);
+  await client.stage({ 'a.png': new Uint8Array() });
+  await client.unstage(['a.png']);
+  const { changes, files } = await client.pendingFiles();
+  await client.accept({ ...changes, removed: (await client.changes()).removed });
+  const answer = await client.call('list', null, { root: '/folder' });
+  client.close();
+  const bytes = [base64Bytes('AA=='), base64ByAtob('AA=='), await gunzip(await unpack('AA=='))];
+  return { ...answer, text: answer.text + ms + count + files.size + bytes.length + ENGINE_PARTS.length };
 }

@@ -3,7 +3,8 @@
 The parts of an app's web variant that know no app. A web variant is one HTML file opened from disk (`file://`): no
 server, no request of any kind, the data a folder the person picks (`github.js` alone speaks to the network, for a phone page that has it, and a page from disk does not import it). tasks-web was the first; testing-web is the next.
 Of the Lua engine in the browser the kit has the bundle of the engine's Lua sources (`lua-bundle.js`), the vim shim
-(`vim-shim.js`) and the engine in its VM (`lua-vm.js`); wasmoon itself, the worker and the routes of the hub answered in
+(`vim-shim.js`), the engine in its VM (`lua-vm.js`) and in a worker (`lua-worker.js`, `lua-client.js`), and the folder
+read into it and written back (`folder-files.js`, `write-back.js`); wasmoon itself and the routes of the hub answered in
 the page stay with the app that has one.
 
 Plain JavaScript with its types beside it (`<module>.d.ts`): Node runs the packer from an app's `node_modules`, where it
@@ -26,6 +27,9 @@ strips no types, and an app's bundler takes the browser modules as they are. No 
 | An engine in a Lua VM (wasmoon, Lua 5.4): `EngineVm.create({ factory, bundle, shim, door, env, log, now })`. The app hands in wasmoon's `LuaFactory` (the kit does not depend on it) and the `door` of its engine (`{ module: 'rules.api', kind: 'rules.error', plugin: 'rules.nvim' }`); `mount(files)` fills the VM's file system, `call(method, request, options)` answers one document as text and its error code, always a document: an engine that throws or cannot be loaded gives one of `door.kind`. `isDir`, `isFile`, `mkdirTree` and `removeTree` work on the VM's file system (`vm.fs`) | `lua-vm.js` |
 | The files of the picked folder, for an engine in the page: `readFolder(root, select, limits)` reads what the app's selection takes (`{ dir(path), file(path), stub(path, size) }`, paths relative to the folder; `dir` may answer `'all'`, `plainDir` leaves out hidden folders and `node_modules`), in the same order on every machine. Names and sizes are untrusted: a name that is no plain segment and a file over the cap are skipped and reported, a folder over the budget (20,000 files, 256 MiB, 32 levels) is a `FolderLimitError`, never a part. `folderStamps` and `signatureOf` are the look for `watch.js` (sizes and times, no content), `readFileAt` one file by its path. A file whose content the VM does not need is a stub there (`stubOf`): its name, moved and removed like the file. `FolderMount` puts the files into the VM and says what the engine added, modified and removed since (`changes`, `read`, `accept`). `portableName` tells the names every system can hold | `folder-files.js` |
 | What the engine changed, written into the folder: `writeBack({ root, select, baseline, changes, files, refuse })` first checks every file the change touches against what the page read (`makeBaseline`: time, size, SHA-256) and writes nothing on any difference (`conflict`); then writes new and changed files, removals last, with one more look right before each, and takes everything back when a step fails; then reads back what it wrote. The answer is always one of `written`, `conflict`, `refused`, `failed`, never an exception. Refused: what the selection does not read, a new name another system cannot hold (Windows: `nul.md`, `a.`, `a:b`), a file larger than the page reads, a folder moved away while it holds files the page never saw, and what the app's `refuse` names. The browser has no compare-and-swap: between the last look and the write a few milliseconds stay in which another program's change is not seen | `write-back.js` |
+| The engine in a worker, the worker's side: `startWorker(self, { factory })` answers the client below: the engine is started from what the page hands in (`init`), a folder mounted, called, asked for its changes, and, with an `uploadDir`, given files of the page. One engine and one folder per worker; a mount that stops half way leaves no folder, so its missing files never read as removed. `serveEmbeddedWasm` answers the VM's loader from the bytes in hand, without a request | `lua-worker.js` |
+| The page's side: `loadParts(read)` unpacks the four parts of the page (`PART_IDS`: worker, WASM, bundle, shim; written by `assemble`), `startBlobWorker(source, window, workerUrl)` starts the worker as a classic one from a blob, the only kind that starts on a page from disk (under Trusted Types the app's `workerUrl(blob, URL)` gives the value of its policy), and `WorkerClient` asks it: `init`, `mount`, `call`, `changes`, `pendingFiles`, `accept`, `stage`, `unstage`, `close`. No call that changes a file may run between `pendingFiles` and `accept` | `lua-client.js` |
+| The script of the worker, at build time (Node): `workerSource({ loader })` makes one classic script of wasmoon's `dist/index.js` (the text, which the app brings with its licence) and the kit's modules; `classic(js)` turns a module into a part of one and refuses what it cannot | `worker-source.js` |
 
 ## Using it
 
@@ -52,6 +56,45 @@ import { idbKeyValue, pickFolder, RecentFolders } from 'appkit-web/folder';
 const recent = new RecentFolders(idbKeyValue(window.indexedDB, 'testing-web'));
 const picked = await pickFolder(window, { id: 'testing-web-export', mode: 'read' });
 ```
+
+### An engine in the page
+
+At build time (Node) the app makes the four parts and hands them to `assemble` with `partIds: [...PART_IDS]` and
+`CSP_WASM_WORKER`:
+
+```js
+const parts = {
+  worker: Buffer.from(workerSource({ loader: readFileSync('node_modules/wasmoon/dist/index.js', 'utf8') })),
+  wasm: readFileSync('node_modules/wasmoon/dist/glue.wasm'),
+  bundle: Buffer.from(bundleJson({ engine: lock, modules: { ...made.modules, ...shimModules() } })),
+  shim: Buffer.from(vimShim()),
+};
+```
+
+In the page, with one selection for reading and writing:
+
+```js
+const select = { dir: plainDir, file: (path) => path.endsWith('.md') || path === '.rules.json' };
+
+const { worker, ...engine } = await loadParts((id) => document.getElementById(id)?.textContent ?? null);
+const client = new WorkerClient(startBlobWorker(worker, window));
+await client.init({ ...engine, door: { module: 'rules.api', kind: 'rules.error', plugin: 'rules.nvim' } });
+
+const folder = await readFolder(handle, select);
+const baseline = await makeBaseline(folder);
+await client.mount('/vault', folder.files);
+const answer = await client.call('list', null, { vault: '/vault' });
+
+// after a call that writes, before the next one
+const { changes, files } = await client.pendingFiles();
+const result = await writeBack({ root: handle, select, baseline, changes, files });
+if (result.status === 'written') await client.accept(changes);
+// any other answer: show it, read the folder again and mount it, so that the page shows what is on the disk
+```
+
+An app whose page writes refuses to write while `folder.skipped` is not empty: the engine did not see those files.
+wasmoon stays an exact dependency of the app, and its licence (MIT) and the ones of `SHIM_NOTICES` belong in the notices
+of the page.
 
 To work on the kit and an app at once, point the app at the checkout for the time being
 (`pnpm add link:../../appkit/web-kit`) and set the tag back before the commit.
