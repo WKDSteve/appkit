@@ -221,8 +221,9 @@ impl Start {
     ///   child starts counts too. A job that cannot be made fails the start.
     /// - Linux: `RLIMIT_AS`, set in the child before it becomes the program. It bounds address
     ///   space, which is more than what is used; the limit has to leave room for that.
-    /// - macOS and the rest: none. The kernel there does not enforce an address-space limit a
-    ///   process sets for itself; only the time limit holds.
+    /// - macOS and the rest: none. Measured on the hosted Mac (2026-12-23, the test `measure_rlimit` in
+    ///   `child/unix.rs`): `setrlimit` refuses `RLIMIT_AS` and `RLIMIT_DATA` with `EINVAL` for every size from
+    ///   256 MB to 256 GB, so there is no limit to set; only the time limit holds.
     #[must_use]
     pub fn memory(mut self, bytes: u64) -> Self {
         self.memory = Some(bytes);
