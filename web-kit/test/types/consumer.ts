@@ -125,6 +125,19 @@ import {
   type LuaBundle,
   type LuaModuleReport,
 } from 'appkit-web/lua-bundle';
+import { SHIM_NOTICES, shimModules, vimShim, type ShimNotice } from 'appkit-web/vim-shim';
+import {
+  EngineVm,
+  isDir,
+  isFile,
+  mkdirTree,
+  removeTree as removeVmTree,
+  type CallResult,
+  type EngineBundle,
+  type EngineDoor,
+  type MemFs,
+  type VmFactory,
+} from 'appkit-web/lua-vm';
 
 // -- appkit-web/code-ref: the check of a code-ref/1 a page makes before it uses one ------------------------------------
 
@@ -351,3 +364,30 @@ const code: string = stripComments('return 1', lexed.comments);
 const needs: string[] = requiresOf(lexed.tokens).literal;
 const json: string = bundleJson({ engine: lock, modules: made.modules });
 export const luaBundleUse = [pinned, firstReport, code, needs, json, childrenOf(engineLua, 'x')] as const;
+
+// -- appkit-web/vim-shim and appkit-web/lua-vm: an engine in the page -----------------------------------------------------
+
+// The shape of wasmoon's LuaFactory as its own types give it (1.16.0), `any` and all.
+declare class LuaFactoryLike {
+  getLuaModule(): Promise<{ module: { FS: any } }>;
+  createEngine(options?: { openStandardLibs?: boolean; injectObjects?: boolean; enableProxy?: boolean; traceAllocations?: boolean }): Promise<{
+    global: { get(name: string): any; set(name: string, value: unknown): void; close(): void };
+    doStringSync(script: string): any;
+  }>;
+}
+const factory: VmFactory = new LuaFactoryLike();
+const engineBundle: EngineBundle = { engine: lock, modules: { ...made.modules, ...shimModules() } };
+const door: EngineDoor = { module: 'x.api', kind: 'x.error', plugin: 'x.nvim' };
+const notice: ShimNotice | undefined = SHIM_NOTICES[0];
+export async function engineUse(): Promise<CallResult> {
+  const vm = await EngineVm.create({ factory, bundle: engineBundle, shim: vimShim(), door, log: (level, message) => console.log(level + 1, message) });
+  const memory: MemFs = vm.fs;
+  mkdirTree(memory, '/v');
+  vm.mount({ '/v/a.md': new Uint8Array(), '/v/b.md': 'text' });
+  if (isDir(memory.stat('/v').mode) && !isFile(memory.stat('/v').mode)) removeVmTree(memory, '/v');
+  const answer = vm.call('list', JSON.stringify({ params: { limit: 5 } }), { rulesets: ['/v'], today: undefined });
+  vm.close();
+  return { text: answer.text + (notice?.license ?? ''), code: answer.code };
+}
+// @ts-expect-error a VM is made by `create`, which waits for the WASM
+export const notByHand = () => new EngineVm();

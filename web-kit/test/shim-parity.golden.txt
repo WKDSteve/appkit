@@ -1,0 +1,121 @@
+# NVIM v0.12.2: its answers to shim-parity.lua, written by `node tools/shim-golden.mjs`
+nil.type => "userdata" | "vim\x2eNIL"
+nil.index => error
+trim.1 => "a b"
+trim.2 => ""
+trim.3 => ""
+trim.4 => "x"
+trim.5 => "a\x00 b"
+trim.6 => "\xc3\xbcber"
+trim.long => 20002
+split.1 => {1="a",2="b",3="",4="c"}
+split.2 => {1="a",2="",3="b"}
+split.3 => {1="a",2="b"}
+split.4 => {1="",2="",3="",4=""}
+split.5 => {1="a",2="b",3="c"}
+split.6 => {1="a",2="b",3="c"}
+split.7 => {1="a",2="b",3=""}
+split.8 => error
+split.9 => {1="x"}
+split.10 => {1=""}
+startswith => {1=true,2=true,3=true,4=true}
+pesc => "a\x25\x2eb\x25\x25c\x25\x28d\x25\x29\x25\x5be\x25\x5d\x25\x5e\x25\x24\x25\x2a\x25\x2b\x25\x2d\x25\x3f"
+deep.empty => {"a"={"x"=1}}
+deep.list => {"a"={1=3}}
+deep.keep => {"a"={"x"=1,"y"=3},"b"=4}
+deep.error => error
+extend.fn => {"a"=3,"b"=3}
+extend.empty_dict => {}d
+islist => {1=true,2=false,3=true,4=false,5=false,6=false,7=false}
+deepcopy => {"a"={"b"={1=1,2=2}},"e"={}d} | true
+tbl => {1={1="a",2="b"},2=true,3=2,4=3,5=true,6={1=2,2=3},7={1=1,2=2,3=3}}
+json.encode.1 => "\x5b\x5d"
+json.encode.2 => "\x7b\x7d"
+json.encode.3 => "\x5b1\x2c2\x5d"
+json.encode.4 => "\x7b\x22a\x22\x3anull\x7d"
+json.encode.5 => "3"
+json.encode.6 => "3\x2e5"
+json.encode.7 => "0\x2e1"
+json.encode.8 => "1e\x2b20"
+json.encode.9 => "\x2d0"
+json.encode.10 => "123456789012345"
+json.encode.11 => "0\x2e3333333333333333"
+json.encode.12 => "\x22a\x2fb\x5c\x22\x5cn\x5cu007f\xc3\xa4\x5cu0000\x5cu0001\x22"
+json.decode.1 => {"a"=NIL,"b"={},"c"={}d,"e"=100,"f"=3,"m"=-2.5,"n"=3}
+json.decode.2 => "\xc3\xa4\xf0\x9f\x98\x80\x0a\x2f"
+json.decode.3 => error
+json.decode.4 => error
+json.decode.5 => error
+json.decode.6 => error
+json.decode.7 => error
+json.decode.8 => error
+json.decode.9 => {1=1,2=2}
+json.decode.10 => error
+normalize.1 => "\x2fa\x2fc"
+normalize.2 => "\x2e\x2e\x2fb"
+normalize.3 => "\x2f"
+normalize.4 => "x"
+normalize.5 => "a\x2fb"
+normalize.6 => ""
+normalize.7 => "\x2f"
+normalize.8 => "\x2fa"
+normalize.9 => "\x2e"
+dirname.1 => "\x2f" | "a"
+dirname.2 => "\x2e" | "a"
+dirname.3 => "\x2fa\x2fb" | ""
+dirname.4 => "\x2f" | ""
+dirname.5 => "a" | "b"
+dirname.6 => "a\x2f" | "b"
+dirname.7 => "\x2fa" | "b\x2ec"
+joinpath => {1="foo\x2fbar",2="after\x2fplugin",3="a\x2fb\x2fc"}
+fnamemodify.1 => "y\x2etar"
+fnamemodify.2 => "gz"
+fnamemodify.3 => "\x2e"
+fnamemodify.4 => ""
+fnamemodify.5 => "\x2fa\x2fb"
+fnamemodify.6 => "\x2fx\x2ey\x2fz"
+fnamemodify.7 => ""
+fnamemodify.8 => "\x2e"
+strcharpart.1 => "\xc3\xb6"
+strcharpart.2 => "\xc3\xa4"
+strcharpart.3 => ""
+strcharpart.4 => ""
+strcharpart.5 => "\xc3\xa9"
+strchars => {1=3,2=0,3=2}
+strchars.bad => {1=5,2="\xc3\xbc\xe4",3="\xe4x",4=1,5="\xe2"}
+tonumber => {1="2",2="2\x2e5",3="100",4="16",5="255",6="nil"}
+has => {1=1,2=1}
+wait => true | true
+tolower.text => "\xc3\xa4\xc3\xb6\xc3\xbc\xc3\x9f \xc3\xbcbersicht i \xe2\xb1\xa5 k \xc3\xa6\xc3\xb8\xc3\xa5 \xcf\x83\xce\xb1\xce\xb2 \xd0\xb4\xd0\xb6"
+tolower.codepoints => sha256:9dc03dd7443b0304bd1836202fb2910fd5cf1f73e8778d130e0fe990bf21762b
+tolower.bytes => "c28078\x3bc28178\x3bc28278\x3bc28378\x3bc28478\x3bc28578\x3bc28678\x3bc28778\x3bc28878\x3bc28978\x3bc28a78\x3bc28b78\x3bc28c78\x3bc28d78\x3bc28e78\x3bc28f78\x3bc29078\x3bc29178\x3bc29278\x3bc29378\x3bc29478\x3bc29578\x3bc29678\x3bc29778\x3bc29878\x3bc29978\x3bc29a78\x3bc29b78\x3bc29c78\x3bc29d78\x3bc29e78\x3bc29f78\x3bc2a078\x3bc2a178\x3bc2a278\x3bc2a378\x3bc2a478\x3bc2a578\x3bc2a678\x3bc2a778\x3bc2a878\x3bc2a978\x3bc2aa78\x3bc2ab78\x3bc2ac78\x3bc2ad78\x3bc2ae78\x3bc2af78\x3bc2b078\x3bc2b178\x3bc2b278\x3bc2b378\x3bc2b478\x3bc2b578\x3bc2b678\x3bc2b778\x3bc2b878\x3bc2b978\x3bc2ba78\x3bc2bb78\x3bc2bc78\x3bc2bd78\x3bc2be78\x3bc2bf78\x3bc3a078\x3bc3a178\x3bc3a278\x3bc3a378\x3bc3a478\x3bc3a578\x3bc3a678\x3bc3a778\x3bc3a878\x3bc3a978\x3bc3aa78\x3bc3ab78\x3bc3ac78\x3bc3ad78\x3bc3ae78\x3bc3af78\x3bc3b078\x3bc3b178\x3bc3b278\x3bc3b378\x3bc3b478\x3bc3b578\x3bc3b678\x3bc39778\x3bc3b878\x3bc3b978\x3bc3ba78\x3bc3bb78\x3bc3bc78\x3bc3bd78\x3bc3be78\x3bc39f78\x3bc3a078\x3bc3a178\x3bc3a278\x3bc3a378\x3bc3a478\x3bc3a578\x3bc3a678\x3bc3a778\x3bc3a878\x3bc3a978\x3bc3aa78\x3bc3ab78\x3bc3ac78\x3bc3ad78\x3bc3ae78\x3bc3af78\x3bc3b078\x3bc3b178\x3bc3b278\x3bc3b378\x3bc3b478\x3bc3b578\x3bc3b678\x3bc3b778\x3bc3b878\x3bc3b978\x3bc3ba78\x3bc3bb78\x3bc3bc78\x3bc3bd78\x3bc3be78\x3bc3bf78\x3b61c3a36278\x3b61c3a2c2826278\x3b61eda0806278\x3b61\x3b61f49080806278\x3b61c3a4c2846278\x3b61616278"
+inspect.1 => "\x27a\x5cnb\x22c\x5c\x5c\x27"
+inspect.2 => "\x22it\x27s\x22"
+inspect.3 => "4\x2e5"
+inspect.4 => "\x7b 1\x2c\x0a  x \x3d \x7b\x0a    y \x3d \x22z\x22\x0a  \x7d\x0a\x7d"
+inspect.5 => "vim\x2eNIL"
+inspect.6 => "vim\x2eempty\x5fdict\x28\x29"
+inspect.7 => "\x7b 1\x2c 2\x2c \x7b\x0a    a \x3d 1\x0a  \x7d \x7d"
+inspect.8 => "\x22\x5c0\x5c1\x5c127\x22"
+inspect.depth => "\x7b\x0a  a \x3d \x7b\x2e\x2e\x2e\x7d\x0a\x7d"
+sha256 => {1="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",2="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",3="41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3",4="975da30698ade4d89b4f68f0c095762e5ea3916446f57048bf2cc3366c6dd87b"}
+fd.roundtrip => {1=8,2=true,3=true,4="abc\x00def\xff",5=8}
+fd.exclusive => {2="EEXIST",3="EEXIST",4="first"}
+fd.missing => {2="ENOENT",3="ENOENT"}
+fd.truncate => "new"
+fd.offset => "abXYef"
+fd.sequential => "one\x2ctwo"
+fd.append => "first\x3bsecond"
+fd.read => {1="0123",2="567",3="89",4=""}
+fd.closed => {2="EBADF",3="EBADF",5="EBADF",6="EBADF"}
+copyfile => {10="ENOENT",1=true,2="payload\x00\xff",4="EEXIST",5="EEXIST",6=true,7="second",9="ENOENT"}
+fd.stat => {1="file",2="number",3=true,4="number",6="ENOENT",7="ENOENT"}
+pid => {1="number",2=true,3=true}
+deep_equal => {10=false,1=true,2=false,3=false,4=false,5=false,6=false,7=true,8=true,9=true}
+readfile => {10={1="a",2="b",3="",4=""},11={1="a",2="b"},12={1="a\x0d",2="b\x0d\x0d",3=""},13={1="a\x0db\x0d"},14={1="a\x0db\x0d"},15={1="a\x0ab"},16={1="a\x0ab",2=""},17={1="a",2="bc"},18={1="\xef\xbb\xbfa",2="b\xef\xbb\xbfc",3=""},19={1="\xe4\xff"},1={},20={1="\xe4\xff",2=""},2={1=""},3={1=""},4={1="",2=""},5={1="a"},6={1="a"},7={1="a"},8={1="a",2=""},9={1="a",2="b",3=""}}
+readfile.missing => {1=false,2=true}
+fstat => {1="file",2=5,3="123",4=true,5="EBADF"}
+char2nr => {1=0,2=97,3=228,4=228,5=226,6=128512}
+charclass.codepoints => sha256:4f4fa9631537aed020c151e113984186a1462daf6a160afa1118d25a1e047e96
+charclass.bytes => {1=0,2=2,3=2}
+split.characters => {10={1="\xe1\x84\x92\xe1\x85\xa1\xe1\x86\xab"},11={1="\xe0\xa4\x95\xe0\xa5\x8d\xe0\xa4\xb7"},12={1="\xe2\x9d\xa4\xef\xb8\x8f",2="a"},13={1="\xc3\xa4",2="\x0d",3="\x0a",4="b",5="c"},1={},2={1="a",2="b",3=" ",4="c"},3={1="a",2="\x0d",3="\x0a",4="b",5="\x0a"},4={1="e\xcc\x81",2="x\xcc\x81\xcc\xa3"},5={1="\xcc\x81",2="a"},6={10="\xc3\xa4",11="\xe2\x80\x9c",12=" ",13="\xe6\xbc\xa2",14="\xe5\xad\x97",1="G",2="r",3="\xc3\xb6",4="\xc3\x9f",5="e",6=" ",7="\xc3\x97",8=" ",9="\xe2\x80\x9e"},7={1="a",2="\xe4",3="\x0a",4="b",5="\xe2",6="\x82",7="c"},8={1="\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb",2="\x21"},9={1="\xf0\x9f\x87\xa6\xf0\x9f\x87\xb9",2="\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa"}}

@@ -2,9 +2,9 @@
 
 The parts of an app's web variant that know no app. A web variant is one HTML file opened from disk (`file://`): no
 server, no request of any kind, the data a folder the person picks (`github.js` alone speaks to the network, for a phone page that has it, and a page from disk does not import it). tasks-web was the first; testing-web is the next.
-Of the Lua engine in the browser the kit has the build side only, the bundle of the engine's Lua sources
-(`lua-bundle.js`); the worker, wasmoon, the vim shim and the routes of the hub answered in the page stay with the app
-that has one.
+Of the Lua engine in the browser the kit has the bundle of the engine's Lua sources (`lua-bundle.js`), the vim shim
+(`vim-shim.js`) and the engine in its VM (`lua-vm.js`); wasmoon itself, the worker and the routes of the hub answered in
+the page stay with the app that has one.
 
 Plain JavaScript with its types beside it (`<module>.d.ts`): Node runs the packer from an app's `node_modules`, where it
 strips no types, and an app's bundler takes the browser modules as they are. No dependencies.
@@ -22,6 +22,8 @@ strips no types, and an app's bundler takes the browser modules as they are. No 
 | A repository on GitHub, for a phone page with network (not for a page from `file://`): `github({ token, fetch, timeoutMs, signal })` speaks to `api.github.com` only (the one host of GitHub with CORS for another page) and gives `viewer()` (the login and when the token ends), `repos()`, `head(repo, branch)`, `tree(repo, sha, keep)` (only the paths `keep` lets through; a tree GitHub cut short is `too-big`), `blobs(repo, shas)` (in GraphQL batches of `BLOB_BATCH`), `blobBytes`, `changed(repo, base, head)` (`null`: read the tree again) and `commit(repo, branch, expectedHead, message, changes)` (`createCommitOnBranch`: only on top of the head that was read, else `head-moved`, never a force; GitHub signs it). `tokenTemplateUrl({ name, write })` is GitHub's prefilled page for a fine-grained token (90 days, contents, metadata), since GitHub's sign-in sends no CORS. Every failure is a `GitHubError` with a `kind` (`unreachable`, `timeout`, `unauthorized`, `forbidden`, `not-found`, `rate-limited` with `resetAt`, `head-moved`, `too-big`, `refused`, `shape`); the token is in the Authorization header only, never in a URL or an error | `github.js` |
 | A working copy in the page's private storage (Origin Private File System): `workingCopy({ root, keep })` loads a repository (`loadFromGitHub(gh, repo, branch)`) or a folder the person picked (`loadFromFolder(folder)`, no Git, hidden folders skipped), and only the paths `keep` lets through, which are neither fetched nor stored otherwise. `read`, `write`, `remove`, `list`; `status()` lists what the phone added, modified or deleted against the commit read (by Git blob id, `gitBlobSha`). `pull(gh)` takes what only the repository changed and keeps what only the phone changed; a file both changed is a conflict that keeps both versions (`theirs(path)`, `resolve(path, 'mine' \| 'theirs')`) and blocks `commit(gh, message)`, which writes all changes in one commit on top of the commit read. `exportTo(folder)` writes the copy back to a folder, `forget()` deletes it, `askToPersist()` asks the browser to keep the storage. Operations run one after the other. Failures are a `WorkingCopyError` with a `kind` (`empty`, `full`, `conflicts`, `not-kept`, `no-repository`, `nothing`, `damaged`); a moved branch stays the `GitHubError` `head-moved` | `working-copy.js` |
 | The Lua sources of an engine for a VM in the page, at build time (Node, starts git): `gitFiles(dir, commit, prefixes)` and `luaFiles(dir, commit, prefixes)` read a pinned commit from the git objects, never from the working tree (module names as Lua finds them, `x.lua` before `x/init.lua`; a folder other than `lua/` is part of the name); `luaBundle({ sources, entries, whole, leftOut, children, strip })` is the closure of the entries over their literal requires (`require("x")`, `require "x"`, `pcall(require, "x")`; a require in a comment or a string is none), plus whole trees for requires by a name made at run time and, with `children`, the modules beside each one (lib.nvim's registries), from the first source that has a module; it drops the comments and keeps every line where it was, and reports per module its size, the requires it cannot follow and the `vim.*` names it uses (what the app's shim must answer). `parseLock(text, { commits })` reads the app's lock file (`key = value`, the commits full hashes), `checkout(envName, name)` finds a checkout, `bundleJson` writes the bundle with its modules sorted (same sources, same bytes). `lex`, `requiresOf`, `stripComments` and `childrenOf` are the parts | `lua-bundle.js` |
+| The `vim` an engine sees in the page, at build time (Node): `vimShim()` is the Lua text (JSON, paths, files and descriptors over the VM's file system, SHA-256, `tolower`, character classes, the string and table helpers, with Neovim's answers), `shimModules()` what the bundle needs beside the engine (`vim.inspect`, MIT), `SHIM_NOTICES` its licence for the page's notices. What a browser does not have raises an error that names it. **A folder is data, never code:** `dofile`, `loadfile`, `os.execute`, `io.popen` and the module search on disk are closed, `load` takes a text only with a plain environment of its own (`load(text, name, "t", {})`; with the globals it answers nil and why), and `debug` has no function left that hands the globals to it afterwards. That keeps an engine from running the folder's code by a slip; it is no wall against the engine's own code, which the app ships. Not there yet: `vim.glob` | `vim-shim.js` |
+| An engine in a Lua VM (wasmoon, Lua 5.4): `EngineVm.create({ factory, bundle, shim, door, env, log, now })`. The app hands in wasmoon's `LuaFactory` (the kit does not depend on it) and the `door` of its engine (`{ module: 'rules.api', kind: 'rules.error', plugin: 'rules.nvim' }`); `mount(files)` fills the VM's file system, `call(method, request, options)` answers one document as text and its error code, always a document: an engine that throws or cannot be loaded gives one of `door.kind`. `isDir`, `isFile`, `mkdirTree` and `removeTree` work on the VM's file system (`vm.fs`) | `lua-vm.js` |
 
 ## Using it
 
@@ -55,9 +57,16 @@ To work on the kit and an app at once, point the app at the checkout for the tim
 ## Checks
 
 ```
+pnpm -C ui-kit install --frozen-lockfile      # once: wasmoon for the tests, TypeScript for the check
 cd web-kit && pnpm test
-cd web-kit && pnpm check      # needs `pnpm -C ../ui-kit install --frozen-lockfile` once
+cd web-kit && pnpm check
 ```
+
+The tests of the Lua parts run in wasmoon 1.16.0 (MIT), an exact devDependency of ui-kit: a tool of the tests, in no
+module and no dependency of the kit (`test/lua-vm.test.mjs` holds that). What the shim must answer is
+`test/shim-parity.lua`, run in the VM and in Neovim; Neovim's answers are kept in `test/shim-parity.golden.txt`
+(`node tools/shim-golden.mjs` asks the nvim on PATH again), and where that Neovim is on PATH the test asks it itself.
+`node tools/shim-tables.mjs` prints the shim's tables of lower case and character classes from Neovim.
 
 The tests are Node's own (`node --test`), with fakes for the window, the folders, IndexedDB (one fake origin with
 databases by name) and the Playwright page. `test/types.test.mjs` checks that the declarations name what each module

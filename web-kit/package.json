@@ -2,7 +2,7 @@
   "name": "appkit-web",
   "version": "0.0.0",
   "private": false,
-  "description": "The parts of an app's web variant (one HTML file opened from disk, no server) that do not depend on the app: packing the page into one file with its parts and policy and refusing a shell that loads anything, the folder the page works in (picker, folder input, the folders used before in an IndexedDB of the app's own name), the look at the folder, the cache kept per folder, and the browser-test watch on requests and policy violations. Plain JavaScript with types, so that Node runs it from node_modules.",
+  "description": "The parts of an app's web variant (one HTML file opened from disk, no server) that do not depend on the app: packing the page into one file with its parts and policy and refusing a shell that loads anything, the folder the page works in (picker, folder input, the folders used before in an IndexedDB of the app's own name), the look at the folder, the cache kept per folder, the engine of a plugin in a Lua VM (the bundle of its sources, the vim shim, the VM), and the browser-test watch on requests and policy violations. Plain JavaScript with types, so that Node runs it from node_modules.",
   "license": "MIT",
   "repository": "https://github.com/WKDSteve/appkit",
   "type": "module",
@@ -17,7 +17,9 @@
     "./code-ref": "./src/code-ref.js",
     "./github": "./src/github.js",
     "./working-copy": "./src/working-copy.js",
-    "./lua-bundle": "./src/lua-bundle.js"
+    "./lua-bundle": "./src/lua-bundle.js",
+    "./vim-shim": "./src/vim-shim.js",
+    "./lua-vm": "./src/lua-vm.js"
   },
   "files": [
     "src",

@@ -363,7 +363,8 @@ jobs:
 
   # The parts of a web variant (web-kit, appkit-web): plain JavaScript without dependencies; Node's own test runner.
   # The hand-written declarations (src/*.d.ts) are type-checked against a consumer (test/types/consumer.ts) with the
-  # TypeScript of ui-kit, so web-kit itself still installs nothing: only ui-kit's locked dependencies are installed.
+  # TypeScript of ui-kit, and the tests of the Lua parts run in its wasmoon, so web-kit itself still installs nothing:
+  # only ui-kit's locked dependencies are installed, before the tests.
   web-kit:
     runs-on: [self-hosted, windows]
     timeout-minutes: 10
@@ -384,7 +385,6 @@ jobs:
           git checkout -q --force --detach FETCH_HEAD
           git clean -ffdxq -e target/
       - run: node --version && pnpm --version
-      - run: pnpm test
       # Twice (runs 45708835457 and 46044602286) this install ended with exit code 1 and no message: the package list
       # came, its last line ("Done in ...") did not, and the retry was green. It says its exit code and writes each line
       # as it comes, so that a next time shows where it stopped.
@@ -394,6 +394,7 @@ jobs:
           $code = $LASTEXITCODE
           Write-Output "pnpm install ended with exit code $code"
           exit $code
+      - run: pnpm test
       - run: pnpm check
       # Informative only (never red): legacy web-platform patterns that a newer platform feature replaces, judged against
       # the target in .mwgrc (Baseline widely available). The scanner is an exact devDependency of ui-kit, so the

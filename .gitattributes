@@ -7,6 +7,9 @@
 *.sh text eol=lf
 *.ps1 text eol=lf
 Cargo.lock text eol=lf
+# The Lua an app carries in its page, and the answers of Neovim it is compared with.
+*.lua text eol=lf
+web-kit/test/*.golden.txt text eol=lf
 # The emojis of the picker: src/emoji.test.ts compares them byte for byte with what tools/emoji-data.mjs writes.
 ui-kit/src/emoji-data/*.json text eol=lf
 # Files as another program wrote them, byte for byte.
