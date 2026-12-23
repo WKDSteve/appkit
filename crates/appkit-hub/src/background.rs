@@ -1154,6 +1154,25 @@ pub struct InstallOptions {
     /// the Start menu is made by every install on Windows, with or without this (unless the tests of the program
     /// ask for no changes to the machine, see `NO_LOGIN_SYNC`).
     pub shortcut: bool,
+    /// Do not put the folder of the command on the `PATH` of the user (`install --no-path`). The starter is
+    /// written all the same, and the line for the person says how to add the folder. Off by default: the entry is
+    /// made, also in a silent install.
+    pub no_path: bool,
+}
+
+/// The word of `install` that turns the `PATH` entry off.
+pub const NO_PATH_WORD: &str = "--no-path";
+
+impl InstallOptions {
+    /// Take `word` when it is an option of `install` that the kit parses for every app (today `--no-path`).
+    /// Returns whether it was taken, so an argument loop of an app says `w if opts.take_word(w) => {}`.
+    pub fn take_word(&mut self, word: &str) -> bool {
+        if word == NO_PATH_WORD {
+            self.no_path = true;
+            return true;
+        }
+        false
+    }
 }
 
 /// With this variable set, `install` leaves an existing login entry alone
@@ -1389,7 +1408,7 @@ async fn install_steps_beside(
             });
         }
     }
-    let command = command_step(app, &env, &target, out);
+    let command = command_step(app, &env, &target, opts.no_path, out);
     out.push_str(&how_to_start(
         app,
         &target,
@@ -1420,11 +1439,30 @@ fn command_path(
 /// The step of `install` that makes `<app>` a command in the terminal (`cli_entry`). The install is done when it
 /// fails: the failure is said (on stderr too, so it is not lost in the lines), the program works with its whole path.
 /// Returns whether the command is there.
-fn command_step(app: &Background<'_>, env: &Env, target: &Path, out: &mut String) -> bool {
+fn command_step(
+    app: &Background<'_>,
+    env: &Env,
+    target: &Path,
+    no_path: bool,
+    out: &mut String,
+) -> bool {
     let Some(path) = command_path(app, env) else {
         return false;
     };
-    let command = app.identity().app;
+    install_command(app.identity().app, target, env, path, no_path, out)
+}
+
+/// `cli_entry::install` with the choice of `--no-path`: the starter is written, the `PATH` of the user is only
+/// looked at (the line says how to add the folder), never written.
+fn install_command(
+    command: &str,
+    target: &Path,
+    env: &Env,
+    path: Option<&dyn cli_entry::UserPath>,
+    no_path: bool,
+    out: &mut String,
+) -> bool {
+    let path = if no_path { None } else { path };
     match cli_entry::install(command, target, env, path) {
         Ok(text) => {
             out.push_str(&text);
@@ -2446,7 +2484,7 @@ mod tests {
         ]);
         assert!(command_path(&APP, &machine).is_none());
         let mut out = String::new();
-        assert!(!command_step(&APP, &machine, &program, &mut out));
+        assert!(!command_step(&APP, &machine, &program, false, &mut out));
         assert_eq!(out, "");
         assert!(!root.join("local").exists());
 
@@ -2456,7 +2494,7 @@ mod tests {
             ("LOCALAPPDATA", root.join("local")),
         ]);
         assert!(matches!(command_path(&APP, &own), Some(None)));
-        assert!(command_step(&APP, &own, &program, &mut out));
+        assert!(command_step(&APP, &own, &program, false, &mut out));
         assert!(out.contains("command: `rules-desktop`"), "{out}");
         let dir = root.join("family").join("bin");
         assert!(cli_entry::starter_files(&dir, "rules-desktop")
@@ -2468,6 +2506,74 @@ mod tests {
             command_path(&APP, &person).map(|p| p.is_some()),
             Some(cfg!(windows))
         );
+    }
+
+    /// A store of the `PATH` that counts what is written to it: `install --no-path` must leave it alone.
+    struct CountingPath {
+        writes: std::cell::Cell<u32>,
+    }
+
+    impl cli_entry::UserPath for CountingPath {
+        fn read(&self) -> Result<Option<(String, bool)>, String> {
+            Ok(None)
+        }
+        fn write(&self, _: &str, _: bool) -> Result<(), String> {
+            self.writes.set(self.writes.get() + 1);
+            Ok(())
+        }
+        fn announce(&self) {}
+    }
+
+    /// `install --no-path`: the starter is there, the `PATH` of the user is not written, and the line says
+    /// how to add the folder. Without the option the entry is written (the default stays on).
+    #[test]
+    fn no_path_writes_the_starter_and_leaves_the_path_of_the_user_alone() {
+        let root = Scratch::new("hub-no-path");
+        let program = root.join("rules-hub.exe");
+        let env = Env::from_pairs([
+            (family::FAMILY_DIR_VAR, root.join("family")),
+            ("LOCALAPPDATA", root.join("local")),
+        ]);
+        let store = CountingPath {
+            writes: std::cell::Cell::new(0),
+        };
+
+        let mut out = String::new();
+        assert!(install_command(
+            "rules-desktop",
+            &program,
+            &env,
+            Some(&store),
+            true,
+            &mut out
+        ));
+        assert_eq!(store.writes.get(), 0, "{out}");
+        assert!(out.contains("is not on PATH: add it there"), "{out}");
+        let dir = root.join("family").join("bin");
+        assert!(cli_entry::starter_files(&dir, "rules-desktop")
+            .iter()
+            .all(|f| f.is_file()));
+
+        let mut out = String::new();
+        assert!(install_command(
+            "rules-desktop",
+            &program,
+            &env,
+            Some(&store),
+            false,
+            &mut out
+        ));
+        assert_eq!(store.writes.get(), 1, "{out}");
+    }
+
+    #[test]
+    fn the_kit_parses_the_no_path_word_for_every_app() {
+        let mut opts = InstallOptions::default();
+        assert!(!opts.no_path, "the entry is on by default");
+        assert!(!opts.take_word("--shortcut"));
+        assert!(!opts.no_path);
+        assert!(opts.take_word("--no-path"));
+        assert!(opts.no_path);
     }
 
     #[test]

@@ -67,6 +67,10 @@ Every install makes the app a command named after the app, in any new terminal: 
 - The `PATH` of the user keeps the type of its value (`REG_EXPAND_SZ` stays expandable, so its `%VAR%`
   keep working); after a change the session is told (`WM_SETTINGCHANGE`), so new terminals see it. A
   terminal that is open already does not: `install` names the line that adds the folder there.
+- The `PATH` entry is on by default, also in a silent install, and `install --no-path` turns it off
+  (`InstallOptions::no_path`; an app's argument loop passes the word on with `InstallOptions::take_word`). The
+  starters are written all the same, nothing goes to `HKCU\Environment`, and the line for the person says that the
+  folder is not on `PATH`. `uninstall` takes the entry off whether or not this install made it.
 - The tests of a hub program (`<PREFIX>_NO_LOGIN_SYNC`) make no starter unless they set
   `APPKIT_FAMILY_DIR`, and then never touch the `PATH` of the user.
 
