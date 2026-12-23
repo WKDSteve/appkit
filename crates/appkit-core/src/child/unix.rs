@@ -389,7 +389,7 @@ pub(super) fn kill_group(group: u32) {
 /// enforce an address-space limit a process sets for itself, and `Start::memory` says "none" there on that ground. This
 /// test runs the same child as the Linux test does (2 GB asked for under 256 MB) once without a limit and once under
 /// each of `RLIMIT_AS`, `RLIMIT_DATA` and `RLIMIT_RSS`, and says what happened on stderr as a `::notice::` line of the
-/// CI log (written past the capture of the test harness, so a passing test shows it too). It fails only when the
+/// CI log (written past the capture of the test harness). Ignored since the result is in (2026-12-23); `--ignored` runs it again. It fails only when the
 /// control run without a limit does not hold the memory (then the measurement says nothing).
 #[cfg(all(test, target_os = "macos"))]
 mod measure_rlimit {
@@ -467,6 +467,7 @@ mod measure_rlimit {
     }
 
     #[test]
+    #[ignore = "a measurement, not a check: it takes up to 2.3 GB; run it with --ignored (result 2026-12-23: setrlimit refuses RLIMIT_AS and RLIMIT_DATA with EINVAL)"]
     fn what_setrlimit_does_to_a_child_on_this_mac() {
         const MB: u64 = 1024 * 1024;
         let (control, control_how) = run(None, 0, 8);
