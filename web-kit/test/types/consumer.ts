@@ -160,6 +160,7 @@ import {
   type FolderSelection,
   type LoadedFolder,
 } from 'appkit-web/folder-files';
+import { makeBaseline, refusalOfPath, sha256Hex, writeBack, type Baseline, type WriteBackResult } from 'appkit-web/write-back';
 
 // -- appkit-web/code-ref: the check of a code-ref/1 a page makes before it uses one ------------------------------------
 
@@ -441,3 +442,22 @@ export async function folderUse(memory: MemFs): Promise<FolderChanges | string> 
 }
 // @ts-expect-error a folder is read with a selection, never as a whole by default
 export const withoutSelection = () => readFolder(opfsRoot);
+
+// -- appkit-web/write-back: the change, back into the folder --------------------------------------------------------------
+
+export async function writeBackUse(loaded: LoadedFolder, mount: FolderMount): Promise<string> {
+  const baseline: Baseline = await makeBaseline(loaded, sha256Hex);
+  const changes = mount.changes();
+  const files = new Map([...changes.added, ...changes.modified].map((path) => [path, mount.read(path) ?? new Uint8Array()]));
+  const result: WriteBackResult = await writeBack({
+    root: opfsRoot,
+    select,
+    baseline,
+    changes,
+    files,
+    refuse: ({ removed, baseline: before }) => (removed.some((path) => before.get(path)?.stub) ? 'not this one' : null),
+  });
+  if (result.status === 'written') mount.accept(changes);
+  if (result.status === 'conflict') return result.conflicts.map((c) => c.path + c.reason).join();
+  return refusalOfPath(select, 'a.md') ?? result.status;
+}

@@ -310,8 +310,8 @@ test('the selection decides: a folder left out, a folder taken whole, a file at 
 test('a reader or a look without a selection is refused', async () => {
   const disk = fakeDisk({ 'a.md': 'x' });
   for (const select of [undefined, {}, { dir: plainDir }]) {
-    await assert.rejects(readFolder(disk.root, select), TypeError);
-    await assert.rejects(folderStamps(disk.root, select), TypeError);
+    await assert.rejects(readFolder(disk.root, select), /needs the functions dir\(path\) and file\(path\)/);
+    await assert.rejects(folderStamps(disk.root, select), /needs the functions dir\(path\) and file\(path\)/);
   }
 });
 
@@ -357,6 +357,12 @@ test('one file is read by its exact path, with a limit, and never outside of the
   for (const missing of ['a', 'a/B.txt', 'a/b.txt/x', 'x', '', '../c.md', 'a/../c.md', '/c.md', 'a\\b.txt']) assert.equal(await at(missing, 100), 'missing', missing);
   assert.equal(await at('a/b.txt', 5), 'too_large');
   assert.deepEqual(await at('a/b.txt', 5, true), { bytes: enc('aä'), truncated: true });
+});
+
+test('an entry with a hostile name is not found by it either', async () => {
+  const file = { kind: 'file', name: '..', getFile: async () => ({ size: 1, arrayBuffer: async () => new ArrayBuffer(1) }) };
+  const root = { kind: 'directory', name: 'r', async *values() { yield file; } };
+  assert.equal(await readFileAt(root, '..', 100), 'missing');
 });
 
 test('a cut character goes, a text that is no UTF-8 stays', () => {

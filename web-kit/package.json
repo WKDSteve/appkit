@@ -20,7 +20,8 @@
     "./lua-bundle": "./src/lua-bundle.js",
     "./vim-shim": "./src/vim-shim.js",
     "./lua-vm": "./src/lua-vm.js",
-    "./folder-files": "./src/folder-files.js"
+    "./folder-files": "./src/folder-files.js",
+    "./write-back": "./src/write-back.js"
   },
   "files": [
     "src",
