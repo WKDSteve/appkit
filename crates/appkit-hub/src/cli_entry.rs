@@ -371,6 +371,31 @@ pub fn install(
     env: &Env,
     path: Option<&dyn UserPath>,
 ) -> Result<String, String> {
+    install_with(command, program, env, path, true).map(|done| done.text)
+}
+
+/// What [`install_with`] did: the lines for the person, and whether the starter folder is on the `PATH` (of the user
+/// or of this process), so that the command can be called by its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub text: String,
+    pub on_path: bool,
+}
+
+/// [`install`] with the choice of `install --no-path`: with `write_path` off the starter is written and the `PATH` of
+/// the user is only read (through `path`, else the `PATH` of this process), never changed; the lines say how to add
+/// the folder when it is not on it.
+///
+/// # Errors
+///
+/// As [`install`].
+pub fn install_with(
+    command: &str,
+    program: &Path,
+    env: &Env,
+    path: Option<&dyn UserPath>,
+    write_path: bool,
+) -> Result<Installed, String> {
     if !plain_command(command) {
         return Err(format!("not a name for a command: {command:?}"));
     }
@@ -384,35 +409,51 @@ pub fn install(
         };
         write_starter(&file, &text)?;
     }
-    let mut out = format!(
-        "command: `{command}` in any new terminal (starter in {})\n",
-        dir.display()
-    );
-    out.push_str(&put_on_path(&dir, env, path));
-    Ok(out)
+    let (lines, on_path) = put_on_path(&dir, env, path, write_path);
+    let mut out = if write_path {
+        format!(
+            "command: `{command}` in any new terminal (starter in {})\n",
+            dir.display()
+        )
+    } else {
+        format!(
+            "command: `{command}` (starter in {}; call it by its whole path, or add the folder to PATH)\n",
+            dir.display()
+        )
+    };
+    out.push_str(&lines);
+    Ok(Installed { text: out, on_path })
 }
 
-/// The step of [`install`] that puts `dir` on the `PATH` of the user; the line for the person.
-fn put_on_path(dir: &Path, env: &Env, path: Option<&dyn UserPath>) -> String {
+/// The step of [`install_with`] that puts `dir` on the `PATH` of the user (`write`; else it only looks); the lines for
+/// the person, and whether `dir` is on the `PATH` in the end.
+fn put_on_path(dir: &Path, env: &Env, path: Option<&dyn UserPath>, write: bool) -> (String, bool) {
+    let not_on = || {
+        format!(
+            "{} is not on PATH: add it there to call the command by name\n",
+            dir.display()
+        )
+    };
+    let in_process = || {
+        env.get("PATH")
+            .is_some_and(|v| path_holds(&v.to_string_lossy(), dir, env))
+    };
     let Some(store) = path else {
-        let on = env
-            .get("PATH")
-            .is_some_and(|v| path_holds(&v.to_string_lossy(), dir, env));
-        return if on {
-            String::new()
+        return if in_process() {
+            (String::new(), true)
         } else {
-            format!(
-                "{} is not on PATH: add it there to call the command by name\n",
-                dir.display()
-            )
+            (not_on(), false)
         };
     };
     let now = match store.read() {
         Ok(now) => now,
         Err(e) => {
-            return format!(
-                "the PATH of the user cannot be read ({e}): add {} to it\n",
-                dir.display()
+            return (
+                format!(
+                    "the PATH of the user cannot be read ({e}): add {} to it\n",
+                    dir.display()
+                ),
+                false,
             )
         }
     };
@@ -420,7 +461,15 @@ fn put_on_path(dir: &Path, env: &Env, path: Option<&dyn UserPath>) -> String {
         .as_ref()
         .is_some_and(|(value, _)| path_holds(value, dir, env))
     {
-        return String::new();
+        return (String::new(), true);
+    }
+    if !write {
+        // Not written, and the PATH of the user was read: the folder is on it or the hint is right.
+        return if in_process() {
+            (String::new(), true)
+        } else {
+            (not_on(), false)
+        };
     }
     // A new value is expandable, as Windows makes it; an existing one keeps its type.
     let expandable = now.as_ref().is_none_or(|(_, x)| *x);
@@ -429,15 +478,21 @@ fn put_on_path(dir: &Path, env: &Env, path: Option<&dyn UserPath>) -> String {
     match store.write(&value, expandable) {
         Ok(()) => {
             store.announce();
-            format!(
-                "{} is now on the PATH of your user: open a new terminal (in this PowerShell: $env:Path += ';{}')\n",
-                dir.display(),
-                dir.display()
+            (
+                format!(
+                    "{} is now on the PATH of your user: open a new terminal (in this PowerShell: $env:Path += ';{}')\n",
+                    dir.display(),
+                    dir.display()
+                ),
+                true,
             )
         }
-        Err(e) => format!(
-            "the PATH of the user cannot be written ({e}): add {} to it\n",
-            dir.display()
+        Err(e) => (
+            format!(
+                "the PATH of the user cannot be written ({e}): add {} to it\n",
+                dir.display()
+            ),
+            false,
         ),
     }
 }

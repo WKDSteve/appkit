@@ -69,8 +69,9 @@ Every install makes the app a command named after the app, in any new terminal: 
   terminal that is open already does not: `install` names the line that adds the folder there.
 - The `PATH` entry is on by default, also in a silent install, and `install --no-path` turns it off
   (`InstallOptions::no_path`; an app's argument loop passes the word on with `InstallOptions::take_word`). The
-  starters are written all the same, nothing goes to `HKCU\Environment`, and the line for the person says that the
-  folder is not on `PATH`. `uninstall` takes the entry off whether or not this install made it.
+  starters are written all the same, nothing goes to `HKCU\Environment`, and the `PATH` of the user is read to see
+  whether the folder is on it already. When it is not, the lines say so and the closing line names the whole path of the
+  program instead of the command (`cli_entry::install_with`). `uninstall` takes the entry off whether or not this install made it.
 - The tests of a hub program (`<PREFIX>_NO_LOGIN_SYNC`) make no starter unless they set
   `APPKIT_FAMILY_DIR`, and then never touch the `PATH` of the user.
 

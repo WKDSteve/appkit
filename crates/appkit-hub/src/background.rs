@@ -1452,8 +1452,8 @@ fn command_step(
     install_command(app.identity().app, target, env, path, no_path, out)
 }
 
-/// `cli_entry::install` with the choice of `--no-path`: the starter is written, the `PATH` of the user is only
-/// looked at (the line says how to add the folder), never written.
+/// `cli_entry::install_with` with the choice of `--no-path`: the starter is written, the `PATH` of the user is only
+/// read (the line says how to add the folder), never written. Returns whether the command can be called by its name.
 fn install_command(
     command: &str,
     target: &Path,
@@ -1462,11 +1462,12 @@ fn install_command(
     no_path: bool,
     out: &mut String,
 ) -> bool {
-    let path = if no_path { None } else { path };
-    match cli_entry::install(command, target, env, path) {
-        Ok(text) => {
-            out.push_str(&text);
-            true
+    match cli_entry::install_with(command, target, env, path, !no_path) {
+        Ok(done) => {
+            out.push_str(&done.text);
+            // Without the entry the command goes by its name only where the folder is on the `PATH` already; else the
+            // closing lines name the whole path of the program.
+            !no_path || done.on_path
         }
         Err(e) => {
             let line = format!("no command `{command}` in the terminal: {e}\n");
@@ -2511,11 +2512,13 @@ mod tests {
     /// A store of the `PATH` that counts what is written to it: `install --no-path` must leave it alone.
     struct CountingPath {
         writes: std::cell::Cell<u32>,
+        /// What the store holds as the `PATH` of the user.
+        value: Option<(String, bool)>,
     }
 
     impl cli_entry::UserPath for CountingPath {
         fn read(&self) -> Result<Option<(String, bool)>, String> {
-            Ok(None)
+            Ok(self.value.clone())
         }
         fn write(&self, _: &str, _: bool) -> Result<(), String> {
             self.writes.set(self.writes.get() + 1);
@@ -2536,10 +2539,12 @@ mod tests {
         ]);
         let store = CountingPath {
             writes: std::cell::Cell::new(0),
+            value: None,
         };
 
         let mut out = String::new();
-        assert!(install_command(
+        // The folder is on no PATH: the command is not there by its name, and the lines name the whole path.
+        assert!(!install_command(
             "rules-desktop",
             &program,
             &env,
@@ -2548,6 +2553,7 @@ mod tests {
             &mut out
         ));
         assert_eq!(store.writes.get(), 0, "{out}");
+        assert!(out.contains("call it by its whole path"), "{out}");
         assert!(out.contains("is not on PATH: add it there"), "{out}");
         let dir = root.join("family").join("bin");
         assert!(cli_entry::starter_files(&dir, "rules-desktop")
@@ -2564,6 +2570,34 @@ mod tests {
             &mut out
         ));
         assert_eq!(store.writes.get(), 1, "{out}");
+    }
+
+    /// `install --no-path` where the folder is on the `PATH` of the user already (read from the store, not written):
+    /// no hint that it is missing, and the command is there by its name.
+    #[test]
+    fn no_path_says_nothing_of_a_folder_that_the_user_has_on_the_path() {
+        let root = Scratch::new("hub-no-path-on");
+        let program = root.join("rules-hub.exe");
+        let env = Env::from_pairs([
+            (family::FAMILY_DIR_VAR, root.join("family")),
+            ("LOCALAPPDATA", root.join("local")),
+        ]);
+        let dir = root.join("family").join("bin");
+        let store = CountingPath {
+            writes: std::cell::Cell::new(0),
+            value: Some((dir.to_string_lossy().into_owned(), true)),
+        };
+        let mut out = String::new();
+        assert!(install_command(
+            "rules-desktop",
+            &program,
+            &env,
+            Some(&store),
+            true,
+            &mut out
+        ));
+        assert_eq!(store.writes.get(), 0, "{out}");
+        assert!(!out.contains("is not on PATH"), "{out}");
     }
 
     #[test]
