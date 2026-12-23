@@ -670,6 +670,7 @@
           >{item.kind === 'radio' ? (item.checked ? '●' : '') : item.kind === 'check' ? (item.checked ? '✓' : '') : ''}</span
         >
         <span class="mb-text">{item.label}</span>
+        {#if item.keys}<span class="mb-keys" translate="no" aria-hidden="true">{item.keys}</span>{/if}
         {#if item.shortcut}<span class="mb-shortcut" translate="no">{item.shortcut}</span>{/if}
       </svelte:element>
     {/if}
@@ -843,13 +844,16 @@
   .mb-text {
     flex: 1;
   }
-  .mb-shortcut {
+  .mb-shortcut,
+  .mb-keys {
     margin-left: 1.5rem;
     color: var(--muted);
     font-size: 0.85rem;
   }
   .mb-item:hover:not(:disabled) .mb-shortcut,
-  .mb-item:focus-visible .mb-shortcut {
+  .mb-item:focus-visible .mb-shortcut,
+  .mb-item:hover:not(:disabled) .mb-keys,
+  .mb-item:focus-visible .mb-keys {
     color: inherit;
   }
   .mb-arrow {

@@ -118,7 +118,7 @@ take every label as a prop, and `i18n.ts` only fills holes and picks a language.
 
 A menu is a list of items; `{ kind: 'section', label }` starts a group with a heading (a line is drawn before it),
 `{ kind: 'separator' }` is a line of its own, and an action, radio or check item may carry `shortcut: 'Ctrl+N'`. The
-shortcut is shown on the right and announced (`aria-keyshortcuts`); the app binds the key itself. A menu may carry a `hint`, which the hint popup shows on its
+shortcut is shown on the right and announced (`aria-keyshortcuts`); the app binds the key itself. A sequence of keys (`g p`: press g, then p) is `keys: 'g p'` on the same kinds of item: it is shown on the right too (before the `shortcut`, if there is one), but it is no `aria-keyshortcuts` (that attribute reads a space as "or", so it cannot say a sequence) and it is hidden from a screen reader (`aria-hidden`); name the sequence in the item's `hint`, which a screen reader gets as the item's description. Not translated, like a `shortcut`. A menu may carry a `hint`, which the hint popup shows on its
 trigger in the bar (not while the menu is open: the popup would lie over its first items). An action, radio or check item may carry a `hint` too: it shows on hover and focus of the item (a disabled item gets no pointer events from the browser, so its hint shows on focus only). A menu with
 `mnemonic: 'p'` opens on Alt+P and shows the letter underlined. Inside an open menu the arrow keys, Home and End walk
 the items, a letter goes to the next item that starts with it, Left and Right change the menu, Escape closes. On a
@@ -139,7 +139,7 @@ item, a second Escape closes the menu; Right on one of its items goes on to the 
 it after resting 150 ms on the item, and a move toward the list over a neighbouring item keeps it open for a moment;
 a click opens it at once. It opens beside the menu on the right, on the left where the right has no room; in a window
 narrower than 410 px it folds open inside the menu instead (indented, `▾`). Its items are items like any other (`href`,
-`onopennew`, `hint`, `shortcut`). When one of its `radio` items is checked, the item shows the dot and its name says
+`onopennew`, `hint`, `shortcut`, `keys`). When one of its `radio` items is checked, the item shows the dot and its name says
 which: `labels.submenuCurrent` of the bar, with the holes `{label}` and `{current}` (default `{label}, {current}`; for
 German `{label}, aktuell: {current}`). A menu of the bar that stands for a part of the page (a tab of views) may
 carry `current`, the name of what it shows now: its title then shows the dot too and is named with the same words

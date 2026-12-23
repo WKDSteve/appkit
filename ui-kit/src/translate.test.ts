@@ -26,7 +26,8 @@ describe('translate="no" in the kit', () => {
     const src =
       '<code>a</code><code translate="no">b</code><pre translate="no"><code>c</code></pre><pre><code>d</code></pre>' +
       '<kbd>j</kbd><span class="id">x</span><span class="id" translate="no">y</span><pre translate="yes">prose</pre>' +
-      '<span class="cm-shortcut">k</span><span class="mb-shortcut" translate="no">l</span>';
-    expect(unprotected(src)).toEqual(['<code>', '<pre>', '<code>', '<kbd>', '<span class="id">', '<span class="cm-shortcut">']);
+      '<span class="cm-shortcut">k</span><span class="mb-shortcut" translate="no">l</span>' +
+      '<span class="mb-keys" aria-hidden="true">g p</span><span class="cm-keys" translate="no">g n</span>';
+    expect(unprotected(src)).toEqual(['<code>', '<pre>', '<code>', '<kbd>', '<span class="id">', '<span class="cm-shortcut">', '<span class="mb-keys" aria-hidden="true">']);
   });
 });

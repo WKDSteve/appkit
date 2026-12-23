@@ -17,7 +17,7 @@ export function unprotected(source: string): string[] {
   for (const m of source.matchAll(/<[a-z]+\b[^>]*class="id"[^>]*>/g)) {
     if (!/translate="(no|yes)"/.test(m[0])) bad.push(m[0]);
   }
-  for (const m of source.matchAll(/<span class="(?:cm|mb)-shortcut"[^>]*>/g)) {
+  for (const m of source.matchAll(/<span class="(?:cm|mb)-(?:shortcut|keys)"[^>]*>/g)) {
     if (!/translate="no"/.test(m[0])) bad.push(m[0]);
   }
   return bad;

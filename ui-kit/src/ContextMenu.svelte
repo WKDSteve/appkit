@@ -212,6 +212,7 @@
           >{item.kind === 'radio' ? (item.checked ? '●' : '') : item.kind === 'check' ? (item.checked ? '✓' : '') : ''}</span
         >
         <span class="cm-text">{item.label}</span>
+        {#if item.keys}<span class="cm-keys" translate="no" aria-hidden="true">{item.keys}</span>{/if}
         {#if item.shortcut}<span class="cm-shortcut" translate="no">{item.shortcut}</span>{/if}
       </button>
     {/if}
@@ -286,7 +287,9 @@
   .cm-item:hover:not(:disabled) .cm-mark,
   .cm-item:focus-visible .cm-mark,
   .cm-item:hover:not(:disabled) .cm-shortcut,
-  .cm-item:focus-visible .cm-shortcut {
+  .cm-item:focus-visible .cm-shortcut,
+  .cm-item:hover:not(:disabled) .cm-keys,
+  .cm-item:focus-visible .cm-keys {
     color: inherit;
   }
   .cm-item:disabled {
@@ -296,7 +299,8 @@
   .cm-text {
     flex: 1;
   }
-  .cm-shortcut {
+  .cm-shortcut,
+  .cm-keys {
     margin-left: 1.5rem;
     color: var(--muted);
     font-size: 0.85rem;

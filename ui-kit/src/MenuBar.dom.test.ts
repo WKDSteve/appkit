@@ -457,3 +457,39 @@ describe('MenuBar keeps a scrolling menu reachable by the keyboard', () => {
     expect(popup('project')?.hasAttribute('tabindex')).toBe(false);
   });
 });
+
+describe('MenuBar keys on the right of an item', () => {
+  const mountWith = async (items: Menu['items']): Promise<void> => {
+    if (app) await unmount(app);
+    document.body.innerHTML = '';
+    app = mount(MenuBar, { target: document.body, props: { menus: [{ id: 'go', label: 'Go', items }], label: 'Menu' } });
+    flushSync();
+    trigger('go').click();
+    await settle();
+  };
+  const item = (label: string) => [...document.querySelectorAll<HTMLElement>('.mb-item')].find((b) => b.textContent?.includes(label))!;
+
+  it('shows a sequence on the right, not translated, and hides it from a screen reader', async () => {
+    await mountWith([{ kind: 'action', label: 'Projects', onselect: () => {}, keys: 'g p', hint: 'Press g, then p' }]);
+    const span = item('Projects').querySelector<HTMLElement>('.mb-keys')!;
+    expect(span.textContent).toBe('g p');
+    expect(span.getAttribute('translate')).toBe('no');
+    expect(span.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('is no aria-keyshortcuts: that stays with a real shortcut', async () => {
+    await mountWith([
+      { kind: 'action', label: 'Projects', onselect: () => {}, keys: 'g p' },
+      { kind: 'action', label: 'New', onselect: () => {}, shortcut: 'Ctrl+N', keys: 'g n' },
+    ]);
+    expect(item('Projects').hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(item('New').getAttribute('aria-keyshortcuts')).toBe('Control+N');
+    expect(item('New').querySelector('.mb-keys')?.textContent).toBe('g n');
+    expect(item('New').querySelector('.mb-shortcut')?.textContent).toBe('Ctrl+N');
+  });
+
+  it('leaves an item without keys as it was', async () => {
+    await mountWith([{ kind: 'check', label: 'Compact', checked: true, onselect: () => {} }]);
+    expect(item('Compact').querySelector('.mb-keys')).toBeNull();
+  });
+});

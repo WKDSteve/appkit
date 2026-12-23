@@ -246,3 +246,18 @@ describe('ContextMenu', () => {
     expect(document.querySelector('[role="menu"] [aria-haspopup]')).toBeNull();
   });
 });
+
+describe('ContextMenu keys on the right of an entry', () => {
+  it('shows a sequence on the right, not translated, hidden from a screen reader, and sets no aria-keyshortcuts', async () => {
+    const extra = registry.provide('tile', () => [{ kind: 'action', label: 'Go to project', onselect: () => chosen('go'), keys: 'g p' }]);
+    rightClick(document.getElementById('card')!);
+    await settle();
+    extra();
+    const entry = [...document.querySelectorAll<HTMLElement>('[role="menu"] .cm-item')].find((b) => b.textContent?.includes('Go to project'))!;
+    const span = entry.querySelector<HTMLElement>('.cm-keys')!;
+    expect(span.textContent).toBe('g p');
+    expect(span.getAttribute('translate')).toBe('no');
+    expect(span.getAttribute('aria-hidden')).toBe('true');
+    expect(entry.hasAttribute('aria-keyshortcuts')).toBe(false);
+  });
+});

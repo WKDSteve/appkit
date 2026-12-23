@@ -5,6 +5,10 @@
  * An item that can be chosen may carry a `hint`: what it does or shows, in the hint popup (`tooltip.ts`) on hover and
  * focus of the item. A disabled button gets no pointer events from the browser, so its hint shows on focus only.
  *
+ * An action, radio or check item may carry `keys`: a sequence of keys the page binds (`g p`: press g, then p), shown on the
+ * right of the item beside the `shortcut`. It is no `aria-keyshortcuts` (that attribute reads a space as "or", so it cannot
+ * say a sequence) and it is hidden from a screen reader: the item's `hint` is what names the sequence to one.
+ *
  * An action or radio item that shows something may carry `onopennew`: the way a link opens in a new tab, a middle
  * click, Ctrl+click (Cmd+click) or Ctrl+Enter (Cmd+Enter) on it calls that instead of `onselect` (the menu bar only).
  * One that also has `href` (a place of the page, `route.ts`) is a link: the browser's own ways to open a link (its
@@ -19,6 +23,7 @@ export type MenuItem =
       href?: string;
       disabled?: boolean;
       shortcut?: string;
+      keys?: string;
       hint?: string;
     }
   | {
@@ -30,9 +35,10 @@ export type MenuItem =
       href?: string;
       disabled?: boolean;
       shortcut?: string;
+      keys?: string;
       hint?: string;
     }
-  | { kind: 'check'; label: string; checked: boolean; onselect: () => void; shortcut?: string; hint?: string }
+  | { kind: 'check'; label: string; checked: boolean; onselect: () => void; shortcut?: string; keys?: string; hint?: string }
   | { kind: 'info'; label: string }
   | { kind: 'section'; label: string }
   | { kind: 'separator' }
