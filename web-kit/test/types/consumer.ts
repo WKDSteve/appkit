@@ -138,6 +138,28 @@ import {
   type MemFs,
   type VmFactory,
 } from 'appkit-web/lua-vm';
+import {
+  checkSelection,
+  cutAtCharacter,
+  DEFAULT_LIMITS,
+  filesRecord,
+  FolderLimitError,
+  FolderMount,
+  folderStamps,
+  plainDir,
+  portableName,
+  readFileAt,
+  readFolder,
+  safeName,
+  signatureOf,
+  stampText,
+  stubOf,
+  stubPath,
+  type FolderChanges,
+  type FolderLimits,
+  type FolderSelection,
+  type LoadedFolder,
+} from 'appkit-web/folder-files';
 
 // -- appkit-web/code-ref: the check of a code-ref/1 a page makes before it uses one ------------------------------------
 
@@ -391,3 +413,31 @@ export async function engineUse(): Promise<CallResult> {
 }
 // @ts-expect-error a VM is made by `create`, which waits for the WASM
 export const notByHand = () => new EngineVm();
+
+// -- appkit-web/folder-files: the picked folder, in the VM ----------------------------------------------------------------
+
+const select: FolderSelection = {
+  dir: (path, siblings) => (path.endsWith('/assets') && siblings?.length !== 0 ? 'all' : plainDir(path)),
+  file: (path) => path.endsWith('.md'),
+  stub: (path, size) => path.includes('/assets/') && size > 0,
+};
+const limits: Partial<FolderLimits> = { maxFiles: DEFAULT_LIMITS.maxFiles };
+export async function folderUse(memory: MemFs): Promise<FolderChanges | string> {
+  let loaded: LoadedFolder;
+  try {
+    loaded = await readFolder(opfsRoot, select, limits);
+  } catch (e) {
+    return e instanceof FolderLimitError ? e.limit : 'unread';
+  }
+  const mount = new FolderMount(memory, '/folder');
+  mount.load(loaded.files);
+  const one = await readFileAt(opfsRoot, 'a.md', 10, true);
+  const text = one === 'missing' || one === 'too_large' ? null : cutAtCharacter(one.bytes);
+  const seen: string = signatureOf(await folderStamps(opfsRoot, checkSelection(select)));
+  const changed = mount.changes();
+  mount.accept(changed);
+  const names = [safeName('a'), portableName('nul'), stubPath(stubOf('a')), stampText(1, undefined), text?.byteLength];
+  return names.length > 9 ? seen + Object.keys(filesRecord(loaded.files)).length : changed;
+}
+// @ts-expect-error a folder is read with a selection, never as a whole by default
+export const withoutSelection = () => readFolder(opfsRoot);

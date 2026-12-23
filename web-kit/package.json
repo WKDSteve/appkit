@@ -19,7 +19,8 @@
     "./working-copy": "./src/working-copy.js",
     "./lua-bundle": "./src/lua-bundle.js",
     "./vim-shim": "./src/vim-shim.js",
-    "./lua-vm": "./src/lua-vm.js"
+    "./lua-vm": "./src/lua-vm.js",
+    "./folder-files": "./src/folder-files.js"
   },
   "files": [
     "src",

@@ -832,8 +832,8 @@ end
 -- libuv hands out numbers; here a number stands for a Lua file of the VM's in-memory file system (`io.open` works on
 -- it byte for byte). What the engine's writes use: open ("r", "wx", "w", "a", their "+" forms), read, write, fsync,
 -- close, and copyfile. Of the flags given as a number only those that read are taken (lib.nvim's bounded read opens
--- with `uv.constants.O_RDONLY` and, where there is one, `O_NONBLOCK`); any other number is refused by name, not guessed, and
--- `uv.constants` names no other.
+-- with `uv.constants.O_RDONLY` and, where there is one, `O_NONBLOCK`); any other number is refused by name, not
+-- guessed, and `uv.constants` names no other.
 uv.constants = { O_RDONLY = 0, O_NONBLOCK = 2048 }
 
 local fds = {}
