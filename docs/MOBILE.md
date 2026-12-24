@@ -107,9 +107,10 @@ Each device has a level, which the hub checks on every request:
 
 ## Updating the app
 
-A package that is not in a store updates itself from its own release. So far the kit has the decisions
-(`appkit-mobile::update`, no network, no platform) and the loading (`appkit-mobile::release`); reading a package and
-calling the installer of Android are not built yet. Nothing here installs: that is always a tap of the person.
+A package that is not in a store updates itself from its own release. The kit has the decisions
+(`appkit-mobile::update`, no network, no platform), the loading (`appkit-mobile::release`) and the Android side
+(`tauri-plugin-appkit`); the page is the app's. Nothing installs by itself: `Platform::install` is called for a tap of
+the person, and Android asks again.
 
 - The release holds the package, a record beside it (`android.json`: schema, commit, file name, checksum, size, digest
   of the signing certificate, version code) and a list in the format of `sha256sum` that names both.
@@ -123,6 +124,18 @@ calling the installer of Android are not built yet. Nothing here installs: that 
 - `Offer::accepts` compares what Android reads from the downloaded file with the installed app: the same application id,
   the same signing key, the version the record named, and newer. Anything else is thrown away with a reason
   (`Refused::word`).
+
+- `Platform::installed` and `Platform::package_at` give the facts of a package. A file is taken only from the private
+  folders of the app, so no other app can change it after the check.
+- `Platform::may_install` and `Platform::ask_to_install`: the one-time permission "install unknown apps". Say what for before
+  the page of the system opens. The app asks for `android.permission.REQUEST_INSTALL_PACKAGES` in its own manifest;
+  the plugin does not, since an app from a store must not have it.
+- `Platform::install` hands the file to the installer. When an app updates itself, Android ends it; its data stays.
+
+The order in the shell: `look`, `against`, the tap, `load`, `package_at`, `accepts`, `install`. The file is removed when
+`accepts` refuses it.
+
+Not checked on a phone yet: the permission page, the question of the installer, and that the data stays.
 
 The signing key is what makes a package trustworthy. The checksum comes from the same release, so it finds a broken
 download, not a forged one.

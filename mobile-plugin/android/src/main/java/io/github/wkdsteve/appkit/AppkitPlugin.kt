@@ -5,7 +5,8 @@
 //   the biometrics or the device lock, bound by a CryptoObject; neither can be exported, the hub knows the public halves;
 // - the QR code of a pairing, read with ZXing (no network, no analytics);
 // - the folder of a vault cloned on the phone (the Storage Access Framework), read only and bounded;
-// - UnifiedPush: the endpoint a distributor gives, and the notice for a message (the kind only, never content).
+// - UnifiedPush: the endpoint a distributor gives, and the notice for a message (the kind only, never content);
+// - the packages of an update (Packages.kt): what a package is, and the installer, which always asks the person.
 //
 // Nothing is logged with content. Every refusal is a short word the shell turns into a state of the page.
 
@@ -80,6 +81,12 @@ class PushArgs {
     lateinit var vapid: String
     lateinit var title: String
     lateinit var text: String
+}
+
+@InvokeArg
+class PackageArgs {
+    /** A file in the app's private folders; none: the installed app. */
+    var path: String? = null
 }
 
 /** Rejects with a word, never with content. */
@@ -463,6 +470,67 @@ class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("endpoint", url).put("p256dh", key).put("auth", auth)
         }
         invoke.resolve(out)
+    }
+
+    // ── the packages of an update ──────────────────────────────────────────
+
+    /** Off the main thread (a package is read whole to check its signature); a throw becomes a word. */
+    private fun apart(invoke: Invoke, work: () -> Unit) {
+        Thread {
+            try {
+                work()
+            } catch (e: Refusal) {
+                invoke.refuse(e.word)
+            } catch (e: Exception) {
+                invoke.refuse("failed")
+            }
+        }.start()
+    }
+
+    @Command
+    fun packageFacts(invoke: Invoke) {
+        val args = invoke.parseArgs(PackageArgs::class.java)
+        apart(invoke) {
+            val (id, code, certificates) = Packages.facts(activity, args.path)
+            val list = JSArray()
+            certificates.forEach { list.put(it) }
+            invoke.resolve(JSObject().put("id", id).put("versionCode", code).put("certificates", list))
+        }
+    }
+
+    @Command
+    fun mayInstall(invoke: Invoke) {
+        try {
+            invoke.resolve(JSObject().put("allowed", Packages.mayInstall(activity)))
+        } catch (e: Refusal) {
+            invoke.refuse(e.word)
+        }
+    }
+
+    /** Opens the page of the system where the person allows it, and answers when they come back. */
+    @Command
+    fun askToInstall(invoke: Invoke) {
+        val page = Packages.settings(activity) ?: return mayInstall(invoke)
+        try {
+            startActivityForResult(invoke, page, "askedToInstall")
+        } catch (e: Exception) {
+            invoke.refuse("failed")
+        }
+    }
+
+    @ActivityCallback
+    private fun askedToInstall(invoke: Invoke, result: ActivityResult) = mayInstall(invoke)
+
+    @Command
+    fun installPackage(invoke: Invoke) {
+        val args = invoke.parseArgs(PackageArgs::class.java)
+        val path = args.path ?: return invoke.refuse("missing")
+        apart(invoke) {
+            if (!Packages.mayInstall(activity)) throw Refusal("not_allowed")
+            Packages.install(activity, path) { word ->
+                if (word == null) invoke.resolve() else invoke.refuse(word)
+            }
+        }
     }
 
     companion object {

@@ -7,6 +7,10 @@
 //! - [`Platform::pick_folder`], [`Platform::list`], [`Platform::read`]: the folder of a vault cloned on the phone,
 //!   read only and bounded.
 //! - [`Platform::push_register`], [`Platform::push_state`], [`Platform::push_unregister`]: UnifiedPush.
+//! - [`Platform::installed`], [`Platform::package_at`], [`Platform::may_install`], [`Platform::ask_to_install`],
+//!   [`Platform::install`]: the packages of an update from inside the app. An app that uses them asks for
+//!   `android.permission.REQUEST_INSTALL_PACKAGES` in its own manifest; the plugin does not, since an app from a store
+//!   must not have it.
 //!
 //! Every call blocks until the platform answers (a prompt may wait for the person): call it off the async runtime
 //! (`tauri::async_runtime::spawn_blocking`). Refusals are short words ([`Refused`]).
@@ -45,11 +49,13 @@ pub struct Platform<R: Runtime>(
 
 /// Why the platform did not do it, as one word: `cancelled` (the person did not confirm), `gone` (the key is not there
 /// any more), `no_lock` (a key bound to the person needs a screen lock), `no_folder`, `missing`, `too_large`,
-/// `no_distributor` (no UnifiedPush distributor app), or `failed`.
+/// `no_distributor` (no UnifiedPush distributor app), `not_allowed` (the person has not let this app install packages),
+/// `blocked` (the phone or its administrator forbids it), `storage` (no space), `unfit` (the installer does not take the
+/// package), `unsupported`, or `failed`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(pub String);
 
-const WORDS: [&str; 9] = [
+const WORDS: [&str; 13] = [
     "cancelled",
     "gone",
     "no_lock",
@@ -57,6 +63,10 @@ const WORDS: [&str; 9] = [
     "missing",
     "too_large",
     "no_distributor",
+    "not_allowed",
+    "blocked",
+    "storage",
+    "unfit",
     "unsupported",
     "failed",
 ];
@@ -102,6 +112,28 @@ struct PushArgs<'a> {
     vapid: &'a str,
     title: &'a str,
     text: &'a str,
+}
+
+#[derive(Serialize)]
+struct PackageArgs<'a> {
+    path: Option<&'a std::path::Path>,
+}
+
+#[derive(Deserialize)]
+struct AllowedAnswer {
+    allowed: bool,
+}
+
+/// What the platform reads from a package: the facts `appkit_mobile::update` decides with.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageFacts {
+    /// The application id.
+    pub id: String,
+    /// 64 bits on the phone; the kit gives none above 32, so one that does not fit is no package of the kit.
+    pub version_code: u32,
+    /// SHA-256 of the certificates that sign it now, lower-case hex; empty when the signature cannot be read.
+    pub certificates: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -331,6 +363,56 @@ impl<R: Runtime> Platform<R> {
     pub fn push_state(&self) -> Result<PushState, Refused> {
         self.call::<PushState>("pushState", serde_json::json!({}))
     }
+
+    /// The installed app itself.
+    ///
+    /// # Errors
+    ///
+    /// `failed`.
+    pub fn installed(&self) -> Result<PackageFacts, Refused> {
+        self.call::<PackageFacts>("packageFacts", PackageArgs { path: None })
+    }
+
+    /// The package in the file `path`, which has to be in the app's private folders.
+    ///
+    /// # Errors
+    ///
+    /// `missing` (no such file there, or no package), `failed`.
+    pub fn package_at(&self, path: &std::path::Path) -> Result<PackageFacts, Refused> {
+        self.call::<PackageFacts>("packageFacts", PackageArgs { path: Some(path) })
+    }
+
+    /// Whether the person lets this app install packages.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported` when the app's manifest does not ask for it.
+    pub fn may_install(&self) -> Result<bool, Refused> {
+        self.call::<AllowedAnswer>("mayInstall", serde_json::json!({}))
+            .map(|a| a.allowed)
+    }
+
+    /// Open the page of the system where the person allows it; what holds when they come back. Say before what for.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, `failed`.
+    pub fn ask_to_install(&self) -> Result<bool, Refused> {
+        self.call::<AllowedAnswer>("askToInstall", serde_json::json!({}))
+            .map(|a| a.allowed)
+    }
+
+    /// Hand the package in `path` to the installer of Android, which asks the person. Only after a tap of the person,
+    /// and only a file `appkit_mobile::update::Offer::accepts` took. When the app updates itself, the system ends it, so
+    /// `Ok` is rarely seen.
+    ///
+    /// # Errors
+    ///
+    /// `not_allowed`, `cancelled`, `blocked`, `storage`, `unfit`, `missing`, `failed`.
+    pub fn install(&self, path: &std::path::Path) -> Result<(), Refused> {
+        self.call::<serde_json::Value>("installPackage", PackageArgs { path: Some(path) })
+            .map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +426,36 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
+    }
+
+    #[test]
+    fn the_facts_of_a_package_are_read_as_the_android_side_sends_them() {
+        let read = |code: u64| {
+            serde_json::from_value::<PackageFacts>(serde_json::json!({
+                "id": "io.github.example.app", "versionCode": code, "certificates": ["ab"],
+            }))
+        };
+        assert_eq!(read(100_400).unwrap().version_code, 100_400);
+        // The upper half of a 64-bit code is not cut off.
+        assert!(read((1 << 32) + 5).is_err());
+    }
+
+    #[test]
+    fn every_word_of_the_android_side_is_known_here() {
+        let kotlin = [
+            include_str!("../android/src/main/java/io/github/wkdsteve/appkit/AppkitPlugin.kt"),
+            include_str!("../android/src/main/java/io/github/wkdsteve/appkit/Packages.kt"),
+        ]
+        .concat();
+        let mut found = 0;
+        for before in ["refuse(\"", "Refusal(\"", "finish(\"", "-> \""] {
+            for rest in kotlin.split(before).skip(1) {
+                let word = rest.split('"').next().unwrap();
+                assert!(WORDS.contains(&word), "{word} is not in WORDS");
+                found += 1;
+            }
+        }
+        assert!(found > 40, "only {found} words found");
     }
 
     #[test]
