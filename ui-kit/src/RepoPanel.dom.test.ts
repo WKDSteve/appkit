@@ -277,6 +277,73 @@ describe('the copy of a repository', () => {
   });
 });
 
+describe('a tap on a change shows its lines', () => {
+  const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const sides = (before: string | null, after: string | null) => async () => ({
+    before: before === null ? null : bytes(before),
+    after: after === null ? null : bytes(after),
+  });
+  const open = async (versions: RepoActions['versions'], kind: RepoChange['kind'] = 'modified'): Promise<HTMLButtonElement> => {
+    build({ info: githubInfo(), changes: [{ path: 'a.md', kind }], actions: fakeActions({ versions }) });
+    const row = document.querySelector<HTMLButtonElement>('.repo-changes button')!;
+    row.click();
+    await settle();
+    return row;
+  };
+  const rows = (): string[] =>
+    [...document.querySelectorAll('.repo-diff li')].map((li) => `${li.getAttribute('data-op')} ${li.lastElementChild?.textContent ?? ''}`);
+
+  it('added and removed lines carry a sign and a word, and a second tap closes them', async () => {
+    const row = await open(sides('one\ntwo\nthree\n', 'one\n2\nthree\n'));
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect(rows()).toEqual(['same one', 'del two', 'add 2', 'same three']);
+    const removed = document.querySelector('.repo-diff li[data-op="del"]')!;
+    expect(removed.querySelector('.repo-sign')!.textContent).toBe('−');
+    expect(removed.textContent).toContain(labels.diffRemoved);
+    expect(document.querySelector('.repo-diff li[data-op="add"]')!.textContent).toContain(labels.diffAdded);
+    row.click();
+    flushSync();
+    expect(document.querySelector('.repo-diff')).toBeNull();
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('a new and a deleted file are shown whole; a hidden character is made visible', async () => {
+    await open(sides(null, 'x\u202E\ny\n'), 'added');
+    expect(rows()).toEqual(['add x⟦U+202E⟧', 'add y']);
+    await unmount(app!);
+    app = undefined;
+    document.body.innerHTML = '';
+    await open(sides('p\nq\n', null), 'deleted');
+    expect(rows()).toEqual(['del p', 'del q']);
+  });
+
+  for (const kind of ['unreachable', 'not-stored']) {
+    it(`without the version read (${kind}) it says so in its own words, not as a failure`, async () => {
+      await open(async () => Promise.reject(err(kind)));
+      expect(document.body.textContent).toContain(labels.diffOffline);
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
+  }
+
+  it('another failure is a problem with its next step', async () => {
+    await open(async () => Promise.reject(err('unauthorized')));
+    expect(document.querySelector('[role="alert"]')!.getAttribute('data-problem')).toBe('token-expired');
+    expect(document.querySelector('.repo-diff')).toBeNull();
+  });
+
+  it('bytes that are no text are not shown', async () => {
+    await open(async () => ({ before: new Uint8Array([0xff, 0]), after: bytes('x') }));
+    expect(document.body.textContent).toContain(labels.diffBinary);
+  });
+
+  for (const theme of ['light', 'dark'] as const) {
+    it(`axe finds nothing with a change open, in the ${theme} theme`, async () => {
+      await open(sides('one\n', 'two\n'));
+      expect(await violations(theme)).toEqual([]);
+    });
+  }
+});
+
 describe('Disconnect and delete', () => {
   it('asks in a native modal dialog; Cancel and Escape delete nothing, Delete does', async () => {
     const actions = fakeActions();

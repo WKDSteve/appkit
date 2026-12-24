@@ -154,6 +154,7 @@ export {
   type RepoSource,
   type RepoToken,
 } from './repo';
+export { DIFF_CONTEXT, diffLines, foldSame, splitLines, type DiffLine, type DiffRow } from './linediff';
 export {
   backoffSeconds,
   IDLE_MS,
