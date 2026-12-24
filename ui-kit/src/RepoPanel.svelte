@@ -1,12 +1,13 @@
 <script lang="ts">
   // The storage tab of a phone app that keeps a folder or a repository itself (appkit-web/working-copy, through
   // appkit-web/github): where the copy comes from and how old it is, what the phone changed, the commit message, Commit
-  // and push, Get from GitHub, the conflicts with a choice for each file, the token and when it runs out, and
+  // and push (a tap on a change shows its lines against the version read), Get from GitHub, the conflicts with a choice for each file, the token and when it runs out, and
   // Disconnect and delete behind a native dialog. Before anything is loaded it is the setup: pick a folder, or sign in
   // to GitHub (GitHub's page for a token of this app, since GitHub's sign-in sends no CORS), paste the token, choose a
   // repository. The panel holds no data of its own: the app hands in the state of its copy and the actions, and
   // updates the state when an action resolved. What went wrong is one state with its next step (`repoProblem`).
   import { fill } from './i18n';
+  import { diffLines, foldSame, type DiffRow } from './linediff';
   import {
     problemStep,
     repoProblem,
@@ -21,6 +22,7 @@
     type RepoProblem,
     type RepoToken,
   } from './repo';
+  import { markHidden } from './text';
   import { tooltip } from './tooltip';
 
   let {
@@ -76,6 +78,16 @@
   const commitText = $derived(edited ?? message);
   const chosenRepo = $derived(repos?.find((r) => r.fullName === chosen) ?? null);
 
+  /** The rows of one opened change at most. */
+  const MAX_ROWS = 5000;
+  type Shown = { path: string } & (
+    | { view: 'loading' | 'offline' | 'binary' }
+    | { view: 'text'; rows: DiffRow[]; more: number; note: string }
+  );
+  // The one change that is open. `asked` drops the answer of a change that was closed or left in the meantime.
+  let shown = $state<Shown | null>(null);
+  let asked = 0;
+
   let dialog: HTMLDialogElement | undefined = $state();
   let confirmed = false;
 
@@ -88,6 +100,7 @@
     busy = true;
     problem = null;
     done = '';
+    closeDiff();
     try {
       const result = await action();
       if (typeof result === 'string') done = result;
@@ -95,6 +108,57 @@
       problem = repoProblem(error);
     } finally {
       busy = false;
+    }
+  }
+
+  function closeDiff(): void {
+    asked += 1;
+    shown = null;
+  }
+
+  /** The text of one side; `null` for bytes that are no text. No file is the empty text. */
+  function textOf(bytes: Uint8Array | null): string | null {
+    if (bytes === null) return '';
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      return text.includes('\u0000') ? null : text;
+    } catch {
+      return null;
+    }
+  }
+
+  async function openDiff(path: string): Promise<void> {
+    const open = shown?.path === path;
+    closeDiff();
+    if (open || !actions.versions) return;
+    const mine = asked;
+    problem = null;
+    shown = { path, view: 'loading' };
+    try {
+      const versions = await actions.versions(path);
+      if (mine !== asked) return;
+      const before = textOf(versions.before);
+      const after = textOf(versions.after);
+      if (before === null || after === null) {
+        shown = { path, view: 'binary' };
+        return;
+      }
+      const lines = diffLines(before, after);
+      const rows = foldSame(lines);
+      let note = '';
+      if (lines.length === 0) note = labels.diffEmpty;
+      else if (lines.every((line) => line.op === 'same')) note = labels.diffEndings;
+      shown = { path, view: 'text', rows: note ? [] : rows.slice(0, MAX_ROWS), more: Math.max(0, rows.length - MAX_ROWS), note };
+    } catch (error) {
+      if (mine !== asked) return;
+      const failed = repoProblem(error);
+      if (failed.kind === 'offline' || (error as { kind?: unknown } | null)?.kind === 'not-stored') {
+        shown = { path, view: 'offline' };
+        return;
+      }
+      shown = null;
+      problem = failed;
+      last = () => openDiff(path);
     }
   }
 
@@ -257,6 +321,40 @@
   </form>
 {/snippet}
 
+{#snippet difference(d: Shown)}
+  {#if d.view !== 'text'}
+    <p class="repo-note" role="status">
+      {d.view === 'loading' ? labels.diffLoading : d.view === 'offline' ? labels.diffOffline : labels.diffBinary}
+    </p>
+  {:else if d.note}
+    <p class="repo-note" role="status">{d.note}</p>
+  {:else}
+    <ol class="repo-diff" aria-label={fill(labels.diffOf, { path: d.path })}>
+      {#each d.rows as row, i (i)}
+        <li class="repo-line" data-op={row.op}>
+          {#if row.op === 'skip'}
+            <span class="repo-note">{fill(labels.diffSkipped, { n: row.count })}</span>
+          {:else}
+            <span class="repo-sign" aria-hidden="true">{row.op === 'add' ? '+' : row.op === 'del' ? '−' : ''}</span>
+            {#if row.op === 'add'}
+              <span class="repo-hidden">{labels.diffAdded}</span>
+              <ins translate="no">{markHidden(row.text)}</ins>
+            {:else if row.op === 'del'}
+              <span class="repo-hidden">{labels.diffRemoved}</span>
+              <del translate="no">{markHidden(row.text)}</del>
+            {:else}
+              <span translate="no">{markHidden(row.text)}</span>
+            {/if}
+          {/if}
+        </li>
+      {/each}
+    </ol>
+    {#if d.more > 0}
+      <p class="repo-note">{fill(labels.diffMore, { n: d.more })}</p>
+    {/if}
+  {/if}
+{/snippet}
+
 <section class="repo" aria-labelledby="{id}-title" aria-busy={busy}>
   <h2 id="{id}-title">{labels.title}</h2>
 
@@ -351,7 +449,23 @@
     {:else}
       <ul class="repo-changes">
         {#each changes as change (change.path)}
-          <li><span class="repo-path">{change.path}</span> <span class="repo-kind">{kindLabel(change.kind)}</span></li>
+          <li>
+            {#if actions.versions}
+              <button
+                type="button"
+                class="repo-change"
+                aria-expanded={shown?.path === change.path}
+                onclick={() => void openDiff(change.path)}
+              >
+                <span class="repo-path">{change.path}</span> <span class="repo-kind">{kindLabel(change.kind)}</span>
+              </button>
+              {#if shown && shown.path === change.path}
+                {@render difference(shown)}
+              {/if}
+            {:else}
+              <span class="repo-path">{change.path}</span> <span class="repo-kind">{kindLabel(change.kind)}</span>
+            {/if}
+          </li>
         {/each}
       </ul>
     {/if}
@@ -452,6 +566,50 @@
   }
   .repo-path {
     overflow-wrap: anywhere;
+  }
+  button.repo-change {
+    text-align: start;
+  }
+  .repo-diff {
+    margin: 0.3rem 0 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font-family: var(--mono);
+  }
+  .repo-line {
+    display: grid;
+    grid-template-columns: 1.5em minmax(0, 1fr);
+    position: relative;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .repo-line[data-op='skip'] {
+    display: block;
+    padding-inline-start: 1.5em;
+  }
+  .repo-line[data-op='add'],
+  .repo-line[data-op='del'] {
+    background: var(--surface);
+    font-weight: 600;
+  }
+  .repo-sign {
+    text-align: center;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .repo-line ins,
+  .repo-line del {
+    text-decoration: none;
+  }
+  .repo-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .repo-token,
   .repo-load {

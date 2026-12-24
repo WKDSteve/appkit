@@ -35,6 +35,12 @@ export interface RepoChoice {
   canPush: boolean;
 }
 
+/** The two sides of a change: the version read (`base()` of the copy) and the phone's (`read()`); `null`: no file. */
+export interface RepoVersions {
+  before: Uint8Array | null;
+  after: Uint8Array | null;
+}
+
 /** What the panel asks the app to do. Each may reject with a GitHubError or a WorkingCopyError (by its `kind`). */
 export interface RepoActions {
   /** Pick a folder and load it (without it, no folder button). */
@@ -55,6 +61,8 @@ export interface RepoActions {
   exportFolder?: () => Promise<void>;
   /** Delete the copy and the token. */
   forget: () => Promise<void>;
+  /** The two sides of a changed file (without it, a change cannot be opened). */
+  versions?: (path: string) => Promise<RepoVersions>;
 }
 
 /** What went wrong, as the panel shows it: one state, each with its own next step. */
@@ -161,6 +169,16 @@ export interface RepoPanelLabels {
   added: string;
   modified: string;
   deleted: string;
+  diffOf: string;
+  diffAdded: string;
+  diffRemoved: string;
+  diffSkipped: string;
+  diffMore: string;
+  diffLoading: string;
+  diffOffline: string;
+  diffBinary: string;
+  diffEndings: string;
+  diffEmpty: string;
   message: string;
   send: string;
   sent: string;
@@ -228,6 +246,16 @@ export function repoPanelLabels(t: (key: string) => string): RepoPanelLabels {
     added: k('added'),
     modified: k('modified'),
     deleted: k('deleted'),
+    diffOf: k('diff_of'),
+    diffAdded: k('diff_added'),
+    diffRemoved: k('diff_removed'),
+    diffSkipped: k('diff_skipped'),
+    diffMore: k('diff_more'),
+    diffLoading: k('diff_loading'),
+    diffOffline: k('diff_offline'),
+    diffBinary: k('diff_binary'),
+    diffEndings: k('diff_endings'),
+    diffEmpty: k('diff_empty'),
     message: k('message'),
     send: k('send'),
     sent: k('sent'),
