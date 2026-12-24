@@ -1914,7 +1914,10 @@ end
 package.path = ""
 package.cpath = ""
 package.loadlib = nil
-package.searchpath = nil
+-- An engine may ask it where its own modules lie, and has its way for "nowhere".
+function package.searchpath(name)
+  return nil, "no file for '" .. tostring(name) .. "': no module is looked for on disk in the browser"
+end
 -- The first searcher looks into `package.preload`, the others on disk.
 package.searchers = { package.searchers[1] }
 

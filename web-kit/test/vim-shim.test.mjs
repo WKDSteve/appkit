@@ -107,6 +107,14 @@ test('the check above sees a file that runs', async () => {
   assert.equal(text, 'truetrue');
 });
 
+test('package.searchpath answers "not found", also for a file that is there', async () => {
+  const text = await runLua(
+    `local file, why = package.searchpath("evil", "/v/lua/?.lua") return tostring(file) .. " " .. type(why)`,
+    { files: HOSTILE },
+  );
+  assert.equal(text, 'nil string');
+});
+
 test('data written as Lua is still read, in an empty environment and under a budget', async () => {
   const run = (body) =>
     runLua(`

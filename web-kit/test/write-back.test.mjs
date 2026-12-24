@@ -718,6 +718,21 @@ test('a file that is there under such a name (a folder of another system) can st
   assert.deepEqual(disk.files(), { 'A/what?.md': 'q2' });
 });
 
+test('a file that is moved keeps a name its disk holds already, a new name beside it is still refused', async () => {
+  const from = 'A/tasks/x: y/x: 1.md';
+  const run = async (added) => {
+    const { disk, baseline } = await opened({ [from]: 'text' });
+    const files = filesOf(Object.fromEntries(added.map((path) => [path, 'text'])));
+    return { disk, result: await writeBack({ root: disk.root, baseline, changes: changes({ added, removed: [from] }), files }) };
+  };
+  const moved = await run(['A/done/x: y/x: 1.md']);
+  assert.equal(moved.result.status, 'written', JSON.stringify(moved.result));
+  assert.deepEqual(moved.disk.files(), { 'A/done/x: y/x: 1.md': 'text' });
+  const renamed = await run(['A/done/x: y/x: 2.md']);
+  assert.equal(renamed.result.status, 'refused', JSON.stringify(renamed.result));
+  assert.deepEqual(renamed.disk.files(), { [from]: 'text' });
+});
+
 test('a file that would be larger than the page reads is refused, at the limit it is written', async () => {
   const { disk, baseline } = await opened();
   const add = (size) => writeBack({ root: disk.root, baseline, maxFileBytes: 10, changes: changes({ added: ['A/n.md'] }), files: new Map([['A/n.md', new Uint8Array(size)]]) });
