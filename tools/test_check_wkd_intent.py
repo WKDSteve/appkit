@@ -46,6 +46,18 @@ class Goldens(unittest.TestCase):
             self.assertEqual(finding[key]["maxLength"], limit, key)
 
 
+class SharedRefusals(unittest.TestCase):
+    """refused/<field>-line-break.json: every target refuses each and names the field (tasks.nvim reads the same files)."""
+
+    def test_line_breaks(self):
+        files = sorted((SCHEMA_DIR / "refused").glob("*-line-break.json"))
+        self.assertEqual(len(files), 4)
+        for path in files:
+            with self.subTest(path.stem):
+                field = path.stem.removesuffix("-line-break")
+                self.assertIn(f"finding.{field} has a line break", intent.problems(path.read_bytes()))
+
+
 class Refused(unittest.TestCase):
     def refused(self, doc, needle, accepted=intent.ACTIONS):
         found = intent.problems(encode(doc), accepted)

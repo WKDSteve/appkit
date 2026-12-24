@@ -85,6 +85,17 @@ def _check_finding(finding, out):
     url = run.get("url") if isinstance(run, dict) else None
     if url is not None and not (isinstance(url, str) and url.startswith(RUN_URL)):
         out.append(f"finding.run.url does not start with {RUN_URL}")
+    # These go into a line of their own (title, refs, the body beside the code block): a line break would start a
+    # heading or a checkbox there.
+    one_line = {
+        "title": title,
+        "repro": repro,
+        "where.file": where.get("file") if isinstance(where, dict) else None,
+        "run.url": url,
+    }
+    for name, text in one_line.items():
+        if isinstance(text, str) and ("\n" in text or "\r" in text):
+            out.append(f"finding.{name} has a line break")
 
 
 def problems(raw, accepted=ACTIONS):
