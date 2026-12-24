@@ -375,14 +375,6 @@ pub fn load_file<A: AppSettings>(dir: &Path) -> Result<FileConfig<A>, ConfigErro
     Ok(cfg)
 }
 
-/// A temporary file in `dir` for a write of `name` that is then renamed over it: unique per call, not only per
-/// process, so two writers of one process (two routes of a hub) never share it.
-pub(crate) fn temp_beside(dir: &Path, name: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    dir.join(format!("{name}.{}.{n}.tmp", std::process::id()))
-}
-
 /// The largest settings file that is read.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 

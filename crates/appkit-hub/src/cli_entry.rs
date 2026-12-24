@@ -19,6 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use appkit_core::family;
+use appkit_core::fs::{is_temp, replace_with, Rights};
 
 use crate::env::Env;
 
@@ -215,25 +216,18 @@ fn is_starter(path: &Path) -> bool {
     std::fs::read(path).is_ok_and(|bytes| bytes.windows(MARK.len()).any(|w| w == MARK.as_bytes()))
 }
 
-/// The ending of the file a starter is written to before it is moved over the old one.
-const PART: &str = ".appkit-new";
+/// The ending of the file an older version wrote a starter to before it moved it over the old one.
+const OLD_PART: &str = ".appkit-new";
 
-/// The file a starter is written to first: its own name with [`PART`] added (so the `.cmd` and the shell script of a
-/// command never share one).
-fn part_of(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(PART);
-    path.with_file_name(name)
-}
-
-/// Remove what a write that was cut off left in `dir` (files ending in [`PART`]), so that they do not keep the folder
-/// from being empty.
+/// Remove what a write that was cut off left in `dir` (files of [`appkit_core::fs::replace`], and those ending in
+/// [`OLD_PART`]), so that they do not keep the folder from being empty.
 fn sweep_parts(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().ends_with(PART) {
+        let name = entry.file_name();
+        if is_temp(&name) || name.to_string_lossy().ends_with(OLD_PART) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -248,24 +242,7 @@ fn write_starter(path: &Path, text: &str) -> Result<(), String> {
             path.display()
         ));
     }
-    let part = part_of(path);
-    if let Err(e) = std::fs::write(&part, text) {
-        // A write cut short (a full disk) leaves no part behind: it would keep the folder from ever being empty.
-        let _ = std::fs::remove_file(&part);
-        return Err(format!("cannot write {}: {e}", part.display()));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)) {
-            let _ = std::fs::remove_file(&part);
-            return Err(format!("cannot make {} executable: {e}", part.display()));
-        }
-    }
-    std::fs::rename(&part, path).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("cannot write {}: {e}", path.display())
-    })
+    replace_with(path, text, Rights::Executable).map_err(|e| e.to_string())
 }
 
 /// `%NAME%` in `entry` replaced by the variable of `env` (one that is not set stays as it is).
@@ -773,7 +750,7 @@ mod tests {
         assert_eq!(uninstall("rules-desktop", &env, Some(&store)).unwrap(), "");
     }
 
-    /// A write that was cut off (a full disk, a crash) left its part file: it does not keep the folder, and the `PATH`
+    /// A write that was cut off (a crash, a loss of power) left its part file: it does not keep the folder, and the `PATH`
     /// entry with it, there for ever once the last starter is gone.
     #[test]
     fn a_part_left_by_a_cut_off_write_does_not_keep_the_folder_on_the_path() {
@@ -783,11 +760,9 @@ mod tests {
         install("tasks-desktop", &root.join("t.exe"), &env, Some(&store)).unwrap();
         let dir = starter_dir(&env).unwrap();
         let file = starter_files(&dir, "tasks-desktop")[0].clone();
-        std::fs::write(part_of(&file), "half a starter").unwrap();
-        // The parts of the two files of one command are not the same file.
-        let files = starter_files(&dir, "tasks-desktop");
-        if files.len() == 2 {
-            assert_ne!(part_of(&files[0]), part_of(&files[1]));
+        let name = file.file_name().unwrap().to_str().unwrap();
+        for part in [format!("{name}.12.3.tmp"), format!("{name}{OLD_PART}")] {
+            std::fs::write(dir.join(part), "half a starter").unwrap();
         }
         let said = uninstall("tasks-desktop", &env, Some(&store)).unwrap();
         assert!(said.contains("off the PATH"), "{said}");

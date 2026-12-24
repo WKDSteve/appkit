@@ -311,7 +311,7 @@ impl DeviceStore {
         &self.hub
     }
 
-    /// Write the list: to a file beside it first, then in place, so a crash leaves the old list or the new one.
+    /// Write the list in one step: a crash leaves the old list or the new one.
     fn persist(&self, devices: &[Stored]) -> std::io::Result<()> {
         let text = serde_json::to_string_pretty(&File {
             schema: 1,
@@ -322,9 +322,8 @@ impl DeviceStore {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &self.path)
+        appkit_core::fs::replace(&self.path, text)?;
+        Ok(())
     }
 
     /// Pair a device: its name and public key (SEC1 uncompressed, hex). Returns the new device's id.

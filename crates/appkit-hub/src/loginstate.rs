@@ -21,6 +21,7 @@
 
 use std::path::{Path, PathBuf};
 
+use appkit_core::fs::{replace, Step};
 use appkit_core::identity::AppIdentity;
 use serde_json::{Map, Value};
 
@@ -291,10 +292,10 @@ fn read_doc(dir: &Path) -> Result<Map<String, Value>, String> {
 }
 
 /// Change `start_with_hub` in the settings of hub-desktop in `dir` and nothing else of the file
-/// (whatever keys hub-desktop has are kept as they are). Written in one step: a temporary file, then a
-/// rename, under the lock of the file ([`crate::config::locked`]), which hub-desktop takes for its own changes too
-/// ([`crate::config::update_file`]): a change of the other side between the read and the rename is not lost. An empty
-/// list removes the key.
+/// (whatever keys hub-desktop has are kept as they are). Written in one step
+/// ([`appkit_core::fs::replace`]) under the lock of the file ([`crate::config::locked`]), which hub-desktop takes for
+/// its own changes too ([`crate::config::update_file`]): a change of the other side between the read and the rename is
+/// not lost. An empty list removes the key.
 fn edit_list(dir: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<(), String> {
     crate::config::locked(dir, || edit_list_unlocked(dir, change))
 }
@@ -314,12 +315,13 @@ fn edit_list_unlocked(dir: &Path, change: impl FnOnce(&mut Vec<String>)) -> Resu
     let text = serde_json::to_string_pretty(&Value::Object(doc)).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir)
         .map_err(|e| format!("cannot make the config folder of hub-desktop: {e}"))?;
-    let tmp = crate::config::temp_beside(dir, "config.json");
-    std::fs::write(&tmp, format!("{text}\n"))
-        .map_err(|e| format!("cannot write the settings of hub-desktop: {e}"))?;
-    std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace the settings of hub-desktop: {e}")
+    replace_settings(dir, &format!("{text}\n"))
+}
+
+fn replace_settings(dir: &Path, text: &str) -> Result<(), String> {
+    replace(&dir.join("config.json"), text).map_err(|e| match e.step {
+        Step::Rename => format!("cannot replace the settings of hub-desktop: {}", e.source),
+        _ => format!("cannot write the settings of hub-desktop: {}", e.source),
     })
 }
 
@@ -408,6 +410,25 @@ mod tests {
 
     fn no_program() -> Result<PathBuf, String> {
         Err("not installed".to_owned())
+    }
+
+    /// Another program holds the settings (here a folder in their place, refused on every system): the error says
+    /// which file, and nothing is left beside it.
+    #[test]
+    fn settings_that_cannot_be_replaced_are_told_and_nothing_is_left_beside() {
+        let dir = Scratch::new("loginstate-refused");
+        std::fs::create_dir(dir.join("config.json")).unwrap();
+        let text = replace_settings(&dir, "{}").unwrap_err();
+        assert!(
+            text.starts_with("cannot replace the settings of hub-desktop: "),
+            "{text}"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let text = replace_settings(&dir.join("no"), "{}").unwrap_err();
+        assert!(
+            text.starts_with("cannot write the settings of hub-desktop: "),
+            "{text}"
+        );
     }
 
     #[test]

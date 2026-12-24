@@ -474,17 +474,7 @@ pub fn write(path: &std::path::Path, link: &Link) -> Result<(), String> {
 
 /// Write the bytes of a link as the file `path`, beside it first, then moved over.
 fn write_bytes(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    let mut part = path.as_os_str().to_owned();
-    part.push(".new");
-    let part = std::path::PathBuf::from(part);
-    std::fs::write(&part, bytes).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("cannot write {}: {e}", part.display())
-    })?;
-    std::fs::rename(&part, path).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("cannot write {}: {e}", path.display())
-    })
+    appkit_core::fs::replace(path, bytes).map_err(|e| e.to_string())
 }
 
 /// Whether `path` is a link whose target is a file named `program` (compared without case, as Windows does). No file,
@@ -615,12 +605,19 @@ mod tests {
         assert_eq!(target_path(&whole[..0x60]), None);
     }
 
+    /// Did the writes leave only links in `dir`?
+    fn nothing_beside(dir: &std::path::Path) -> bool {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .all(|e| e.unwrap().path().extension().is_some_and(|x| x == "lnk"))
+    }
+
     #[test]
     fn only_a_link_to_the_program_is_removed() {
         let dir = Scratch::new("shell-link");
         let ours = dir.join("Rules.lnk");
         write(&ours, &sample(r"C:\Apps\Rules-Hub.EXE")).unwrap();
-        assert!(!dir.join("Rules.lnk.new").exists());
+        assert!(nothing_beside(&dir));
         let theirs = dir.join("Mine.lnk");
         write(&theirs, &sample(r"C:\Apps\editor.exe")).unwrap();
         let not_a_link = dir.join("Text.lnk");
@@ -757,7 +754,7 @@ foreach ($path in $env:APPKIT_LNK, $env:APPKIT_TARGET, $env:APPKIT_PLAIN) {
             target_path(&bytes).as_deref(),
             Some(r"C:\Apps\hub-desktop.exe")
         );
-        assert!(!dir.join("Hub.lnk.new").exists());
+        assert!(nothing_beside(&dir));
         // The strings before it are the same, the icon location follows them, then the end.
         let plain = to_bytes(&link).unwrap();
         let strings_end = plain.len() - 4;
@@ -812,7 +809,7 @@ foreach ($path in $env:APPKIT_LNK, $env:APPKIT_TARGET, $env:APPKIT_PLAIN) {
         permissions.set_readonly(false);
         std::fs::set_permissions(&path, permissions).unwrap();
         assert!(other.is_err(), "{other:?}");
-        assert!(!dir.join("Hub.lnk.new").exists());
+        assert!(nothing_beside(&dir));
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 

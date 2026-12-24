@@ -158,13 +158,7 @@ fn write(path: &Path, text: &str) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    // Beside, then over: a cut-short write leaves the old file.
-    let part = path.with_extension("part");
-    std::fs::write(&part, text).map_err(|e| format!("cannot write {}: {e}", part.display()))?;
-    std::fs::rename(&part, path).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("cannot write {}: {e}", path.display())
-    })
+    appkit_core::fs::replace(path, text).map_err(|e| e.to_string())
 }
 
 /// Switch the login entry for `exe`; returns what to print.

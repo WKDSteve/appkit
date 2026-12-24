@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use appkit_core::classes::DataClass;
+use appkit_core::fs::{replace_with, Rights};
 use hkdf::Hkdf;
 use p256::ecdsa::signature::Signer as _;
 use p256::elliptic_curve::sec1::ToSec1Point as _;
@@ -337,13 +338,12 @@ fn read_small(path: &Path) -> std::io::Result<Option<String>> {
     }
 }
 
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_atomic(path: &Path, text: &str, rights: Rights) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    replace_with(path, text, rights)?;
+    Ok(())
 }
 
 impl std::fmt::Debug for Push {
@@ -388,7 +388,7 @@ impl Push {
                     key: hex,
                 })
                 .map_err(std::io::Error::other)?;
-                write_atomic(&key_path, &text)?;
+                write_atomic(&key_path, &text, Rights::Owner)?;
                 key
             }
         };
@@ -429,7 +429,7 @@ impl Push {
             devices: subs.clone(),
         })
         .map_err(std::io::Error::other)?;
-        write_atomic(&self.subs_path, &text)
+        write_atomic(&self.subs_path, &text, Rights::Default)
     }
 
     /// Keep the subscription of a device, in place of the one before.
@@ -811,6 +811,13 @@ mod tests {
             seen: Mutex::new(Vec::new()),
             answer: 410,
         });
+        // The key is the person's only; a hub that starts again reads it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let meta = std::fs::metadata(dir.join("push-key.json")).unwrap();
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        }
         let again = Push::open(&dir, gone).unwrap();
         assert_eq!(again.public_key(), push.public_key());
         assert_eq!(again.notify("ci_red", None, false).await.dropped, 1);

@@ -56,7 +56,7 @@ fn read_limited(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(text))
 }
 
-/// Write `hub.json` (through a temporary file, so a reader never sees half).
+/// Write `hub.json` ([`crate::fs::replace`], so a reader never sees half).
 ///
 /// # Errors
 ///
@@ -64,10 +64,8 @@ fn read_limited(path: &Path) -> io::Result<Option<String>> {
 pub fn write_record(dir: &Path, record: &HubRecord) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let text = serde_json::to_string_pretty(record).map_err(io::Error::other)?;
-    let path = record_path(dir);
-    let tmp = dir.join("hub.json.tmp");
-    fs::write(&tmp, format!("{text}\n"))?;
-    fs::rename(&tmp, &path)
+    crate::fs::replace(&record_path(dir), format!("{text}\n"))?;
+    Ok(())
 }
 
 /// Read `hub.json`. A missing file is `None`; a file that is not a record
@@ -335,6 +333,23 @@ mod tests {
         write_record(&d, &record()).unwrap();
         assert!(!remove_own_with_secret(&d, "another", Some("mine")));
         assert!(read_record(&d).unwrap().is_some());
+    }
+
+    /// A hub that ends and the next one write at the same time: neither takes the file of the other away.
+    #[test]
+    fn two_writers_of_the_record_do_not_get_in_each_others_way() {
+        let d = dir("two-writers");
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    for _ in 0..200 {
+                        write_record(&d, &record()).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read_record(&d).unwrap(), Some(record()));
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
     }
 
     #[test]

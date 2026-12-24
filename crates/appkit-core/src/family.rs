@@ -148,7 +148,7 @@ pub fn valid_app_name(app: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// Write the manifest of an installed app (through a temporary file, so a reader never sees half).
+/// Write the manifest of an installed app ([`crate::fs::replace`], so a reader never sees half).
 ///
 /// # Errors
 ///
@@ -163,11 +163,8 @@ pub fn write_manifest(family: &Path, manifest: &Manifest) -> io::Result<()> {
     let dir = installed_dir(family);
     fs::create_dir_all(&dir)?;
     let text = serde_json::to_string_pretty(manifest).map_err(io::Error::other)?;
-    let tmp = dir.join(format!("{}.json.{}.tmp", manifest.app, std::process::id()));
-    fs::write(&tmp, format!("{text}\n"))?;
-    fs::rename(&tmp, manifest_path(family, &manifest.app)).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
+    crate::fs::replace(&manifest_path(family, &manifest.app), format!("{text}\n"))?;
+    Ok(())
 }
 
 /// Remove the manifest of `app` (and ignore that it is already gone).

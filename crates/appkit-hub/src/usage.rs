@@ -186,11 +186,8 @@ impl UsageLog {
         let Ok(text) = serde_json::to_string_pretty(&file) else {
             return;
         };
-        let tmp = path.with_extension("json.tmp");
         // A log that cannot be written is not a reason to stop the hub.
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let _ = appkit_core::fs::replace(path, text);
     }
 }
 
