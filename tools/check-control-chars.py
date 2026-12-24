@@ -4,7 +4,8 @@
 A tab and a backspace in the path of a README (an install folder) went by
 unseen; a bidirectional override in source hides what the code does (the
 "Trojan Source" trick). This reads every file `git ls-files` lists, skips
-binary files (a NUL byte, or not UTF-8), and rejects:
+binary files (a NUL byte in a file that is not named like text), and rejects
+invalid UTF-8 (a stray Latin-1 byte makes editors refuse the file) and:
 
   * C0 controls except line feed and carriage return, and DEL; a TAB too, except in the files
     whose format needs it (Makefile, *.mk, *.tsv, .gitmodules);
@@ -60,6 +61,12 @@ ALLOWED: dict[str, str] = {}
 TAB_FILE_NAMES = ("Makefile", "GNUmakefile", ".gitmodules")
 TAB_FILE_SUFFIXES = (".mk", ".tsv")
 
+# Files with these suffixes are text even when they hold a NUL byte, which is then a finding.
+TEXT_SUFFIXES = (
+    ".c", ".cpp", ".css", ".h", ".hpp", ".html", ".js", ".json", ".lock", ".lua", ".md", ".mjs",
+    ".ps1", ".py", ".rs", ".sh", ".svelte", ".toml", ".ts", ".txt", ".yaml", ".yml",
+)
+
 
 def tracked_files():
     try:
@@ -79,12 +86,15 @@ def name_problems(path):
 
 def problems(path, data):
     """The (line, code point) pairs of the bad characters of one file's bytes."""
-    if b"\0" in data:
+    # A NUL byte marks a binary file, except in a file whose name says it is text: there it must not
+    # blind this check to the rest of the file (a NUL planted in a source file hides what follows).
+    if b"\0" in data and not path.endswith(TEXT_SUFFIXES):
         return []
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return []
+    except UnicodeDecodeError as error:
+        # Line of the first bad byte; code None means "not valid UTF-8".
+        return [(data.count(b"\n", 0, error.start) + 1, None)]
     # A byte order mark at the start of a file is the way some editors say UTF-8.
     if text.startswith(chr(0xFEFF)):
         text = text[1:]
@@ -121,7 +131,8 @@ def main():
             continue
         for line, code in problems(path, data):
             bad += 1
-            print(f"{path}:{line}: U+{code:04X}")
+            what = "invalid UTF-8" if code is None else f"U+{code:04X}"
+            print(f"{path}:{line}: {what}")
     if bad:
         print(f"{bad} control character(s) in tracked text files", file=sys.stderr)
         return 1
