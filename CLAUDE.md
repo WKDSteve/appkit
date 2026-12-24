@@ -24,7 +24,7 @@ CI (`.github/workflows/ci.yml`, the macOS legs in `ci-macos.yml`) runs on pushes
 - Tools and hygiene: `python tools/run-unittests.py tools` (the same tests as `python -m unittest discover tools`, four
   processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`,
   `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css`
-- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css`
+- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css && pnpm lint:legacy`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)
 
 Before a push the whole stand is checked in a worktree of its own with `testing ci commit` (`.testing.lua`, the steps of
@@ -48,10 +48,10 @@ Commits: `type(scope): what changed` (scopes such as `hub`, `ui-kit`, `web-kit`,
   feature is below the target.
 - Feature detection, not browser sniffing. Polyfills where browsers still in use need them (rather one too many), run only after the check. Nothing that the CSP (`script-src 'self'`, Trusted Types) would refuse:
   no `innerHTML` with strings, no inline `<script>` or `<style>`, no `eval`.
-- `legacy-scan` finds a part of the legacy patterns (0 findings on 2026-11-21; a new finding is a reason to look). The
-  scanner is an exact devDependency of `ui-kit` (the pnpm supply-chain policy applies):
-  `DISABLE_TELEMETRY=1 pnpm -C ui-kit exec modern-web-guidance legacy-scan src --json`, the same for `../web-kit/src`.
-  CI runs it as an informative step in the `ui-kit` and `web-kit` jobs. Raise its version on purpose.
+- `pnpm -C ui-kit lint:legacy` is a gate in the CI jobs `ui-kit` and `web-kit`: the legacy scan of the pinned scanner (an
+  exact devDependency of `ui-kit`, the pnpm supply-chain policy applies) finds nothing in `ui-kit/src` and `web-kit/src`
+  beyond `ui-kit/lint/legacy-scan.baseline.json`. A new finding is fixed, or goes there with its reason; a new version of
+  the scanner is raised on purpose and renews the file in the same commit.
 - Every CSS feature of `ui-kit` (its files and each component's `<style>`) is checked against the same target by
   Biome's `useBaseline` (`ui-kit/biome.jsonc`, `pnpm lint:css`, an exact devDependency; 0 findings on 2026-12-16). CI
   runs it as a gate. A finding is fixed with `@supports` and a fallback; an exception in `biome.jsonc` only where the

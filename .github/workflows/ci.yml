@@ -352,14 +352,11 @@ jobs:
       - name: Baseline of the CSS
         run: pnpm lint:css
       - run: pnpm audit --audit-level high
-      # Informative only (never red): legacy web-platform patterns that a newer platform feature replaces, judged against
-      # the target in .mwgrc (Baseline widely available). The scanner is an exact devDependency of ui-kit, so the
-      # supply-chain policy of pnpm-workspace.yaml applies to it like to every other package; no telemetry.
-      - name: legacy-scan (informative)
-        continue-on-error: true
-        env:
-          DISABLE_TELEMETRY: "1"
-        run: pnpm exec modern-web-guidance legacy-scan src --json
+      # No legacy web-platform pattern in ui-kit/src and web-kit/src beyond ui-kit/lint/legacy-scan.baseline.json, judged
+      # against the target in .mwgrc (Baseline widely available): a gate. The scanner is an exact devDependency of ui-kit,
+      # so the supply-chain policy of pnpm-workspace.yaml applies to it like to every other package; no telemetry.
+      - name: Legacy web patterns
+        run: pnpm lint:legacy
 
   # The parts of a web variant (web-kit, appkit-web): plain JavaScript without dependencies; Node's own test runner.
   # The hand-written declarations (src/*.d.ts) are type-checked against a consumer (test/types/consumer.ts) with the
@@ -396,11 +393,8 @@ jobs:
           exit $code
       - run: pnpm test
       - run: pnpm check
-      # Informative only (never red): legacy web-platform patterns that a newer platform feature replaces, judged against
-      # the target in .mwgrc (Baseline widely available). The scanner is an exact devDependency of ui-kit, so the
-      # supply-chain policy of pnpm-workspace.yaml applies to it like to every other package; no telemetry.
-      - name: legacy-scan (informative)
-        continue-on-error: true
-        env:
-          DISABLE_TELEMETRY: "1"
-        run: pnpm -C ../ui-kit exec modern-web-guidance legacy-scan ../web-kit/src --json
+      # No legacy web-platform pattern in ui-kit/src and web-kit/src beyond ui-kit/lint/legacy-scan.baseline.json, judged
+      # against the target in .mwgrc (Baseline widely available): a gate. The scanner is an exact devDependency of ui-kit,
+      # so the supply-chain policy of pnpm-workspace.yaml applies to it like to every other package; no telemetry.
+      - name: Legacy web patterns
+        run: pnpm -C ../ui-kit lint:legacy

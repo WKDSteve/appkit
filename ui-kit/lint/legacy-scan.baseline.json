@@ -1,0 +1,5 @@
+{
+  "scanner": "1.0.0",
+  "scan": ["src", "../web-kit/src"],
+  "kept": []
+}

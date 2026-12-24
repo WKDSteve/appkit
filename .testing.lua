@@ -16,7 +16,7 @@
 -- Not here, because they need more than the tree: the MSRV check of appkit-uninstall / appkit-check-start with the
 -- toolchain 1.90.0 (a `rustup toolchain install` first), the hosted jobs rust and release-kit install.sh on Ubuntu and
 -- ci-kit (GitHub's own runners; `testing ci remote` shows them), their macOS legs (workflow ci-macos:
--- `testing ci remote --workflow=ci-macos`), and the legacy-scan.
+-- `testing ci remote --workflow=ci-macos`).
 --
 -- A worktree has no `target/` and no `node_modules`: start the run with CARGO_TARGET_DIR set to the target of the main
 -- checkout (cargo locks it; mobile-plugin builds into it too, with a lock of its own) and pnpm links from its store
@@ -67,6 +67,7 @@ return {
         "ui-check",
         "ui-test",
         "ui-lint-css",
+        "ui-lint-legacy",
         "web-test",
         "web-check",
       },
@@ -219,6 +220,11 @@ return {
       ["ui-lint-css"] = {
         run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "lint:css" }),
         timeout = "10m",
+      },
+      -- no new legacy web pattern in ui-kit/src and web-kit/src (ui-kit/lint/legacy-scan.baseline.json)
+      ["ui-lint-legacy"] = {
+        run = affected("ui-kit,web-kit", { pnpm, "--dir", "ui-kit", "lint:legacy" }),
+        timeout = "5m",
       },
       ["ui-audit"] = {
         run = { pnpm, "--dir", "ui-kit", "audit", "--audit-level", "high" },

@@ -206,6 +206,7 @@ pnpm install --frozen-lockfile
 pnpm check
 pnpm test
 pnpm lint:css
+pnpm lint:legacy   # no legacy web pattern beyond lint/legacy-scan.baseline.json
 ```
 
 `pnpm lint:css` checks every CSS feature of the kit, in its files and in the `<style>` of each component, against
