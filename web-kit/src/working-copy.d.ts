@@ -9,7 +9,7 @@ export const META_FILE: string;
 export const MAX_FILE_BYTES: number;
 export const MAX_FILES: number;
 
-export type WorkingCopyErrorKind = 'empty' | 'full' | 'conflicts' | 'not-kept' | 'no-repository' | 'nothing' | 'damaged';
+export type WorkingCopyErrorKind = 'empty' | 'full' | 'conflicts' | 'not-kept' | 'no-repository' | 'nothing' | 'damaged' | 'not-stored';
 
 export class WorkingCopyError extends Error {
   constructor(kind: WorkingCopyErrorKind, message: string);
@@ -46,6 +46,8 @@ export interface WorkingCopy {
   read(path: string): Promise<Uint8Array | null>;
   write(path: string, content: string | Uint8Array): Promise<void>;
   remove(path: string): Promise<void>;
+  /** The version read from the repository (`null`: it has no such file); kept, else fetched with `gh`. */
+  base(path: string, gh?: GitHubClient | null): Promise<Uint8Array | null>;
   list(): Promise<string[]>;
   status(): Promise<FileChange[]>;
   pull(gh: GitHubClient, now?: number): Promise<{ head: string; taken: string[]; conflicts: string[] }>;
