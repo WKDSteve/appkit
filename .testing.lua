@@ -47,6 +47,9 @@ end
 return {
   ci = {
     default = "full",
+    -- Beside the runs of other sessions a build alone takes 10 to 18 min here, and the default of 60 min ended full and
+    -- quick runs without a verdict (2026-12-24).
+    commit_timeouts = { quick = "2h", full = "2h" },
     profiles = {
       fast = {
         "fmt",
