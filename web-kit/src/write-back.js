@@ -9,9 +9,9 @@
 //      remove must still have the time, the size and the content it had (the digest of the bytes read), a file to add
 //      must not be there. Any difference is a CONFLICT and nothing is written. Refused, also before any write: a path
 //      that is not plain, a place the app's selection does not read, a new name another system could not hold (a device
-//      name of Windows, a trailing dot, ...; a file that is moved may keep the names it has), a file larger than the
-//      page reads, what the app itself refuses, and a folder the engine moved away that still holds files this page
-//      never saw.
+//      name of Windows, a trailing dot, ...; a file that is moved may keep the names it has, and a new one may go
+//      into a folder that is there), a file larger than the page reads, what the app itself refuses, and a folder the
+//      engine moved away that still holds files this page never saw.
 //   2. Write. New files and changed files first, removals last (a failure before the removals leaves the old files).
 //      A file is written through `createWritable`, which the browser commits atomically on `close`. Right before each
 //      write or removal the file is looked at once more (time and size), and before a new file is made it is looked at
@@ -210,10 +210,17 @@ async function run(input) {
     if (why) return { status: 'refused', message: why };
   }
   // Only where something new is made: a name that is on the disk already is one its system can hold, also in another
-  // folder (a file that is moved with the name it has).
+  // folder (a file that is moved with the name it has). The folders that hold a file of the baseline are there too.
   const known = new Set(removed.flatMap((path) => path.split('/')));
+  const folders = new Set();
+  for (const path of baseline.keys()) {
+    for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) folders.add(path.slice(0, at));
+  }
   for (const path of added) {
-    const name = path.split('/').find((segment) => !known.has(segment) && !portableName(segment));
+    const segments = path.split('/');
+    const name = segments.find(
+      (segment, i) => !known.has(segment) && !portableName(segment) && !folders.has(segments.slice(0, i + 1).join('/')),
+    );
     if (name !== undefined) {
       return { status: 'refused', message: `${path}: ${JSON.stringify(name)} is a name not every system can hold (Windows)` };
     }

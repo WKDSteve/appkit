@@ -733,6 +733,23 @@ test('a file that is moved keeps a name its disk holds already, a new name besid
   assert.deepEqual(renamed.disk.files(), { [from]: 'text' });
 });
 
+test('a new file may go into a folder that is there, whatever its name; a new folder or file of such a name is refused', async () => {
+  const tree = { 'A/Fall: 1/deep/a.md': 'a', 'A/b: 1.md': 'b' };
+  for (const [path, status] of [
+    ['A/Fall: 1/new.md', 'written'],
+    ['A/Fall: 1/deep/new.md', 'written'],
+    ['A/Fall: 1/x: 2.md', 'refused'],
+    ['A/Fall: 1/Teil: 2/new.md', 'refused'],
+    ['B/Fall: 1/new.md', 'refused'], // the same name in another place is a new folder
+    ['A/b: 1.md/new.md', 'refused'], // a file of that name is no folder
+  ]) {
+    const { disk, baseline } = await opened(tree);
+    const result = await writeBack({ root: disk.root, baseline, changes: changes({ added: [path] }), files: filesOf({ [path]: 'x' }) });
+    assert.equal(result.status, status, `${path}: ${JSON.stringify(result)}`);
+    assert.deepEqual(disk.files(), status === 'written' ? { ...tree, [path]: 'x' } : tree);
+  }
+});
+
 test('a file that would be larger than the page reads is refused, at the limit it is written', async () => {
   const { disk, baseline } = await opened();
   const add = (size) => writeBack({ root: disk.root, baseline, maxFileBytes: 10, changes: changes({ added: ['A/n.md'] }), files: new Map([['A/n.md', new Uint8Array(size)]]) });
