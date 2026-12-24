@@ -137,6 +137,9 @@ The order in the shell: `look`, `against`, the tap, `load`, `package_at`, `accep
 
 Not checked on a phone yet: the permission page, the question of the installer, and that the data stays.
 
+Android 9 is said to give no signature for a package file in many cases (not tested). `accepts` then refuses the update
+with `other_key`: the app stays as it is, nothing wrong is installed, and the person installs the package by hand.
+
 The signing key is what makes a package trustworthy. The checksum comes from the same release, so it finds a broken
 download, not a forged one.
 
