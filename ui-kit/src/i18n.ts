@@ -68,10 +68,11 @@ export function labelOf(dictionary: Dictionary, prefix: string, value: string | 
 }
 
 /**
- * The words of the kit's own components, under the prefix `kit.`, for an app to spread into its dictionaries
- * (`{ ...kitTexts.en, ...appTexts }`). An app that words a text differently puts its own after.
+ * The words of the kit's own components, under the prefix `kit.`, without those of the storage tab (`repoTexts`):
+ * for an app that shows no `RepoPanel` to spread into its dictionaries (`{ ...coreTexts.en, ...appTexts }`), so that
+ * its page does not carry them.
  */
-export const kitTexts = {
+export const coreTexts = {
   en: {
     'kit.ago.seconds': '{n} s',
     'kit.ago.minutes': '{n} min',
@@ -152,79 +153,6 @@ export const kitTexts = {
     'kit.file.hint.table': 'Switches between the table and the text of the file as it is',
     'kit.file.more_rows': 'Only the first {n} rows are shown.',
     'kit.file.more_columns': 'Only the first {n} columns are shown.',
-    'kit.repo.title': 'Storage',
-    'kit.repo.source_github': '{repo} @ {branch}',
-    'kit.repo.source_folder': 'Only on this phone: {name}',
-    'kit.repo.read_at': 'As of {time}',
-    'kit.repo.setup_intro': 'Keep a folder or a repository on this phone and work with it without a computer.',
-    'kit.repo.pick_folder': 'Pick a folder',
-    'kit.repo.from_github': 'Load from GitHub',
-    'kit.repo.sign_in': 'Sign in to GitHub',
-    'kit.repo.hint.sign_in': 'Opens GitHub with a token for this app filled in: pick the repository, create it, copy it',
-    'kit.repo.token': 'Token',
-    'kit.repo.token_where':
-      'The token stays on this phone, encrypted, and goes only to GitHub. You can revoke it on GitHub at any time.',
-    'kit.repo.revoke': 'Revoke tokens on GitHub',
-    'kit.repo.show_token': 'Show the token',
-    'kit.repo.save_token': 'Use this token',
-    'kit.repo.token_of': 'Token of {login}',
-    'kit.repo.token_ends': 'runs out on {date}',
-    'kit.repo.token_ends_soon': 'runs out in {n} days, on {date}',
-    'kit.repo.token_ended': 'ran out on {date}',
-    'kit.repo.token_no_end': 'does not run out',
-    'kit.repo.renew': 'New token',
-    'kit.repo.repo': 'Repository',
-    'kit.repo.branch': 'Branch',
-    'kit.repo.load': 'Load',
-    'kit.repo.no_repos': 'This token sees no repository. Give it access to one on GitHub.',
-    'kit.repo.read_only': 'The token may only read this repository: changes cannot be sent.',
-    'kit.repo.changes': 'Changes',
-    'kit.repo.no_changes': 'Nothing changed on this phone.',
-    'kit.repo.added': 'new',
-    'kit.repo.modified': 'changed',
-    'kit.repo.deleted': 'deleted',
-    'kit.repo.diff_of': 'Changes of {path}',
-    'kit.repo.diff_added': 'added:',
-    'kit.repo.diff_removed': 'removed:',
-    'kit.repo.diff_skipped': '{n} unchanged lines',
-    'kit.repo.diff_more': '{n} more rows are not shown.',
-    'kit.repo.diff_loading': 'Loading the changes ...',
-    'kit.repo.diff_offline': 'The version read is not on this phone and cannot be loaded now.',
-    'kit.repo.diff_binary': 'This file is not text.',
-    'kit.repo.diff_endings': 'Only the line endings differ.',
-    'kit.repo.diff_empty': 'The file is empty.',
-    'kit.repo.message': 'Commit message',
-    'kit.repo.send': 'Commit and push',
-    'kit.repo.sent': 'Sent as {sha}.',
-    'kit.repo.pull': 'Get from GitHub',
-    'kit.repo.pulled': 'Took {n} files from GitHub.',
-    'kit.repo.up_to_date': 'Up to date with GitHub.',
-    'kit.repo.conflicts': 'Conflicts',
-    'kit.repo.conflicts_intro': 'Changed here and on GitHub. Choose for each file; nothing is sent before.',
-    'kit.repo.keep_mine': 'Keep mine',
-    'kit.repo.keep_theirs': "Keep GitHub's",
-    'kit.repo.export_folder': 'Write to a folder',
-    'kit.repo.exported': 'Written to the folder.',
-    'kit.repo.forget': 'Disconnect and delete',
-    'kit.repo.forget_title': 'Disconnect?',
-    'kit.repo.forget_body': 'This deletes the copy and the token on this phone. What is on GitHub stays.',
-    'kit.repo.forget_body_folder':
-      'This deletes the copy on this phone. The folder you picked stays as it was: write the copy to it first to keep your changes.',
-    'kit.repo.forget_unsent': '{n} changes were not sent and will be lost.',
-    'kit.repo.forget_confirm': 'Delete',
-    'kit.repo.cancel': 'Cancel',
-    'kit.repo.busy': 'Working ...',
-    'kit.repo.retry': 'Try again',
-    'kit.repo.offline': 'No network. Your changes stay on the phone; try again when you are online.',
-    'kit.repo.rate_limited': "GitHub's limit is reached. Try again after {time}.",
-    'kit.repo.rate_limited_later': "GitHub's limit is reached. Try again later.",
-    'kit.repo.token_expired': 'The token ran out or was revoked. Make a new one.',
-    'kit.repo.token_forbidden': 'The token may not do this. Make one that may read and write the contents of this repository.',
-    'kit.repo.head_moved': 'GitHub has a newer state. Get it first, then send.',
-    'kit.repo.must_settle': 'Settle the conflicts first.',
-    'kit.repo.full': 'The storage of the phone is full. Free some space, then try again.',
-    'kit.repo.not_found': 'Not found: the repository or the branch is gone, or the token cannot see it.',
-    'kit.repo.failed': 'That did not work: {message}',
   },
   de: {
     'kit.ago.seconds': '{n} s',
@@ -306,6 +234,87 @@ export const kitTexts = {
     'kit.file.hint.table': 'Wechselt zwischen der Tabelle und dem Text der Datei, wie er ist',
     'kit.file.more_rows': 'Nur die ersten {n} Zeilen werden gezeigt.',
     'kit.file.more_columns': 'Nur die ersten {n} Spalten werden gezeigt.',
+  },
+} as const satisfies Record<string, Dictionary>;
+
+/** The words of the storage tab of a phone app (`RepoPanel.svelte`, the `kit.repo.*` keys). */
+export const repoTexts = {
+  en: {
+    'kit.repo.title': 'Storage',
+    'kit.repo.source_github': '{repo} @ {branch}',
+    'kit.repo.source_folder': 'Only on this phone: {name}',
+    'kit.repo.read_at': 'As of {time}',
+    'kit.repo.setup_intro': 'Keep a folder or a repository on this phone and work with it without a computer.',
+    'kit.repo.pick_folder': 'Pick a folder',
+    'kit.repo.from_github': 'Load from GitHub',
+    'kit.repo.sign_in': 'Sign in to GitHub',
+    'kit.repo.hint.sign_in': 'Opens GitHub with a token for this app filled in: pick the repository, create it, copy it',
+    'kit.repo.token': 'Token',
+    'kit.repo.token_where':
+      'The token stays on this phone, encrypted, and goes only to GitHub. You can revoke it on GitHub at any time.',
+    'kit.repo.revoke': 'Revoke tokens on GitHub',
+    'kit.repo.show_token': 'Show the token',
+    'kit.repo.save_token': 'Use this token',
+    'kit.repo.token_of': 'Token of {login}',
+    'kit.repo.token_ends': 'runs out on {date}',
+    'kit.repo.token_ends_soon': 'runs out in {n} days, on {date}',
+    'kit.repo.token_ended': 'ran out on {date}',
+    'kit.repo.token_no_end': 'does not run out',
+    'kit.repo.renew': 'New token',
+    'kit.repo.repo': 'Repository',
+    'kit.repo.branch': 'Branch',
+    'kit.repo.load': 'Load',
+    'kit.repo.no_repos': 'This token sees no repository. Give it access to one on GitHub.',
+    'kit.repo.read_only': 'The token may only read this repository: changes cannot be sent.',
+    'kit.repo.changes': 'Changes',
+    'kit.repo.no_changes': 'Nothing changed on this phone.',
+    'kit.repo.added': 'new',
+    'kit.repo.modified': 'changed',
+    'kit.repo.deleted': 'deleted',
+    'kit.repo.diff_of': 'Changes of {path}',
+    'kit.repo.diff_added': 'added:',
+    'kit.repo.diff_removed': 'removed:',
+    'kit.repo.diff_skipped': '{n} unchanged lines',
+    'kit.repo.diff_more': '{n} more rows are not shown.',
+    'kit.repo.diff_loading': 'Loading the changes ...',
+    'kit.repo.diff_offline': 'The version read is not on this phone and cannot be loaded now.',
+    'kit.repo.diff_binary': 'This file is not text.',
+    'kit.repo.diff_endings': 'Only the line endings differ.',
+    'kit.repo.diff_empty': 'The file is empty.',
+    'kit.repo.message': 'Commit message',
+    'kit.repo.send': 'Commit and push',
+    'kit.repo.sent': 'Sent as {sha}.',
+    'kit.repo.pull': 'Get from GitHub',
+    'kit.repo.pulled': 'Took {n} files from GitHub.',
+    'kit.repo.up_to_date': 'Up to date with GitHub.',
+    'kit.repo.conflicts': 'Conflicts',
+    'kit.repo.conflicts_intro': 'Changed here and on GitHub. Choose for each file; nothing is sent before.',
+    'kit.repo.keep_mine': 'Keep mine',
+    'kit.repo.keep_theirs': "Keep GitHub's",
+    'kit.repo.export_folder': 'Write to a folder',
+    'kit.repo.exported': 'Written to the folder.',
+    'kit.repo.forget': 'Disconnect and delete',
+    'kit.repo.forget_title': 'Disconnect?',
+    'kit.repo.forget_body': 'This deletes the copy and the token on this phone. What is on GitHub stays.',
+    'kit.repo.forget_body_folder':
+      'This deletes the copy on this phone. The folder you picked stays as it was: write the copy to it first to keep your changes.',
+    'kit.repo.forget_unsent': '{n} changes were not sent and will be lost.',
+    'kit.repo.forget_confirm': 'Delete',
+    'kit.repo.cancel': 'Cancel',
+    'kit.repo.busy': 'Working ...',
+    'kit.repo.retry': 'Try again',
+    'kit.repo.offline': 'No network. Your changes stay on the phone; try again when you are online.',
+    'kit.repo.rate_limited': "GitHub's limit is reached. Try again after {time}.",
+    'kit.repo.rate_limited_later': "GitHub's limit is reached. Try again later.",
+    'kit.repo.token_expired': 'The token ran out or was revoked. Make a new one.',
+    'kit.repo.token_forbidden': 'The token may not do this. Make one that may read and write the contents of this repository.',
+    'kit.repo.head_moved': 'GitHub has a newer state. Get it first, then send.',
+    'kit.repo.must_settle': 'Settle the conflicts first.',
+    'kit.repo.full': 'The storage of the phone is full. Free some space, then try again.',
+    'kit.repo.not_found': 'Not found: the repository or the branch is gone, or the token cannot see it.',
+    'kit.repo.failed': 'That did not work: {message}',
+  },
+  de: {
     'kit.repo.title': 'Ablage',
     'kit.repo.source_github': '{repo} @ {branch}',
     'kit.repo.source_folder': 'Nur am Handy: {name}',
@@ -381,6 +390,22 @@ export const kitTexts = {
     'kit.repo.failed': 'Das ging nicht: {message}',
   },
 } as const satisfies Record<string, Dictionary>;
+
+/**
+ * The words of the kit's own components, under the prefix `kit.`, for an app to spread into its dictionaries
+ * (`{ ...kitTexts.en, ...appTexts }`): `coreTexts` and `repoTexts` together. An app that words a text differently puts
+ * its own after.
+ */
+export const kitTexts = /* @__PURE__ */ bothTexts();
+
+// A call marked pure, not an object with spreads: a bundler keeps a spread (it may run a getter), and with it both
+// parts in the page of an app that reads `coreTexts` alone.
+function bothTexts() {
+  return {
+    en: { ...coreTexts.en, ...repoTexts.en },
+    de: { ...coreTexts.de, ...repoTexts.de },
+  } as const satisfies Record<string, Dictionary>;
+}
 
 /** The key of a kit text. */
 export type KitKey = keyof (typeof kitTexts)['en'];

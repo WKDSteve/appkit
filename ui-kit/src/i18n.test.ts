@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, fill, formatNumber, hintOf, kitTexts, labelOf, lookup, pickLang, type AgoKey } from './i18n';
+import { ago, coreTexts, fill, formatNumber, hintOf, kitTexts, repoTexts, labelOf, lookup, pickLang, type AgoKey } from './i18n';
 
 describe('fill', () => {
   it('fills the holes it has values for and leaves the others', () => {
@@ -59,6 +59,20 @@ describe('formatNumber', () => {
   it('writes the number the way the language does, with two decimals at most', () => {
     expect(formatNumber('en', 1234.567)).toBe('1,234.57');
     expect(formatNumber('de', 1234.5)).toBe('1.234,5');
+  });
+});
+
+describe('coreTexts and repoTexts', () => {
+  it('are kitTexts in two parts: the storage tab alone in one, everything else in the other', () => {
+    for (const lang of ['en', 'de'] as const) {
+      const core = Object.keys(coreTexts[lang]);
+      const repo = Object.keys(repoTexts[lang]);
+      expect(repo.length).toBeGreaterThan(10);
+      expect(repo.every((key) => key.startsWith('kit.repo.'))).toBe(true);
+      expect(core.some((key) => key.startsWith('kit.repo.'))).toBe(false);
+      expect([...core, ...repo].sort()).toEqual(Object.keys(kitTexts[lang]).sort());
+      expect(kitTexts[lang]).toEqual({ ...coreTexts[lang], ...repoTexts[lang] });
+    }
   });
 });
 
