@@ -48,8 +48,10 @@ return {
   ci = {
     default = "full",
     -- Beside the runs of other sessions a build alone takes 10 to 18 min here, and the default of 60 min ended full and
-    -- quick runs without a verdict (2026-12-24).
-    commit_timeouts = { quick = "2h", full = "2h" },
+    -- quick runs without a verdict (2026-12-24). `full` has four: the longest time of each step on a loaded machine adds up
+    -- to 125 min without the two mobile steps, and a run ended at two hours while mobile-test still compiled. A step that
+    -- hangs ends at its own timeout below.
+    commit_timeouts = { quick = "2h", full = "4h" },
     profiles = {
       fast = {
         "fmt",
