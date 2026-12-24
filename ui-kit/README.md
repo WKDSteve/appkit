@@ -150,6 +150,14 @@ no submenu: it shows one flat (`flatItems`). `MenuItem` has a member more (`subm
 light and dark, with and without the Popover API: beside, on the left, the pointer's way, folded, and axe (needs
 Playwright and `@axe-core/playwright`, for instance `NODE_PATH` set to the `node_modules` of an app's ui).
 
+The items may change while their menu is open (`onopen` reads them again). An item keeps its button, the focus and its
+open submenu when others come or go around it. It is known again by its `id`, without one by its kind and label: give an
+`id` to an item whose text changes (`Show 3 tasks`) and to items of the same name. The heading of a section works the
+same way, and an item that moves to another section is another item. When the item with the focus goes, the focus goes to
+the item of its submenu or the title of its menu, never to a neighbour. The button stays the same, its place on the
+screen does not: a row that comes above pushes the others down under the pointer. Show a row from the start (an `info`
+that says it is loading) when its answer may come late. The context menu takes its entries once, when it opens.
+
 A hint is the text of the app, from its dictionary. Set it as `data-hint` (optionally `data-hint-title`, and
 `data-hint-delay` in milliseconds), or with the action, which sets exactly these:
 

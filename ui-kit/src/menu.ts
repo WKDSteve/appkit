@@ -13,10 +13,15 @@
  * click, Ctrl+click (Cmd+click) or Ctrl+Enter (Cmd+Enter) on it calls that instead of `onselect` (the menu bar only).
  * One that also has `href` (a place of the page, `route.ts`) is a link: the browser's own ways to open a link (its
  * context menu, Shift+click) open that address, and a plain click still calls `onselect` in the page.
+ *
+ * The items may change while their menu is open. An item is then known again by its `id`, without one by its kind and
+ * label (the first, the second … of the same name): one whose text changes, or that shares it with another, needs an
+ * `id` of its own among its neighbours to keep its button and the focus.
  */
 export type MenuItem =
   | {
       kind: 'action';
+      id?: string;
       label: string;
       onselect: () => void;
       onopennew?: () => void;
@@ -28,6 +33,7 @@ export type MenuItem =
     }
   | {
       kind: 'radio';
+      id?: string;
       label: string;
       checked: boolean;
       onselect: () => void;
@@ -38,9 +44,9 @@ export type MenuItem =
       keys?: string;
       hint?: string;
     }
-  | { kind: 'check'; label: string; checked: boolean; onselect: () => void; shortcut?: string; keys?: string; hint?: string }
-  | { kind: 'info'; label: string }
-  | { kind: 'section'; label: string }
+  | { kind: 'check'; id?: string; label: string; checked: boolean; onselect: () => void; shortcut?: string; keys?: string; hint?: string }
+  | { kind: 'info'; id?: string; label: string }
+  | { kind: 'section'; id?: string; label: string }
   | { kind: 'separator' }
   | SubmenuItem;
 
@@ -51,6 +57,7 @@ export type MenuItem =
  */
 export interface SubmenuItem {
   kind: 'submenu';
+  id?: string;
   label: string;
   items: MenuItem[];
   disabled?: boolean;
@@ -77,7 +84,7 @@ export function flatItems(items: readonly MenuItem[]): PlainItem[] {
   const add = (list: readonly MenuItem[]): void => {
     for (const it of list) {
       if (it.kind === 'submenu') {
-        out.push({ kind: 'section', label: it.label });
+        out.push({ kind: 'section', label: it.label, ...(it.id !== undefined && { id: it.id }) });
         add(it.items);
       } else out.push(it);
     }
@@ -193,7 +200,7 @@ export interface Menu {
 
 export type MenuBlock<T extends MenuItem = MenuItem> =
   | { kind: 'divider' }
-  | { kind: 'group'; heading: string | null; items: T[] };
+  | { kind: 'group'; id?: string; heading: string | null; items: T[] };
 
 /**
  * The items as blocks. A section starts a group with its heading and a divider before it; a separator is a divider
@@ -205,7 +212,8 @@ export function toBlocks<T extends MenuItem>(items: readonly T[]): MenuBlock<T>[
     if (item.kind === 'separator') {
       raw.push({ kind: 'divider' });
     } else if (item.kind === 'section') {
-      raw.push({ kind: 'divider' }, { kind: 'group', heading: item.label, items: [] });
+      const id = item.id !== undefined && { id: item.id };
+      raw.push({ kind: 'divider' }, { kind: 'group', ...id, heading: item.label, items: [] });
     } else {
       const last = raw.at(-1);
       if (last && last.kind === 'group') last.items.push(item);
@@ -219,6 +227,68 @@ export function toBlocks<T extends MenuItem>(items: readonly T[]): MenuBlock<T>[
     out.push(block);
   }
   while (out.at(-1)?.kind === 'divider') out.pop();
+  return out;
+}
+
+/** An item with the key it is drawn under. */
+export interface MenuRow {
+  kind: 'row';
+  key: string;
+  item: MenuItem;
+}
+
+/** What a list draws, from top to bottom: a line, a section with its rows, or a row that stands under no heading. */
+export type MenuEntry =
+  | { kind: 'divider'; key: string }
+  | { kind: 'group'; key: string; heading: string; rows: MenuRow[] }
+  | MenuRow;
+
+/**
+ * The items as `toBlocks` lays them out, each with a key that is its own in its list and stays the same while others
+ * come and go around it (`MenuItem`). A key of the place would hand the button of an item to its neighbour when a
+ * row comes above it while the menu is open, and a click on its way would choose the wrong one. Two items of the same
+ * name or id are counted, so no key is there twice.
+ */
+export function menuEntries(items: readonly MenuItem[]): MenuEntry[] {
+  const numbered = (): ((kind: string, id: string | undefined, label: string) => string) => {
+    const seen = new Map<string, number>();
+    return (kind, id, label) => {
+      const name = JSON.stringify(id !== undefined ? ['id', id] : [kind, label]);
+      const n = seen.get(name) ?? 0;
+      seen.set(name, n + 1);
+      return `${name}${n}`;
+    };
+  };
+  const rowsOf = (list: readonly MenuItem[], keyOf: ReturnType<typeof numbered>): MenuRow[] =>
+    list.map((item) => ({
+      kind: 'row',
+      key: item.kind === 'separator' ? keyOf(item.kind, undefined, '') : keyOf(item.kind, item.id, item.label),
+      item,
+    }));
+  const keyOf = numbered();
+  const out: MenuEntry[] = [];
+  let line = false;
+  for (const block of toBlocks(items)) {
+    if (block.kind === 'divider') {
+      line = true;
+      continue;
+    }
+    const entries: MenuEntry[] =
+      block.heading === null
+        ? rowsOf(block.items, keyOf)
+        : [
+            {
+              kind: 'group',
+              key: keyOf('section', block.id, block.heading),
+              heading: block.heading,
+              rows: rowsOf(block.items, numbered()),
+            },
+          ];
+    // A line belongs to what follows it; `toBlocks` leaves none without.
+    if (line && entries[0]) out.push({ kind: 'divider', key: `line${entries[0].key}` });
+    line = false;
+    out.push(...entries);
+  }
   return out;
 }
 

@@ -59,6 +59,7 @@ export {
   ariaShortcut,
   flatItems,
   letterOfCode,
+  menuEntries,
   menuForMnemonic,
   splitMnemonic,
   subItems,
@@ -68,7 +69,9 @@ export {
   typeAheadIndex,
   type Menu,
   type MenuBlock,
+  type MenuEntry,
   type MenuItem,
+  type MenuRow,
   type PlainItem,
   type SubmenuItem,
 } from './menu';

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ariaShortcut,
   letterOfCode,
+  menuEntries,
   menuForMnemonic,
   popupShift,
   canAnchorPopover,
@@ -53,6 +54,52 @@ describe('toBlocks', () => {
   });
   it('gives nothing for nothing', () => {
     expect(toBlocks([])).toEqual([]);
+  });
+});
+
+describe('menuEntries', () => {
+  const named = (id: string, label: string): MenuItem => ({ kind: 'action', id, label, onselect: () => {} });
+  const keys = (items: MenuItem[]): string[] =>
+    menuEntries(items).flatMap((e) => (e.kind === 'group' ? [e.key, ...e.rows.map((r) => `${e.key}/${r.key}`)] : [e.key]));
+
+  it('lays the items out as toBlocks does, a row without a heading on its own', () => {
+    const entries = menuEntries([act('New'), { kind: 'separator' }, act('Old'), { kind: 'section', label: 'Vault' }, act('Open')]);
+    expect(entries.map((e) => e.kind)).toEqual(['row', 'divider', 'row', 'divider', 'group']);
+    const last = entries.at(-1);
+    expect(last?.kind === 'group' && last.rows.map((r) => r.item)).toMatchObject([{ label: 'Open' }]);
+  });
+
+  it('keeps every key when others come above', () => {
+    const items: MenuItem[] = [act('New'), { kind: 'separator' }, act('Old'), { kind: 'section', label: 'Vault' }, act('Open')];
+    const more = keys([{ kind: 'info', label: 'n' }, act('Reload'), { kind: 'section', label: 'First' }, act('Open'), { kind: 'separator' }, ...items]);
+    expect(more).toEqual(expect.arrayContaining(keys(items)));
+  });
+
+  it('has no key twice, whatever the names', () => {
+    const items: MenuItem[] = [
+      act('A'),
+      act('A'),
+      named('A', 'A'),
+      named('A', 'B'),
+      act('A0'),
+      { kind: 'info', label: 'A' },
+      { kind: 'section', label: 'S' },
+      act('A'),
+      { kind: 'section', label: 'S' },
+      act('A'),
+      { kind: 'separator' },
+      act('A'),
+    ];
+    const all = keys(items);
+    expect(new Set(all).size).toBe(all.length);
+  });
+
+  it('an id stands for the text', () => {
+    const at = (label: string): MenuItem[] => [
+      { kind: 'section', id: 'vaults', label },
+      named('one', label),
+    ];
+    expect(keys(at('1 vault'))).toEqual(keys(at('2 vaults')));
   });
 });
 

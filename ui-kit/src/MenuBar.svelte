@@ -25,6 +25,7 @@
     flyoutPlace,
     inCorridor,
     letterOfCode,
+    menuEntries,
     menuForMnemonic,
     popupShift,
     splitMnemonic,
@@ -34,7 +35,6 @@
     SUBMENU_OPEN_MS,
     submenuCurrent,
     submenuUsable,
-    toBlocks,
     TYPE_AHEAD_MS,
     typeAheadIndex,
     type Menu,
@@ -75,7 +75,7 @@
   const stopId = $derived(stop !== null && menus.some((m) => m.id === stop) ? stop : (menus[0]?.id ?? null));
   let root: HTMLElement | undefined = $state();
 
-  // The open submenu, by the place of its item (`menu/block/index`), or null. One at a time, in the open menu only.
+  // The open submenu, by the keys that lead to its item (`menuEntries`), or null. One at a time, in the open menu only.
   let subOpen = $state<string | null>(null);
   const viewWidth = (): number =>
     typeof window === 'undefined' ? 1024 : document.documentElement.clientWidth || window.innerWidth;
@@ -120,6 +120,49 @@
     root
       ? [...root.querySelectorAll<HTMLElement>('[data-sub-for]')].find((el) => el.dataset.subFor === key)
       : undefined;
+
+  // The items can change while their menu is open (`onopen` reads them again). Each keeps its button (`menuEntries`),
+  // so the focus stays where it is; what remains is an entry that goes or moves in the page.
+  const SHAPE = ['id', 'kind', 'label', 'items', 'href', 'disabled', 'shortcut', 'keys'];
+  const openShape = $derived.by(() => {
+    const items = menus.find((m) => m.id === openId)?.items;
+    return items ? JSON.stringify([openId, items], SHAPE) : null;
+  });
+  // The menu whose items were drawn last, and the focus in it while they are drawn again.
+  let drawn: string | null = null;
+  let held: { el: HTMLElement; sub: string | undefined } | null = null;
+  // What has to be placed or measured again when the open list has other rows.
+  const placers = new Set<() => void>();
+
+  $effect.pre(() => {
+    void openShape;
+    const el = document.activeElement;
+    held =
+      openId !== null && openId === drawn && el instanceof HTMLElement && root?.contains(el) && el.matches('.mb-item')
+        ? { el, sub: el.closest<HTMLElement>('[role="menu"]')?.dataset.sub }
+        : null;
+    drawn = openId;
+  });
+  $effect(() => {
+    void openShape;
+    untrack(() => {
+      const was = held;
+      if (openId !== null) {
+        if (subOpen !== null && !subParent(subOpen)) closeSub(false);
+        for (const place of placers) place();
+        if (was && document.activeElement !== was.el) {
+          // Moved in the page, a button loses the focus and takes it back. One that is gone hands it to the entry of
+          // its submenu or the title of the menu, never to a neighbour: Enter would choose what nobody aimed at.
+          // An entry whose submenu has nothing left to choose is disabled and takes no focus.
+          const parent = was.sub === undefined ? undefined : subParent(was.sub);
+          if (was.el.isConnected) was.el.focus();
+          else if (parent && !parent.matches(':disabled')) parent.focus();
+          else triggers().find((t) => t.dataset.for === openId)?.focus();
+        }
+      }
+      held = null;
+    });
+  });
 
   function clearSubTimers(): void {
     clearTimeout(openTimer);
@@ -226,16 +269,15 @@
    * window changes size or something scrolls under it.
    */
   function flyout(list: HTMLElement, key: string): { destroy: () => void } {
-    if (canPopover) {
-      try {
-        list.showPopover();
-      } catch {
-        // stays a fixed box of the page
-      }
-    }
     const place = (): void => {
       const parent = subParent(key);
       if (!parent) return;
+      try {
+        // Again when its item moved in the page: that takes a popover out of the top layer.
+        if (canPopover && !list.matches(':popover-open')) list.showPopover();
+      } catch {
+        // stays a fixed box of the page
+      }
       list.style.left = '0px';
       list.style.top = '0px';
       // Where 0, 0 lands: a transformed ancestor (a menu moved into the window by `fit`) is the frame of a fixed box.
@@ -253,10 +295,12 @@
       reachWhenScrolling(list, -1);
     };
     place();
+    placers.add(place);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return {
       destroy: () => {
+        placers.delete(place);
         window.removeEventListener('resize', place);
         window.removeEventListener('scroll', place, true);
         try {
@@ -328,9 +372,11 @@
       popup.showPopover();
       const reach = (): void => reachWhenScrolling(popup, null);
       reach();
+      placers.add(reach);
       window.addEventListener('resize', reach);
       return {
         destroy: () => {
+          placers.delete(reach);
           window.removeEventListener('resize', reach);
           if (popup.matches(':popover-open')) popup.hidePopover();
         },
@@ -350,8 +396,14 @@
       reachWhenScrolling(popup, null);
     };
     place();
+    placers.add(place);
     window.addEventListener('resize', place);
-    return { destroy: () => window.removeEventListener('resize', place) };
+    return {
+      destroy: () => {
+        placers.delete(place);
+        window.removeEventListener('resize', place);
+      },
+    };
   }
 
   function close(focusTrigger: boolean): void {
@@ -456,7 +508,7 @@
 
   /**
    * The keys on an item of the menu `id`. `sub`: the key of the submenu the item is in (null in the menu itself);
-   * `key`: the item's own place, which names its submenu when it has one.
+   * `key`: the item's own key, which names its submenu when it has one.
    */
   function onItemKey(event: KeyboardEvent, id: string, item: MenuItem, sub: string | null, key: string): void {
     if (event.key === 'Enter' && apartKey(event) && pickApart(item)) {
@@ -573,108 +625,109 @@
 {/snippet}
 
 {#snippet blocks(items: readonly MenuItem[], id: string, prefix: string, sub: string | null)}
-  {#each toBlocks(items) as block, b (b)}
-    {#if block.kind === 'divider'}
+  {#each menuEntries(items) as entry, n (entry.key)}
+    {#if entry.kind === 'divider'}
       <hr />
-    {:else if block.heading !== null}
-      <div role="group" aria-labelledby="{uid}-{prefix}-{b}">
-        <p class="mb-section" id="{uid}-{prefix}-{b}" role="presentation">{block.heading}</p>
-        {@render rows(block.items, id, `${prefix}/${b}`, sub)}
+    {:else if entry.kind === 'group'}
+      <!-- One menu and one submenu are open at a time, so the place names the heading; a key may hold a space. -->
+      {@const heading = `${uid}-${sub === null ? 'menu' : 'sub'}-${n}`}
+      <div role="group" aria-labelledby={heading}>
+        <p class="mb-section" id={heading} role="presentation">{entry.heading}</p>
+        {#each entry.rows as r (r.key)}
+          {@render row(r.item, id, `${prefix}/${entry.key}/${r.key}`, sub)}
+        {/each}
       </div>
     {:else}
-      {@render rows(block.items, id, `${prefix}/${b}`, sub)}
+      {@render row(entry.item, id, `${prefix}/${entry.key}`, sub)}
     {/if}
   {/each}
 {/snippet}
 
-{#snippet rows(items: MenuItem[], id: string, prefix: string, sub: string | null)}
-  {#each items as item, i (i)}
-    {@const key = `${prefix}/${i}`}
-    {#if item.kind === 'info'}
-      <p class="mb-note" role="none">{item.label}</p>
-    {:else if item.kind === 'submenu'}
-      {@const usable = submenuUsable(item)}
-      {@const current = submenuCurrent(item)}
-      {@const expanded = subOpen === key}
-      <!-- The item and its list side by side under one node without a role, as in the ARIA menu pattern. -->
-      <div class="mb-sub" role="none">
-        <button
-          type="button"
-          class="mb-item mb-parent"
-          role="menuitem"
-          aria-haspopup="menu"
-          aria-expanded={expanded}
-          aria-label={current !== null ? fill(currentText, { label: item.label, current }) : undefined}
-          data-sub-for={key}
-          disabled={!usable}
-          tabindex="-1"
-          use:tooltip={expanded ? '' : (item.hint ?? '')}
-          onclick={(e: MouseEvent) => onParentClick(e, key)}
-          onfocus={() => onItemFocus(key, sub)}
-          onpointermove={(e: PointerEvent) => onItemPointer(e, item, key, sub)}
-          onpointerleave={() => onParentLeave(key)}
-          onkeydown={(e: KeyboardEvent) => onItemKey(e, id, item, sub, key)}
-        >
-          <span class="mb-mark" aria-hidden="true">{current !== null ? '●' : ''}</span>
-          <span class="mb-text">{item.label}</span>
-          <span class="mb-arrow" aria-hidden="true">{narrow && expanded ? '▾' : '▸'}</span>
-        </button>
-        {#if expanded && narrow}
-          <div class="mb-subpopup mb-fold" role="menu" tabindex="-1" aria-label={item.label} data-sub={key}>
-            {@render blocks(subItems(item), id, key, key)}
-          </div>
-        {:else if expanded}
-          <div
-            class="mb-subpopup mb-fly"
-            role="menu"
-            tabindex="-1"
-            aria-label={item.label}
-            data-sub={key}
-            popover={canPopover ? 'manual' : undefined}
-            use:flyout={key}
-            onpointerenter={() => {
-              clearTimeout(graceTimer);
-              graceTimer = undefined;
-            }}
-          >
-            {@render blocks(subItems(item), id, key, key)}
-          </div>
-        {/if}
-      </div>
-    {:else if item.kind !== 'separator' && item.kind !== 'section'}
-      {@const href = linkOf(item)}
-      <svelte:element
-        this={href !== null ? 'a' : 'button'}
-        type={href !== null ? undefined : 'button'}
-        href={href ?? undefined}
-        class="mb-item"
-        role={roleOf(item)}
-        aria-checked={item.kind === 'radio' || item.kind === 'check' ? item.checked : undefined}
-        aria-keyshortcuts={item.shortcut ? ariaShortcut(item.shortcut) : undefined}
-        disabled={href !== null ? undefined : (item.kind === 'action' || item.kind === 'radio') && item.disabled}
+{#snippet row(item: MenuItem, id: string, key: string, sub: string | null)}
+  {#if item.kind === 'info'}
+    <p class="mb-note" role="none">{item.label}</p>
+  {:else if item.kind === 'submenu'}
+    {@const usable = submenuUsable(item)}
+    {@const current = submenuCurrent(item)}
+    {@const expanded = subOpen === key}
+    <!-- The item and its list side by side under one node without a role, as in the ARIA menu pattern. -->
+    <div class="mb-sub" role="none">
+      <button
+        type="button"
+        class="mb-item mb-parent"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={expanded}
+        aria-label={current !== null ? fill(currentText, { label: item.label, current }) : undefined}
+        data-sub-for={key}
+        disabled={!usable}
         tabindex="-1"
-        use:tooltip={item.hint ?? ''}
-        onclick={(e: MouseEvent) => onItemClick(e, item)}
-        onmousedown={(e: MouseEvent) => {
-          // The middle button would start the browser's autoscroll on the page.
-          if (e.button === 1 && apart(item)) e.preventDefault();
-        }}
-        onauxclick={(e: MouseEvent) => {
-          if (e.button === 1 && pickApart(item)) e.preventDefault();
-        }}
+        use:tooltip={expanded ? '' : (item.hint ?? '')}
+        onclick={(e: MouseEvent) => onParentClick(e, key)}
         onfocus={() => onItemFocus(key, sub)}
         onpointermove={(e: PointerEvent) => onItemPointer(e, item, key, sub)}
+        onpointerleave={() => onParentLeave(key)}
         onkeydown={(e: KeyboardEvent) => onItemKey(e, id, item, sub, key)}
       >
-        <span class="mb-mark" aria-hidden="true"
-          >{item.kind === 'radio' ? (item.checked ? '●' : '') : item.kind === 'check' ? (item.checked ? '✓' : '') : ''}</span
-        >
+        <span class="mb-mark" aria-hidden="true">{current !== null ? '●' : ''}</span>
         <span class="mb-text">{item.label}</span>
-        {#if item.keys}<span class="mb-keys" translate="no" aria-hidden="true">{item.keys}</span>{/if}
-        {#if item.shortcut}<span class="mb-shortcut" translate="no">{item.shortcut}</span>{/if}
-      </svelte:element>
-    {/if}
-  {/each}
+        <span class="mb-arrow" aria-hidden="true">{narrow && expanded ? '▾' : '▸'}</span>
+      </button>
+      {#if expanded && narrow}
+        <div class="mb-subpopup mb-fold" role="menu" tabindex="-1" aria-label={item.label} data-sub={key}>
+          {@render blocks(subItems(item), id, key, key)}
+        </div>
+      {:else if expanded}
+        <div
+          class="mb-subpopup mb-fly"
+          role="menu"
+          tabindex="-1"
+          aria-label={item.label}
+          data-sub={key}
+          popover={canPopover ? 'manual' : undefined}
+          use:flyout={key}
+          onpointerenter={() => {
+            clearTimeout(graceTimer);
+            graceTimer = undefined;
+          }}
+        >
+          {@render blocks(subItems(item), id, key, key)}
+        </div>
+      {/if}
+    </div>
+  {:else if item.kind !== 'separator' && item.kind !== 'section'}
+    {@const href = linkOf(item)}
+    <svelte:element
+      this={href !== null ? 'a' : 'button'}
+      type={href !== null ? undefined : 'button'}
+      href={href ?? undefined}
+      class="mb-item"
+      role={roleOf(item)}
+      aria-checked={item.kind === 'radio' || item.kind === 'check' ? item.checked : undefined}
+      aria-keyshortcuts={item.shortcut ? ariaShortcut(item.shortcut) : undefined}
+      disabled={href !== null ? undefined : (item.kind === 'action' || item.kind === 'radio') && item.disabled}
+      tabindex="-1"
+      use:tooltip={item.hint ?? ''}
+      onclick={(e: MouseEvent) => onItemClick(e, item)}
+      onmousedown={(e: MouseEvent) => {
+        // The middle button would start the browser's autoscroll on the page.
+        if (e.button === 1 && apart(item)) e.preventDefault();
+      }}
+      onauxclick={(e: MouseEvent) => {
+        if (e.button === 1 && pickApart(item)) e.preventDefault();
+      }}
+      onfocus={() => onItemFocus(key, sub)}
+      onpointermove={(e: PointerEvent) => onItemPointer(e, item, key, sub)}
+      onkeydown={(e: KeyboardEvent) => onItemKey(e, id, item, sub, key)}
+    >
+      <span class="mb-mark" aria-hidden="true"
+        >{item.kind === 'radio' ? (item.checked ? '●' : '') : item.kind === 'check' ? (item.checked ? '✓' : '') : ''}</span
+      >
+      <span class="mb-text">{item.label}</span>
+      {#if item.keys}<span class="mb-keys" translate="no" aria-hidden="true">{item.keys}</span>{/if}
+      {#if item.shortcut}<span class="mb-shortcut" translate="no">{item.shortcut}</span>{/if}
+    </svelte:element>
+  {/if}
 {/snippet}
 
 <svelte:window onclick={onWindowClick} onkeydown={onWindowKey} onresize={() => (vw = viewWidth())} />
@@ -688,7 +741,8 @@
   bind:this={root}
   onfocusout={(e) => {
     const to = e.relatedTarget;
-    if (openId !== null && root && !(to instanceof Node && root.contains(to))) close(false);
+    // An entry that is taken out or moved while the list is drawn again is no way out of the menu.
+    if (held === null && openId !== null && root && !(to instanceof Node && root.contains(to))) close(false);
   }}
 >
   {#each menus as menu (menu.id)}

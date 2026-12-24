@@ -63,6 +63,19 @@ describe('ContextMenu', () => {
     expect(document.activeElement?.textContent).toContain('Open');
   });
 
+  it('shows what was offered when it opened: a provider that answers otherwise later moves no entry of an open menu', async () => {
+    const entries = [{ kind: 'action' as const, label: 'First', onselect: () => chosen('first') }];
+    off.push(registry.provide('tile', () => entries));
+    rightClick(document.getElementById('card')!);
+    await settle();
+    const before = names();
+    entries.unshift({ kind: 'action', label: 'Late', onselect: () => chosen('late') });
+    off.push(registry.provide('tile', () => [{ kind: 'action', label: 'Later', onselect: () => chosen('later') }]));
+    await settle();
+    expect(before).toContain('First');
+    expect(names()).toEqual(before);
+  });
+
   it('leaves the browser menu alone where nobody offers anything, and in a text field', async () => {
     expect(rightClick(document.getElementById('plain')!).defaultPrevented).toBe(false);
     expect(rightClick(document.getElementById('field')!).defaultPrevented).toBe(false);

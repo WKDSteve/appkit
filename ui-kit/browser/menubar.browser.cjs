@@ -259,6 +259,50 @@ async function longMenu(browser, base, scheme, popover) {
   console.log(`ok  ${what}`);
 }
 
+/**
+ * Other items come while the menu and its submenu are open: the submenu stays open beside its item and on top, the
+ * focus stays in it, and once its item is gone the focus goes to the title and the menu stays open.
+ */
+async function changes(browser, base, popover) {
+  const what = `items change${popover ? '' : ', no popover'}`;
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  if (!popover) {
+    await page.addInitScript(() => {
+      delete HTMLElement.prototype.showPopover;
+      delete HTMLElement.prototype.hidePopover;
+    });
+  }
+  await page.goto(base);
+  await toPlans(page);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeText(page), 'Lernpfade');
+  const before = await box(page, '[data-sub-for]');
+  for (const how of ['more', 'moved']) {
+    await page.evaluate((h) => window.changeView(h), how);
+    const p = await box(page, '[data-sub-for]');
+    const s = await box(page, '[data-sub]');
+    assert.ok(Math.abs(p.top - before.top) > 20, `${what}, ${how}: the item stands elsewhere`);
+    assert.ok(Math.abs(s.top - p.top) < 12, `${what}, ${how}: the submenu is level with its item (${s.top} / ${p.top})`);
+    assert.equal(await activeText(page), 'Lernpfade', `${what}, ${how}: the focus`);
+    const seen = await page.evaluate(() => {
+      const first = document.querySelector('[data-sub] .mb-item');
+      const r = first.getBoundingClientRect();
+      return document.elementFromPoint(r.left + 6, r.top + r.height / 2)?.closest('.mb-item') === first;
+    });
+    assert.ok(seen, `${what}, ${how}: the submenu is on top`);
+  }
+  await page.evaluate(() => window.changeView('less'));
+  assert.equal(await page.locator('[data-sub]').count(), 0, `${what}: the submenu goes with its item`);
+  assert.equal(await page.locator('[data-menu="view"]').count(), 1, `${what}: the menu stays open`);
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.for), 'view', `${what}: the focus on the title`);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeText(page), 'Heute');
+  await context.close();
+  console.log(`ok  ${what}`);
+}
+
 (async () => {
   const dir = await buildPage();
   const server = await serve(dir);
@@ -266,6 +310,7 @@ async function longMenu(browser, base, scheme, popover) {
   const browser = await chromium.launch();
   try {
     for (const popover of [true, false]) {
+      await changes(browser, base, popover);
       for (const scheme of ['light', 'dark']) {
         await round(browser, base, scheme, popover);
         await longMenu(browser, base, scheme, popover);

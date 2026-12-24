@@ -7,6 +7,7 @@ import '../../src/base.css';
 import './example.css';
 import { mount } from 'svelte';
 import MenuBar from '../../src/MenuBar.svelte';
+import { live } from './live.svelte';
 import type { Menu, MenuItem } from '../../src/menu';
 
 const picked: string[] = [];
@@ -78,7 +79,18 @@ const menus: Menu[] = [
   },
 ];
 
-mount(MenuBar, {
-  target: document.getElementById('bar')!,
-  props: { menus, label: 'Menü', labels: { submenuCurrent: '{label}, aktuell: {current}' } },
-});
+const props = live({ menus, label: 'Menü', labels: { submenuCurrent: '{label}, aktuell: {current}' } });
+// What an app does when an answer arrives: the menu View gets other items, open or not.
+(window as unknown as { changeView: (how: 'more' | 'moved' | 'less') => void }).changeView = (how) => {
+  const view = menus.find((m) => m.id === 'view')!.items;
+  const plans = view.filter((it) => it.kind === 'submenu');
+  const rest = view.filter((it) => it.kind !== 'submenu');
+  const items: Record<typeof how, MenuItem[]> = {
+    more: [{ kind: 'info', label: '2 Bereiche, 3 Aufgaben' }, action('Neu laden'), ...view],
+    // First in its section; an item that leaves its section is another one.
+    moved: [...rest.slice(0, 1), ...plans, ...rest.slice(1)],
+    less: rest,
+  };
+  props.menus = menus.map((m) => (m.id === 'view' ? { ...m, items: items[how] } : m));
+};
+mount(MenuBar, { target: document.getElementById('bar')!, props });
