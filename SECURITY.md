@@ -196,7 +196,7 @@ app's native shell (`appkit-mobile`, the key behind the biometrics) is the way. 
 confirmation key cannot trigger (`NoConfirmKey`) until it pairs again.
 
 Web Push (`GuardRules::with_push`, `appkit-hub/src/push.rs`): the VAPID key is made once in the settings folder
-(`push-key.json`, made readable by the person only); a file there that is not a key stops the start rather than make a new one. Only a device subscribes
+(`push-key.json`, readable by the person only; one an older version made is taken back at the next start); a file there that is not a key stops the start rather than make a new one. Only a device subscribes
 (`/api/push/*`, level `read`), and only with an endpoint the hub may post to: `https`, a public host name, port 443, no
 address, no `localhost` and no name of the local network or the tailnet, at most 1 KiB, so a device cannot point the
 hub at the PC or the local network. A notice holds the kind of event and at most the id of an entry of a class released

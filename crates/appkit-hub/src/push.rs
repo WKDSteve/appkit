@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use appkit_core::classes::DataClass;
-use appkit_core::fs::{replace_with, Rights};
+use appkit_core::fs::{replace_with, restrict_to_owner, Rights};
 use hkdf::Hkdf;
 use p256::ecdsa::signature::Signer as _;
 use p256::elliptic_curve::sec1::ToSec1Point as _;
@@ -365,6 +365,13 @@ impl Push {
         let key_path = dir.join("push-key.json");
         let key = match read_small(&key_path)? {
             Some(text) => {
+                // A key an older version made, with the rights of the folder. The hub runs without this too.
+                if let Err(e) = restrict_to_owner(&key_path) {
+                    eprintln!(
+                        "push: others may be able to read {}: {e}",
+                        key_path.display()
+                    );
+                }
                 let file: KeyFile = serde_json::from_str(&text)
                     .map_err(|_| std::io::Error::other("push-key.json cannot be read"))?;
                 let bytes = (file.schema == 1 && file.key.len() == 64)
@@ -565,6 +572,7 @@ pub const SEND_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use appkit_core::fs::is_owner_only;
     use appkit_scratch::Scratch;
 
     /// The receiving side of RFC 8291, as a phone does it: the test reads what the hub sent.
@@ -811,14 +819,15 @@ mod tests {
             seen: Mutex::new(Vec::new()),
             answer: 410,
         });
-        // The key is the person's only; a hub that starts again reads it.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let meta = std::fs::metadata(dir.join("push-key.json")).unwrap();
-            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
-        }
+        let key_path = dir.join("push-key.json");
+        assert!(is_owner_only(&key_path).unwrap());
+        // The key of an older version, with the rights of the folder: the next start takes them away.
+        let key = std::fs::read(&key_path).unwrap();
+        std::fs::remove_file(&key_path).unwrap();
+        std::fs::write(&key_path, &key).unwrap();
+        assert!(!is_owner_only(&key_path).unwrap());
         let again = Push::open(&dir, gone).unwrap();
+        assert!(is_owner_only(&key_path).unwrap());
         assert_eq!(again.public_key(), push.public_key());
         assert_eq!(again.notify("ci_red", None, false).await.dropped, 1);
         assert!(again.kinds_of("d1").is_empty());

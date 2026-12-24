@@ -118,6 +118,49 @@ pub fn replace_with(
     rename_over(&temp, path).map_err(|e| failed(Step::Rename, path, e))
 }
 
+/// May only the person read or write `path`, as [`Rights::Owner`] makes it? (Unix: nothing for the group and others.)
+///
+/// # Errors
+///
+/// The rights cannot be read.
+pub fn is_owner_only(path: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        crate::acl::is_user_only(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let meta = fs::metadata(path)?;
+        #[cfg(unix)]
+        let open = {
+            use std::os::unix::fs::PermissionsExt as _;
+            meta.permissions().mode() & 0o077 != 0
+        };
+        #[cfg(not(unix))]
+        let open = meta.is_file();
+        Ok(!open)
+    }
+}
+
+/// Take a file that others may read, one an older version made, for the person alone: its content goes into a new file
+/// with [`Rights::Owner`] in its place, so a program that has the old one open cannot change the new one. Whether
+/// there was something to do. The file of a link is changed, the link stays.
+///
+/// What was read before stays read: a key that others really had needs to be made anew.
+///
+/// # Errors
+///
+/// The file cannot be read or replaced; it is as it was.
+pub fn restrict_to_owner(path: &Path) -> io::Result<bool> {
+    if is_owner_only(path)? {
+        return Ok(false);
+    }
+    let file = fs::canonicalize(path)?;
+    let bytes = fs::read(&file)?;
+    replace_with(&file, bytes, Rights::Owner)?;
+    Ok(true)
+}
+
 /// Is `name` the name of a file [`replace`] writes beside another one? For a folder that must become empty: a program
 /// that was cut off may have left one.
 #[must_use]
@@ -448,6 +491,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_others_may_read_is_taken_for_the_person_alone_once() {
+        let dir = Scratch::new("fs-restrict");
+        let path = dir.join("key.json");
+        fs::write(&path, "key").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert!(!is_owner_only(&path).unwrap());
+        assert!(restrict_to_owner(&path).unwrap());
+        assert!(is_owner_only(&path).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"key");
+        assert_eq!(names(&dir), ["key.json"]);
+        assert!(!restrict_to_owner(&path).unwrap());
+        assert!(restrict_to_owner(&dir.join("no")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_file_others_may_read_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = Scratch::new("fs-restrict-link");
+        let (path, link) = (dir.join("key.json"), dir.join("link.json"));
+        fs::write(&path, "key").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(restrict_to_owner(&link).unwrap());
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(is_owner_only(&path).unwrap());
+    }
+
     /// The rights are there while the file is still empty.
     #[cfg(unix)]
     #[test]
@@ -478,13 +554,13 @@ mod tests {
         let dir = Scratch::new("fs-owner");
         let path = dir.join("key.json");
         let (temp, file) = open_beside(&path, Rights::Owner, &AtomicU64::new(0)).unwrap();
-        assert_eq!(crate::acl::tests::rights_of(&temp), (true, 1, true));
+        assert!(is_owner_only(&temp).unwrap());
         assert_eq!(file.metadata().unwrap().len(), 0);
         drop(file);
         fs::remove_file(temp).unwrap();
         fs::write(&path, "old").unwrap();
         replace_with(&path, "new", Rights::Owner).unwrap();
-        assert_eq!(crate::acl::tests::rights_of(&path), (true, 1, true));
+        assert!(is_owner_only(&path).unwrap());
         assert_eq!(fs::read(&path).unwrap(), b"new");
     }
 }

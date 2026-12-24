@@ -370,10 +370,7 @@ mod tests {
         let d = dir("acl");
         write_secret(&d, "abc").unwrap();
         // Protected (nothing inherited), one entry, and that one gives the current user full control.
-        assert_eq!(
-            crate::acl::tests::rights_of(&secret_path(&d)),
-            (true, 1, true)
-        );
+        assert!(crate::acl::is_user_only(&secret_path(&d)).unwrap());
     }
 
     /// A program that opened the old file before (the folder's inherited rights may let it) keeps its handle when the

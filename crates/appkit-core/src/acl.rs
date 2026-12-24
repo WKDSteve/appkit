@@ -16,13 +16,15 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, LocalFree, ERROR_SUCCESS, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
-    SetEntriesInAclW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, SET_ACCESS, TRUSTEE_IS_SID,
-    TRUSTEE_IS_USER, TRUSTEE_W,
+    GetNamedSecurityInfoW, SetEntriesInAclW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, SET_ACCESS,
+    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, InitializeSecurityDescriptor, SetSecurityDescriptorControl,
-    SetSecurityDescriptorDacl, TokenUser, ACL, NO_INHERITANCE, PSECURITY_DESCRIPTOR,
-    SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+    EqualSid, GetAce, GetSecurityDescriptorControl, GetTokenInformation,
+    InitializeSecurityDescriptor, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
+    TokenUser, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, NO_INHERITANCE,
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SE_DACL_PROTECTED, TOKEN_QUERY,
+    TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, CREATE_NEW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_NORMAL,
@@ -125,6 +127,8 @@ fn user_only_access(user: &TokenUserBuf) -> EXPLICIT_ACCESS_W {
 
 /// `SECURITY_DESCRIPTOR_REVISION` (winnt.h); its feature module of `windows-sys` is not one this crate pulls in.
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+/// `ACCESS_ALLOWED_ACE_TYPE` (winnt.h), for the same reason.
+const ACCESS_ALLOWED: u8 = 0;
 
 /// Create `path` as a NEW file that is the current user's alone from its first moment ([`open_user_only`]), and write
 /// `content` into it. A failed write removes the new file.
@@ -194,57 +198,82 @@ pub fn open_user_only(path: &Path) -> io::Result<std::fs::File> {
     Ok(unsafe { std::fs::File::from_raw_handle(handle) })
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
-    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
-    use windows_sys::Win32::Security::{
-        EqualSid, GetAce, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE, PSECURITY_DESCRIPTOR,
-        SE_DACL_PROTECTED,
-    };
+/// The list of rights of a file, as far as this module asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RightsOf {
+    /// It takes nothing from the folder.
+    pub protected: bool,
+    pub entries: u32,
+    /// The first entry gives the current user full control.
+    pub first_is_user: bool,
+}
 
-    /// What the list of rights of `path` says: whether it is protected (inherits nothing), how many entries it has,
-    /// and whether the first allows the current user full control.
-    pub(crate) fn rights_of(path: &Path) -> (bool, u32, bool) {
-        let name = wide(path);
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        // SAFETY: the out pointers are ours; `sd` is freed below.
-        let got = unsafe {
-            GetNamedSecurityInfoW(
-                name.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut dacl,
-                std::ptr::null_mut(),
-                &mut sd,
-            )
-        };
-        assert_eq!(got, ERROR_SUCCESS);
-        let mut control = 0u16;
-        let mut revision = 0u32;
-        // SAFETY: `sd` is the descriptor GetNamedSecurityInfoW gave.
-        unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
-        // SAFETY: `dacl` points into `sd`, which lives until LocalFree.
-        let count = u32::from(unsafe { (*dacl).AceCount });
-        let user = TokenUserBuf::of_this_process().unwrap();
-        let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
-        // SAFETY: index 0 of a list with `count` entries, read only when there is one.
-        let first_is_user = count > 0
-            && unsafe { GetAce(dacl, 0, &mut ace) } != 0
-            && unsafe {
-                let allowed = &*ace.cast::<ACCESS_ALLOWED_ACE>();
-                allowed.Mask == FILE_ALL_ACCESS
-                    && EqualSid(
-                        std::ptr::addr_of!(allowed.SidStart).cast_mut().cast(),
-                        user.sid(),
-                    ) != 0
-            };
-        // SAFETY: `sd` came from GetNamedSecurityInfoW and is freed once.
-        unsafe { LocalFree(sd) };
-        (control & SE_DACL_PROTECTED != 0, count, first_is_user)
+/// Read the list of rights of `path`. A file without a list (a file system that has none: anybody may do anything)
+/// has no entries.
+///
+/// # Errors
+///
+/// What the system said.
+pub fn rights_of(path: &Path) -> io::Result<RightsOf> {
+    let user = TokenUserBuf::of_this_process()?;
+    let name = wide(path);
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    // SAFETY: `name` ends with a NUL; the out pointers are ours; `sd` is freed below.
+    let got = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if got != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(got as i32));
     }
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    // SAFETY: `sd` is the descriptor GetNamedSecurityInfoW gave. A failure leaves `control` 0: not protected.
+    unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
+    // SAFETY: `dacl` is null or points into `sd`, which lives until LocalFree.
+    let entries = unsafe { dacl.as_ref() }.map_or(0, |list| u32::from(list.AceCount));
+    let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: index 0 of a list with entries. The type in the header is looked at before the rest is read as an entry
+    // that allows.
+    let first_is_user = entries > 0
+        && unsafe { GetAce(dacl, 0, &mut ace) } != 0
+        && unsafe { (*ace.cast::<ACE_HEADER>()).AceType } == ACCESS_ALLOWED
+        && unsafe {
+            let allowed = &*ace.cast::<ACCESS_ALLOWED_ACE>();
+            allowed.Mask == FILE_ALL_ACCESS
+                && EqualSid(
+                    std::ptr::addr_of!(allowed.SidStart).cast_mut().cast(),
+                    user.sid(),
+                ) != 0
+        };
+    // SAFETY: `sd` came from GetNamedSecurityInfoW and is freed once.
+    unsafe { LocalFree(sd) };
+    Ok(RightsOf {
+        protected: control & SE_DACL_PROTECTED != 0,
+        entries,
+        first_is_user,
+    })
+}
+
+/// Is `path` the current user's alone, as [`open_user_only`] makes it?
+///
+/// # Errors
+///
+/// What the system said.
+pub fn is_user_only(path: &Path) -> io::Result<bool> {
+    Ok(rights_of(path)?
+        == RightsOf {
+            protected: true,
+            entries: 1,
+            first_is_user: true,
+        })
 }
