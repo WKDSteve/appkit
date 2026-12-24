@@ -20,6 +20,8 @@ net = ["dep:reqwest"]
 software-signer = []
 
 [dependencies]
+# `fs::replace`: the pairing and the kept answers are written in one step.
+appkit-core = { path = "../appkit-core" }
 # Pure Rust ECDSA P-256 (RustCrypto): the software signer and the check of a public key's form. The same version the hub
 # verifies with.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
@@ -36,7 +38,6 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", default-features = false, features = ["time", "sync"] }
 
 [dev-dependencies]
-appkit-core = { path = "../appkit-core" }
 appkit-hub = { path = "../appkit-hub" }
 appkit-scratch = { path = "../appkit-scratch" }
 appkit-testkit = { path = "../appkit-testkit" }

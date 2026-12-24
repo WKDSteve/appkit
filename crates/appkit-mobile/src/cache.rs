@@ -134,9 +134,8 @@ impl Cache {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, &self.path)
+        appkit_core::fs::replace(&self.path, bytes)?;
+        Ok(())
     }
 
     /// Forget everything (the phone is unpaired, or the hub said the device is gone): the file is removed and that it
@@ -147,6 +146,7 @@ impl Cache {
     /// It could not be removed, or is still there.
     pub fn forget(&self) -> std::io::Result<()> {
         lock(&self.entries).clear();
+        // The second name is the one an older version wrote to first.
         for path in [self.path.clone(), self.path.with_extension("tmp")] {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -157,7 +157,7 @@ impl Cache {
                 return Err(std::io::Error::other("the cache is still there"));
             }
         }
-        Ok(())
+        appkit_core::fs::remove_temps(&self.path)
     }
 }
 
@@ -194,8 +194,12 @@ mod tests {
         let later = Cache::open(dir.join("cache.json"), limits, 1102);
         assert_eq!(later.get("/b"), None, "too old");
         assert_eq!(later.get("/c"), Some(entry(1002, "cccc")));
+        // Writes cut off half way, by this version and by an older one, hold answers too.
+        for part in ["cache.json.12.3.tmp", "cache.tmp"] {
+            std::fs::write(dir.join(part), "half").unwrap();
+        }
         later.forget().unwrap();
-        assert!(!dir.join("cache.json").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

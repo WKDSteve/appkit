@@ -92,7 +92,7 @@ fn plain_host(name: &str) -> bool {
 
 /// Is `name` a tailnet name as the hub's guard takes it: a plain host name, with an optional `:<port>` (plain digits,
 /// no leading zero, 1 to 65535, not 443) for Serve on another HTTPS port. The same rule as
-/// `appkit_core::authn::tailnet_name_ok` (this crate stays without the core for the phone; a test holds both equal).
+/// `appkit_core::authn::tailnet_name_ok` (a copy from before this crate took the core; a test holds both equal).
 fn tailnet_name(name: &str) -> bool {
     match name.split_once(':') {
         None => plain_host(name),

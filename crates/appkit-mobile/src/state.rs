@@ -104,9 +104,8 @@ impl StateFile {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &self.path)
+        appkit_core::fs::replace(&self.path, text)?;
+        Ok(())
     }
 
     /// Forget the pairing: the file (and a half written one beside it) is removed, and that it is gone is checked.
@@ -115,6 +114,7 @@ impl StateFile {
     ///
     /// It could not be removed, or is still there.
     pub fn forget(&self) -> std::io::Result<()> {
+        // The second name is the one an older version wrote to first.
         for path in [self.path.clone(), self.path.with_extension("tmp")] {
             match std::fs::remove_file(&path) {
                 Ok(()) => {}
@@ -125,7 +125,7 @@ impl StateFile {
                 return Err(std::io::Error::other("the pairing is still there"));
             }
         }
-        Ok(())
+        appkit_core::fs::remove_temps(&self.path)
     }
 }
 
@@ -151,8 +151,12 @@ mod tests {
         assert_eq!(file.load().unwrap(), None);
         file.save(&paired()).unwrap();
         assert_eq!(file.load().unwrap(), Some(paired()));
+        // Writes cut off half way, by this version and by an older one, hold the pairing too.
+        for part in ["pairing.json.12.3.tmp", "pairing.tmp"] {
+            std::fs::write(dir.join(part), "half").unwrap();
+        }
         file.forget().unwrap();
-        assert!(!file.path().exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         assert_eq!(file.load().unwrap(), None);
     }
 
