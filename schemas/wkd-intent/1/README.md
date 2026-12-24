@@ -85,6 +85,9 @@ written:
 6. Lengths: `finding.title` 120, `finding.excerpt` 4096, `finding.repro` 1000, `finding.where.file` and `target.id` 300,
    `source.app` 64. Control characters other than tab and line break are refused in every field.
 7. A `finding.run.url` that does not start with `https://github.com/`.
+8. A line break in `finding.title`, `finding.where.file`, `finding.repro` or `finding.run.url`: these stand in a line of
+   their own in the target, a second line would be a heading or a checkbox there. `refused/` holds one document per
+   field that every target refuses.
 
 The form of the target then applies the limits of its own door on what the person submits (tasks: title 300, summary
 1000). `target.id` is looked up, never opened as a path.
