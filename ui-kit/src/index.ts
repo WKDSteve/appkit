@@ -154,6 +154,25 @@ export {
   type RepoSource,
   type RepoToken,
 } from './repo';
+export {
+  CHANNELS,
+  commitUrl,
+  pinMatch,
+  releaseOf,
+  releaseUrl,
+  shortCommit,
+  versionsGroups,
+  versionsLabels,
+  versionsText,
+  type Versions,
+  type VersionsApp,
+  type VersionsEngine,
+  type VersionsGroup,
+  type VersionsLabels,
+  type VersionsPart,
+  type VersionsRow,
+  type VersionsVariant,
+} from './versions';
 export { DIFF_CONTEXT, diffLines, foldSame, splitLines, type DiffLine, type DiffRow } from './linediff';
 export {
   backoffSeconds,
