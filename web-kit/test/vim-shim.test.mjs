@@ -131,6 +131,16 @@ test('data written as Lua is still read, in an empty environment and under a bud
   assert.match(await run('} PWNED = true return {'), /^syntax: /);
 });
 
+test('vim.mpack fails inside the pcall of the caller, so an engine that keeps an index does without it', async () => {
+  const r = JSON.parse(
+    await runLua(`local read, why = pcall(vim.mpack.decode, "")
+      return vim.json.encode({ read = read, why = why, written = (pcall(vim.mpack.encode, { a = 1 })) })`),
+  );
+  assert.equal(r.read, false);
+  assert.match(r.why, /vim\.mpack\.decode is not available/);
+  assert.equal(r.written, false);
+});
+
 test('a module that is not in the bundle is not found, and the message names no path', async () => {
   const text = await runLua('return tostring(select(2, pcall(require, "no.such")))');
   assert.match(text, /module 'no\.such' not found/);

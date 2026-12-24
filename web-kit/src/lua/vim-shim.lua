@@ -377,6 +377,11 @@ function vim.inspect(...)
   return require("vim.inspect")(...)
 end
 
+-- An engine keeps an index or parsed files in this form, only to read less the next time; a page has no place for them.
+-- The calls fail as a damaged file does in Neovim, so `pcall(vim.mpack.decode, bytes)` is "no index". Without the table
+-- the engine would stop at the name itself, before its `pcall` runs.
+vim.mpack = missing("mpack")
+
 -- ── JSON (Neovim's rules, see the head of this file) ───────────────────────────
 
 local json = {}
