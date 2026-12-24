@@ -1,10 +1,11 @@
 //! What the phone keeps about its pairing: the way and address of the hub, the app, the device id and the hub's id.
 //! Nothing secret (the key is the platform's, the session lives in memory), but read back as untrusted:
 //! a file of another version, a broken one or one larger than allowed counts as no pairing, and is removed. Written
-//! atomically (a file beside it, then renamed). Forgetting removes it and checks that it is gone.
+//! atomically (a file beside it, then renamed), for the person alone: it says which PC the phone may reach. Forgetting removes it and checks that it is gone.
 
 use std::path::{Path, PathBuf};
 
+use appkit_core::fs::{replace_with, Rights};
 use serde::{Deserialize, Serialize};
 
 use crate::way::HubAddress;
@@ -104,7 +105,7 @@ impl StateFile {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        appkit_core::fs::replace(&self.path, text)?;
+        replace_with(&self.path, text, Rights::Owner)?;
         Ok(())
     }
 
@@ -150,6 +151,7 @@ mod tests {
         let file = StateFile::new(dir.join("pairing.json"));
         assert_eq!(file.load().unwrap(), None);
         file.save(&paired()).unwrap();
+        assert!(appkit_core::fs::is_owner_only(file.path()).unwrap());
         assert_eq!(file.load().unwrap(), Some(paired()));
         // Writes cut off half way, by this version and by an older one, hold the pairing too.
         for part in ["pairing.json.12.3.tmp", "pairing.tmp"] {

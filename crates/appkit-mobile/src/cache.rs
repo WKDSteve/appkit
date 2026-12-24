@@ -3,13 +3,14 @@
 //! It holds exactly the answers the hub gave this device for routes of the app, so only data the hub released for
 //! devices (the hub cuts, the cache never has to). Each entry is the whole answer of one route and query, as
 //! the hub sent it: a part is never made into a whole. Entries older than the limit are dropped when read; the file is
-//! versioned, bounded and written atomically; forgetting removes it and checks that it is gone. The app's data folder is excluded from backups.
+//! versioned, bounded and written atomically, for the person alone; forgetting removes it and checks that it is gone. The app's data folder is excluded from backups.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use appkit_core::fs::{replace_with, Rights};
 use serde::{Deserialize, Serialize};
 
 const SCHEMA: u32 = 1;
@@ -134,7 +135,7 @@ impl Cache {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        appkit_core::fs::replace(&self.path, bytes)?;
+        replace_with(&self.path, bytes, Rights::Owner)?;
         Ok(())
     }
 
@@ -187,6 +188,7 @@ mod tests {
         c.put("/b", entry(1001, "bbbb")).unwrap();
         c.put("/c", entry(1002, "cccc")).unwrap();
         assert_eq!(c.get("/a"), None, "the oldest went");
+        assert!(appkit_core::fs::is_owner_only(&dir.join("cache.json")).unwrap());
         c.put("/huge", entry(1003, &"x".repeat(11))).unwrap();
         assert_eq!(c.get("/huge"), None);
         let again = Cache::open(dir.join("cache.json"), limits, 1050);
