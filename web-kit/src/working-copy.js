@@ -5,6 +5,9 @@
 // Layout in the root the app gives (`navigator.storage.getDirectory()` or a folder of it):
 //   files/<path>     the files as the app reads and writes them
 //   theirs/<path>    for a conflict: the version of the repository, beside the phone's own
+//   base/<path>      the version read of a file the phone changed, kept when the copy first writes over or removes it
+//                    (only those: the copy does not double in size). Trusted only when its blob id is the one in
+//                    meta.json; without it `base()` fetches the blob from GitHub.
 //   meta.json        what the copy is of, the commit it was read at, the blob id of every file at that commit, the
 //                    conflicts; written last, through a writable that takes effect on close, so a pull or a load cut
 //                    short leaves the copy as it was before, plus files that `status` names as changed
@@ -32,7 +35,7 @@ export const MAX_FILES = 50_000;
 
 /** What went wrong with the copy, in words the page can act on. */
 export class WorkingCopyError extends Error {
-  /** @param {'empty'|'full'|'conflicts'|'not-kept'|'no-repository'|'nothing'|'damaged'} kind */
+  /** @param {'empty'|'full'|'conflicts'|'not-kept'|'no-repository'|'nothing'|'damaged'|'not-stored'} kind */
   constructor(kind, message) {
     super(message);
     this.name = 'WorkingCopyError';
@@ -136,6 +139,43 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
     await writeBytes(root, [dir, ...path.split('/')], bytes);
   }
 
+  /** The stored bytes at `segments` when they are the blob `sha`, else `null`. */
+  async function storedBlob(segments, sha) {
+    let bytes;
+    try {
+      bytes = await readBytes(root, segments);
+    } catch (err) {
+      if (err?.name === 'TypeMismatchError') return null; // a folder was a file since, or the other way round
+      throw err;
+    }
+    return bytes !== null && (await digest(bytes)) === sha ? bytes : null;
+  }
+
+  /** Keep the version read. Best effort: without it `base()` fetches it again. */
+  async function storeBase(path, bytes) {
+    try {
+      await writeBytes(root, ['base', ...path.split('/')], bytes);
+    } catch {
+      // A full storage or a name that is a folder by now: the change of the person is what counts.
+    }
+  }
+
+  async function dropBase(path) {
+    try {
+      await removePath(root, ['base', ...path.split('/')]);
+    } catch {
+      // A leftover is never taken for another version: its blob id is checked.
+    }
+  }
+
+  /** Before the file changes for the first time: keep the version read. */
+  async function keepBase(m, path) {
+    const sha = m.source.kind === 'github' ? m.base[path] : undefined;
+    if (sha === undefined) return;
+    const now = await storedBlob(['files', ...path.split('/')], sha);
+    if (now !== null) await storeBase(path, now);
+  }
+
   async function fetchContents(gh, repo, files) {
     const blobs = await gh.blobs(repo, files.map((f) => f.sha));
     const out = new Map();
@@ -229,8 +269,9 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
     write: (path, content) =>
       serial(async () => {
         if (!kept(path)) throw new WorkingCopyError('not-kept', 'this path may not be written on the phone');
-        await requireMeta();
+        const m = await requireMeta();
         const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content));
+        await keepBase(m, path);
         try {
           await writeFile('files', path, bytes);
         } catch (err) {
@@ -242,8 +283,32 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
     remove: (path) =>
       serial(async () => {
         if (!kept(path)) throw new WorkingCopyError('not-kept', 'this path may not be written on the phone');
-        await requireMeta();
+        await keepBase(await requireMeta(), path);
         await removePath(root, ['files', ...path.split('/')]);
+      }),
+
+    /**
+     * The version of a file as it was read from the repository (the commit the copy stands on), for a comparison:
+     * what the copy kept, else fetched with `gh` and then kept. `null`: the repository has no such file. Without a kept
+     * version and without `gh` it is `not-stored`.
+     */
+    base: (path, gh = null) =>
+      serial(async () => {
+        if (!kept(path)) throw new WorkingCopyError('not-kept', 'this path is not on the phone');
+        const m = await requireRepo();
+        const sha = m.base[path];
+        if (sha === undefined) return null;
+        const segments = path.split('/');
+        // Kept at the first change; the repository's side of a conflict; or the file itself, not changed.
+        for (const dir of ['base', 'theirs', 'files']) {
+          const bytes = await storedBlob([dir, ...segments], sha);
+          if (bytes !== null) return bytes;
+        }
+        if (!gh) throw new WorkingCopyError('not-stored', 'the version read is not on this phone');
+        const bytes = await gh.blobBytes(m.source.repo, sha);
+        if ((await digest(bytes)) !== sha) throw new WorkingCopyError('damaged', 'GitHub sent other bytes than the version read');
+        await storeBase(path, bytes);
+        return bytes;
       }),
 
     /** Every path of the copy, sorted. */
@@ -298,6 +363,7 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
         const taken = [];
         try {
           for (const [path, theirs] of remote) {
+            await dropBase(path);
             const changedHere = local.has(path);
             const mine = changedHere ? local.get(path) : (base[path] ?? null);
             if (!changedHere || mine === theirs) {
@@ -347,6 +413,9 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
           }
         } else if (choice !== 'mine') {
           throw new TypeError('choose mine or theirs');
+        } else if (conflict.theirs !== null) {
+          const bytes = await storedBlob(['theirs', ...path.split('/')], conflict.theirs);
+          if (bytes !== null) await storeBase(path, bytes);
         }
         await removePath(root, ['theirs', ...path.split('/')]);
         const conflicts = dict(m.conflicts);
@@ -377,6 +446,7 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
           else base[c.path] = c.sha;
         }
         await saveMeta({ ...m, head: oid, base });
+        for (const c of list) await dropBase(c.path);
         return oid;
       }),
 
@@ -457,7 +527,7 @@ async function removePath(root, segments) {
 }
 
 async function clearAll(root) {
-  for (const name of ['files', 'theirs', META_FILE]) {
+  for (const name of ['files', 'theirs', 'base', META_FILE]) {
     try {
       await root.removeEntry(name, { recursive: true });
     } catch (err) {

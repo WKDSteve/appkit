@@ -423,3 +423,75 @@ test('a conflict a later pull settles leaves no version of the repository behind
   const tasks = await (await (await theirs.getDirectoryHandle('work')).getDirectoryHandle('ROADMAP')).getDirectoryHandle('tasks');
   assert.ok(!tasks.entries.has('a.md'), 'theirs/ of the settled conflict is gone');
 });
+
+async function copyWithCount(files) {
+  const root = memDir();
+  const repo = fakeRepo(files);
+  const copy = workingCopy({ root, keep: () => true });
+  await copy.loadFromGitHub(repo.gh, 'me/vault', 'main');
+  let fetched = 0;
+  const fetchRaw = repo.gh.blobBytes;
+  repo.gh.blobBytes = async (...args) => {
+    fetched += 1;
+    return fetchRaw(...args);
+  };
+  return { root, repo, copy, fetched: () => fetched };
+}
+
+test('the version read of a changed or deleted file is kept: no network needed, and only for what changed', async () => {
+  const { root, copy, fetched } = await copyWithCount({ 'a.md': 'one', 'dir/b.md': 'two', 'c.md': 'three' });
+  await copy.write('a.md', 'mine');
+  await copy.write('a.md', 'mine again');
+  await copy.remove('dir/b.md');
+  await copy.write('new.md', 'x');
+  assert.equal(text(await copy.base('a.md')), 'one');
+  assert.equal(text(await copy.base('dir/b.md')), 'two');
+  assert.equal(await copy.base('new.md'), null);
+  assert.equal(text(await copy.base('c.md')), 'three'); // unchanged: the file itself
+  assert.deepEqual([...root.entries.get('base').entries.keys()].sort(), ['a.md', 'dir']);
+  assert.equal(fetched(), 0);
+});
+
+test('a version not kept is fetched once and then kept; without a client, or with other bytes, it is said', async () => {
+  const { root, repo, copy, fetched } = await copyWithCount({ 'a.md': 'one' });
+  // Changed beside the copy (not through write): nothing was kept.
+  root.entries.get('files').entries.get('a.md').bytes = enc.encode('other');
+  await assert.rejects(copy.base('a.md'), { name: 'WorkingCopyError', kind: 'not-stored' });
+  const offline = { blobBytes: async () => Promise.reject(new GitHubError('unreachable', 'no network')) };
+  await assert.rejects(copy.base('a.md', offline), { kind: 'unreachable' });
+  await assert.rejects(copy.base('a.md', { blobBytes: async () => enc.encode('wrong') }), { kind: 'damaged' });
+  assert.equal(text(await copy.base('a.md', repo.gh)), 'one');
+  assert.equal(text(await copy.base('a.md')), 'one');
+  assert.equal(fetched(), 1);
+  await assert.rejects(copy.base('../x'), { kind: 'not-kept' });
+});
+
+test('the version read follows a pull, a settled conflict and a commit', async () => {
+  const { root, repo, copy, fetched } = await copyWithCount({ 'a.md': 'one', 'b.md': 'two' });
+  await copy.write('a.md', 'mine');
+  await copy.write('b.md', 'mine b');
+  repo.push({ 'a.md': 'theirs' });
+  await copy.pull(repo.gh);
+  assert.equal(text(await copy.base('a.md')), 'theirs'); // the repository's side of the conflict
+  assert.equal(text(await copy.base('b.md')), 'two');
+  await copy.resolve('a.md', 'mine');
+  assert.equal(text(await copy.base('a.md')), 'theirs');
+  assert.equal(fetched(), 0);
+  repo.gh.commit = async () => 'f'.repeat(40);
+  await copy.commit(repo.gh, { headline: 'h' });
+  assert.equal(text(await copy.base('a.md')), 'mine');
+  assert.equal(root.entries.get('base').entries.size, 0);
+  await copy.forget();
+  assert.equal(root.entries.has('base'), false);
+});
+
+test('a full storage for the kept version does not stop the write of the person', async () => {
+  const { root, copy } = await copyWithCount({ 'a.md': 'one' });
+  const getDirectory = root.getDirectoryHandle.bind(root);
+  root.getDirectoryHandle = async (n, opts) => {
+    if (n === 'base' && opts?.create) throw new DOMException('full', 'QuotaExceededError');
+    return getDirectory(n, opts);
+  };
+  await copy.write('a.md', 'mine');
+  assert.equal(text(await copy.read('a.md')), 'mine');
+});
