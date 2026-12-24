@@ -126,17 +126,34 @@ fn user_only_access(user: &TokenUserBuf) -> EXPLICIT_ACCESS_W {
 /// `SECURITY_DESCRIPTOR_REVISION` (winnt.h); its feature module of `windows-sys` is not one this crate pulls in.
 const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 
-/// Create `path` as a NEW file that is the current user's alone from its first moment, and write `content` into it.
-///
-/// Never an old file: a program that opened it before (the folder's inherited rights may let it) keeps its handle when
-/// the rights change afterwards and would read what is written through it. `CREATE_NEW` fails when a file of that
-/// name is there; nobody may share the file while it is written. A failed write removes the new file.
+/// Create `path` as a NEW file that is the current user's alone from its first moment ([`open_user_only`]), and write
+/// `content` into it. A failed write removes the new file.
 ///
 /// # Errors
 ///
 /// What the system said (a file of that name exists: `AlreadyExists`).
 pub fn create_user_only(path: &Path, content: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
+
+    let mut file = open_user_only(path)?;
+    let written = file.write_all(content);
+    drop(file);
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
+/// Create `path` as a NEW, empty file that is the current user's alone from its first moment, open to be written.
+///
+/// Never an old file: a program that opened it before (the folder's inherited rights may let it) keeps its handle when
+/// the rights change afterwards and would read what is written through it. `CREATE_NEW` fails when a file of that
+/// name is there; nobody may share the file while it is open.
+///
+/// # Errors
+///
+/// What the system said (a file of that name exists: `AlreadyExists`).
+pub fn open_user_only(path: &Path) -> io::Result<std::fs::File> {
     use std::os::windows::io::FromRawHandle as _;
 
     let acl = UserOnlyAcl::new()?;
@@ -174,13 +191,7 @@ pub fn create_user_only(path: &Path, content: &[u8]) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: a valid handle CreateFileW just gave us; the File owns and closes it.
-    let mut file = unsafe { std::fs::File::from_raw_handle(handle) };
-    let written = file.write_all(content);
-    drop(file);
-    if written.is_err() {
-        let _ = std::fs::remove_file(path);
-    }
-    written
+    Ok(unsafe { std::fs::File::from_raw_handle(handle) })
 }
 
 #[cfg(test)]

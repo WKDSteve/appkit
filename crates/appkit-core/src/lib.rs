@@ -16,6 +16,7 @@ pub mod classes;
 pub mod code_ref;
 pub mod console;
 pub mod family;
+pub mod fs;
 #[cfg(windows)]
 pub mod handles;
 pub mod identity;

@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use appkit_core::fs::{replace, Step};
 use appkit_core::identity::AppIdentity;
 use serde::de::{DeserializeOwned, Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -449,8 +450,8 @@ pub fn update_file<A: AppSettings>(
     })
 }
 
-/// Write `config.json` into `dir` in one step (a temporary file, then a
-/// rename): a crash leaves the old file or the new one.
+/// Write `config.json` into `dir` in one step ([`appkit_core::fs::replace`]): a crash leaves the old file or the new
+/// one.
 ///
 /// # Errors
 ///
@@ -459,12 +460,9 @@ pub fn save_file<A: AppSettings>(dir: &Path, cfg: &FileConfig<A>) -> Result<(), 
     cfg.validate()?;
     let text = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make the config folder: {e}"))?;
-    let tmp = temp_beside(dir, "config.json");
-    std::fs::write(&tmp, format!("{text}\n"))
-        .map_err(|e| format!("cannot write the settings: {e}"))?;
-    std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace the settings: {e}")
+    replace(&dir.join("config.json"), format!("{text}\n")).map_err(|e| match e.step {
+        Step::Rename => format!("cannot replace the settings: {}", e.source),
+        _ => format!("cannot write the settings: {}", e.source),
     })
 }
 
@@ -735,6 +733,29 @@ mod tests {
             .filter(|n| n != "config.json")
             .collect();
         assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    #[test]
+    fn a_save_says_what_failed_and_takes_away_what_a_crash_left() {
+        let dir = Scratch::new("hub-save-step");
+        let cfg = with_vaults(&[("native", abs())], Some("native"));
+        let left = dir.join("config.json.1.2.tmp");
+        std::fs::write(&left, "half").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+            .unwrap();
+        save_file(&dir, &cfg).unwrap();
+        assert!(!left.exists());
+
+        // A folder in the place of the file cannot be replaced.
+        std::fs::remove_file(dir.join("config.json")).unwrap();
+        std::fs::create_dir(dir.join("config.json")).unwrap();
+        let why = save_file(&dir, &cfg).unwrap_err();
+        assert!(why.starts_with("cannot replace the settings: "), "{why}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
