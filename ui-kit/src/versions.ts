@@ -146,8 +146,10 @@ export interface VersionsLabels {
   date: string;
   channel: string;
   release: string;
-  /** In place of a release for a build that came from none. */
+  /** In place of a release for a build that came from none and knows no commit: built on a developer's machine. */
   localBuild: string;
+  /** In place of a release for a build of a known commit that belongs to none (the run of a CI, a page built for a site). */
+  noRelease: string;
   builtWith: string;
   engines: string;
   running: string;
@@ -182,6 +184,7 @@ export function versionsLabels(t: (key: string) => string): VersionsLabels {
     channel: k('channel'),
     release: k('release'),
     localBuild: k('local_build'),
+    noRelease: k('no_release'),
     builtWith: k('built_with'),
     engines: k('engines'),
     running: k('running'),
@@ -252,7 +255,7 @@ export function versionsGroups(v: Versions, l: VersionsLabels): VersionsGroup[] 
       ...(word(v.app.buildNumber) ? [row('build', l.buildNumber, word(v.app.buildNumber), { code: true })] : []),
       row('date', l.date, dayOf(v.app.date)),
       ...(release && v.app.channel && release === v.app.channel ? [row('channel', l.channel, release, { code: true })] : []),
-      release ? row('release', l.release, release, { code: true, href: releaseUrl(v.app) }) : row('release', l.release, l.localBuild),
+      release ? row('release', l.release, release, { code: true, href: releaseUrl(v.app) }) : row('release', l.release, isCommit(v.app.commit) ? l.noRelease : l.localBuild),
     ],
   };
 
