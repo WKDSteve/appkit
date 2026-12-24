@@ -376,6 +376,79 @@ test('taking back a changed file leaves it alone when an editor saved it after o
   assert.equal(disk.read('A/ROADMAP/tasks/c.md'), 'task c');
 });
 
+/** Make operation `op` on `path` fail, after `meanwhile` was done to the disk by somebody else. */
+function failAt(disk, op, path, meanwhile = () => {}) {
+  let done = false;
+  disk.failOn = (o, p) => {
+    if (done || o !== op || p !== path) return false;
+    done = true;
+    meanwhile();
+    return true;
+  };
+}
+
+const NEW = 'A/ROADMAP/tasks/new.md';
+const [A, B, C] = ['a', 'b', 'c'].map((name) => `A/ROADMAP/tasks/${name}.md`);
+
+test('taking back a new file leaves it alone when somebody saved it since, also when they emptied it', async () => {
+  for (const text of ['edited by hand', '']) {
+    const { disk, baseline } = await opened();
+    failAt(disk, 'create', A, () => disk.write(NEW, text));
+    const result = await writeBack({ root: disk.root, baseline, changes: changes({ added: [NEW], modified: [A] }), files: filesOf({ [NEW]: 'mine', [A]: 'x' }) });
+    assert.deepEqual([result.status, result.undone, result.leftover], ['failed', false, [NEW]], JSON.stringify(result));
+    assert.deepEqual(disk.files(), { ...VAULT, [NEW]: text });
+  }
+});
+
+test('a new file somebody removed since needs no taking back', async () => {
+  const { disk, baseline } = await opened();
+  failAt(disk, 'create', A, () => disk.remove(NEW));
+  const result = await writeBack({ root: disk.root, baseline, changes: changes({ added: [NEW], modified: [A] }), files: filesOf({ [NEW]: 'mine', [A]: 'x' }) });
+  assert.deepEqual([result.status, result.undone], ['failed', true], JSON.stringify(result));
+  assert.deepEqual(disk.files(), VAULT);
+});
+
+test('a new file whose write fails is removed, unless somebody wrote into it', async () => {
+  for (const op of ['create', 'write', 'close']) {
+    const { disk, baseline } = await opened();
+    const run = () => writeBack({ root: disk.root, baseline, changes: changes({ added: [NEW] }), files: filesOf({ [NEW]: 'mine' }) });
+    failAt(disk, op, NEW);
+    const result = await run();
+    assert.deepEqual([result.status, result.undone], ['failed', true], JSON.stringify(result));
+    assert.deepEqual(disk.files(), VAULT);
+    failAt(disk, op, NEW, () => disk.write(NEW, 'theirs'));
+    assert.deepEqual((await run()).leftover, [NEW]);
+    assert.deepEqual(disk.files(), { ...VAULT, [NEW]: 'theirs' });
+  }
+});
+
+test('taking back a move loses neither an edit under the new name nor a file made under the old one', async () => {
+  const { [A]: old, ...rest } = VAULT;
+  for (const [place, expected] of [
+    [NEW, { ...rest, [NEW]: 'theirs' }],
+    [A, { ...rest, [NEW]: old, [A]: 'theirs' }],
+  ]) {
+    const { disk, baseline } = await opened();
+    failAt(disk, 'create', B, () => disk.write(place, 'theirs'));
+    const result = await writeBack({ root: disk.root, baseline, changes: changes({ added: [NEW], modified: [B], removed: [A] }), files: filesOf({ [NEW]: old, [B]: 'x' }) });
+    assert.deepEqual([result.status, result.undone, result.leftover], ['failed', false, [NEW]], JSON.stringify(result));
+    assert.deepEqual(disk.files(), expected);
+  }
+});
+
+test('taking back a removal does not write over a file made there since', async () => {
+  const { disk, baseline } = await opened();
+  failAt(disk, 'remove', C, () => disk.write(B, 'theirs'));
+  const result = await writeBack({ root: disk.root, baseline, changes: changes({ removed: [B, C] }), files: new Map() });
+  assert.deepEqual([result.status, result.undone, result.leftover], ['failed', false, [B]], JSON.stringify(result));
+  assert.deepEqual(disk.files(), { ...VAULT, [B]: 'theirs' });
+  // the very file that was there is no loss, and no leftover
+  const again = await opened();
+  failAt(again.disk, 'remove', C, () => again.disk.write(B, VAULT[B]));
+  const same = await writeBack({ root: again.disk.root, baseline: again.baseline, changes: changes({ removed: [B, C] }), files: new Map() });
+  assert.deepEqual([same.status, same.undone], ['failed', true], JSON.stringify(same));
+});
+
 test('the read-back after the write finds a file that does not hold what was written and does not claim success', async () => {
   const { disk, baseline } = await opened();
   let written = false;
@@ -765,4 +838,14 @@ test('a moved stub is moved back when a later step fails, and a stub changed on 
   assert.equal(disk.snapshot(), snapshot);
   disk.write(PIC, 'another PNG');
   assert.deepEqual((await writeBack(change)).conflicts, [{ path: PIC, reason: 'changed' }]);
+});
+
+test('a moved stub does not go back over a file made at its old place since', async () => {
+  const { disk, baseline, vault } = await opened({ [PIC]: 'PNG-bytes', 'A/a.md': 'a' });
+  const to = 'A/y/assets/pic.png';
+  failAt(disk, 'create', 'A/a.md', () => disk.write(PIC, 'theirs'));
+  const files = new Map([[to, vault.files.get(PIC)], ['A/a.md', enc('x')]]);
+  const result = await writeBack({ root: disk.root, baseline, changes: changes({ added: [to], modified: ['A/a.md'], removed: [PIC] }), files });
+  assert.deepEqual([result.status, result.undone, result.leftover], ['failed', false, [to]], JSON.stringify(result));
+  assert.deepEqual(disk.files(), { [PIC]: 'theirs', [to]: 'PNG-bytes', 'A/a.md': 'a' });
 });

@@ -17,8 +17,9 @@
 //      that nothing is there; a change found by one of these looks is a CONFLICT too, found late. A file the VM holds as
 //      a stub (`stubOf`: its name, not its bytes) is moved or removed on disk, never written: a stub the browser cannot
 //      move stops the write. Any other failure in the middle undoes what was done (files written are removed or given
-//      their old bytes back, unless an editor saved them since; removed files are written again); what cannot be undone
-//      is told.
+//      their old bytes back, moved and removed files are put back). The way back overwrites and removes nothing of
+//      somebody else either: a file saved since, or made since where an old one goes, stays as it is; what is not
+//      undone is told.
 //   3. Read back. Every file written is read once more, its bytes compared with what was meant to be written, and its
 //      time taken as the new state. Only then the baseline moves on.
 //
@@ -316,11 +317,13 @@ async function run(input) {
   const digests = new Map();
   for (const path of [...added, ...modified]) digests.set(path, await hash(files.get(path)));
 
+  const empty = await hash(new Uint8Array(0));
+
   const steps = [];
   const madeDirs = [];
   const wrote = new Map(); // path -> digest of the bytes written
   const gone = [];
-  const moved = new Set (); // removed files that were moved to their new name
+  const moved = new Set(); // removed files that were moved to their new name
 
   /** The folder a new file goes into; folders made on the way are remembered, to be taken back. */
   async function parentFor(path) {
@@ -370,6 +373,21 @@ async function run(input) {
   async function digestAt(path) {
     const handle = await fileAt(root, path);
     return handle ? hash((await readBytes(handle)).bytes) : null;
+  }
+
+  /** On the way back: remove a file this run made, if it still holds what this run put there (one of `known`). */
+  async function removeOwn(parent, name, path, known) {
+    const now = await digestAt(path);
+    if (now === null) return; // somebody removed it already
+    if (!known.includes(now)) throw new Error('changed meanwhile');
+    await parent.removeEntry(name);
+  }
+
+  /** On the way back: nothing may lie where an old file goes. True when the old file itself is there again. */
+  async function isBack(path) {
+    const now = await digestAt(path);
+    if (now !== null && now !== baseline.get(path).digest) throw new Error('made anew meanwhile');
+    return now !== null;
   }
 
   async function undoAll(cause, at) {
@@ -427,6 +445,8 @@ async function run(input) {
             async undo() {
               if (oldBytes === undefined) {
                 // a stub: the real file is moved back, as it was moved (its bytes are not in the page)
+                // An edit of it moves along; only a file somebody made at its old place would be lost.
+                if (await fileAt(root, from)) throw new Error('made anew meanwhile');
                 const back = await fileAt(root, path);
                 const segments = from.split('/');
                 const home = await dirAt(root, segments.slice(0, -1), true);
@@ -434,8 +454,12 @@ async function run(input) {
                 await back.move(home, segments[segments.length - 1]);
                 return;
               }
-              await writeFile(await createAt(root, from), oldBytes);
-              await parent.removeEntry(name);
+              // Both places are looked at before either is touched: a file edited under its new name stays there.
+              const ours = digests.get(path);
+              const now = await digestAt(path);
+              if (now !== null && now !== ours) throw new Error('changed meanwhile');
+              if (!(await isBack(from))) await writeFile(await createAt(root, from), oldBytes);
+              await removeOwn(parent, name, path, [ours]);
             },
           });
           wrote.set(path, digests.get(path));
@@ -446,13 +470,14 @@ async function run(input) {
       if (stubs.has(path)) throw new Error(`the file ${stubs.get(path)} could not be moved (this browser cannot move files)`);
       await stillAbsent(parent, name, path);
       const handle = await parent.getFileHandle(name, { create: true });
+      // Until the write is through the file is the empty one made here; afterwards an empty one is somebody's edit.
+      const known = [digests.get(path), empty];
       steps.push({
         path,
-        async undo() {
-          await parent.removeEntry(name);
-        },
+        undo: () => removeOwn(parent, name, path, known),
       });
       await writeFile(handle, files.get(path));
+      known.pop();
       wrote.set(path, digests.get(path));
     }
     for (const path of modified) {
@@ -490,10 +515,10 @@ async function run(input) {
       steps.push({
         path,
         async undo() {
-          // A removed file the page holds as a stub is not given back: the page never held its bytes (the removals come last, after every
-          // write, so that only a removal after it can fail).
+          // A removed file the page holds as a stub is not given back: the page never held its bytes (the removals come
+          // last, after every write, so that only a removal after it can fail).
           if (oldBytes === undefined) throw new Error('a file whose content the page does not hold cannot be given back');
-          await writeFile(await createAt(root, path), oldBytes);
+          if (!(await isBack(path))) await writeFile(await createAt(root, path), oldBytes);
         },
       });
     }
