@@ -46,6 +46,8 @@
     "./pointerDrag": "./src/pointerDrag.ts",
     "./queue": "./src/queue.ts",
     "./repo": "./src/repo.ts",
+    "./versions": "./src/versions.ts",
+    "./VersionsPanel.svelte": "./src/VersionsPanel.svelte",
     "./session": "./src/session.svelte.ts",
     "./unsaved": "./src/unsaved.ts",
     "./signout": "./src/signout.ts",
