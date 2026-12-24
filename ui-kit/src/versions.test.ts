@@ -119,6 +119,9 @@ describe('the groups', () => {
     expect(rowOf(local, 'app', 'release')).toMatchObject({ value: 'local build, from no release', href: null, code: false });
     expect(rowOf(local, 'app', 'channel')).toBeUndefined();
     expect(rowOf(local, 'app', 'commit')).toMatchObject({ value: 'unknown', href: null, code: false });
+    // A build of a known commit that belongs to no release (a CI run) is not called local.
+    const ci = versions({ app: { ...versions().app, channel: null, tag: null } });
+    expect(rowOf(ci, 'app', 'release')).toMatchObject({ value: 'from no release', href: null, code: false });
     // A version release has a tag and no channel row.
     const tagged = versions({ app: { ...versions().app, channel: 'tag', tag: 'v1.2.3' } });
     expect(rowOf(tagged, 'app', 'release')?.value).toBe('v1.2.3');
