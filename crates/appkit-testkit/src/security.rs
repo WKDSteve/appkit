@@ -717,6 +717,11 @@ pub async fn the_installable_page_has_its_own_policy_and_nothing_more(
             Some("'self' blob:"),
             "a page that records plays back its own recording, nothing else"
         );
+    } else {
+        assert!(
+            !page_csp.contains_key("media-src"),
+            "a page that does not record plays nothing: {page_csp:?}"
+        );
     }
     assert_eq!(
         page_csp.get("manifest-src").map(String::as_str),
@@ -732,19 +737,20 @@ pub async fn the_installable_page_has_its_own_policy_and_nothing_more(
     );
     // Everything else is the desktop page's, word for word.
     for (name, value) in &desk_csp {
-        if name != "trusted-types" {
+        if name != "trusted-types" && name != "media-src" {
             assert_eq!(page_csp.get(name), Some(value), "{name} differs");
         }
     }
     assert_eq!(
-        page_csp.len(),
-        desk_csp.len() + if records { 3 } else { 2 },
+        without_media(&page_csp),
+        without_media(&desk_csp) + 2,
         "only manifest-src and worker-src (and media-src on a page that records) are added: {page_csp:?}"
     );
     assert!(!desk_csp.contains_key("manifest-src") && !desk_csp.contains_key("worker-src"));
-    assert!(
-        !desk_csp.contains_key("media-src"),
-        "the desktop page plays nothing"
+    assert_eq!(
+        desk_csp.get("media-src").map(String::as_str),
+        page_media(s),
+        "what the desktop page plays"
     );
     assert_eq!(
         desk_csp.get("trusted-types").map(String::as_str),
@@ -1699,6 +1705,7 @@ macro_rules! security_matrix {
         the_routes_that_take_a_few_bytes_take_only_a_few_bytes,
         what_is_not_ours_is_not_found_whatever_is_asked,
         the_page_captures_as_the_subject_says,
+        the_page_plays_as_the_subject_says,
         );
     };
     (@each $subject:expr; $($name:ident),* $(,)?) => {
@@ -1962,7 +1969,13 @@ pub async fn the_installable_page_may_record_and_nothing_else(s: &dyn Subject, p
             }
         }
         if let Some(csp) = r.header("content-security-policy") {
-            assert!(!directives(csp).contains_key("media-src"), "{path}: {csp}");
+            // (The desktop page of an app with `with_page_playback` plays its own blobs by that switch.)
+            let want = if path == "/" { page_media(s) } else { None };
+            assert_eq!(
+                directives(csp).get("media-src").map(String::as_str),
+                want,
+                "{path}: {csp}"
+            );
         }
     }
 }
@@ -1988,6 +2001,41 @@ fn page_permissions(s: &dyn Subject) -> String {
     }
 }
 
+/// What the page of the app at `/` plays by what the subject says (`Subject::page_may_play`): its own blobs or nothing.
+fn page_media(s: &dyn Subject) -> Option<&'static str> {
+    s.page_may_play().then_some("blob:")
+}
+
+/// How many directives a policy has beside `media-src`.
+fn without_media(csp: &std::collections::HashMap<String, String>) -> usize {
+    csp.keys().filter(|name| *name != "media-src").count()
+}
+
+/// The page plays exactly what the subject says (`Subject::page_may_play`, `GuardRules::with_page_playback`): its own
+/// blobs, never an address of the hub or of another host, or nothing at all. An answer that is no page plays nothing
+/// either way. Part of `security_matrix!`, so an app that sets the switch by mistake is red.
+pub async fn the_page_plays_as_the_subject_says(s: &dyn Subject) {
+    let h = Harness::new(s).await;
+    for path in ["/", "/index.html"] {
+        let r = get(&h, path, &[]).await;
+        assert_eq!(r.status, 200, "{path}: {r:?}");
+        let csp = directives(r.header("content-security-policy").unwrap());
+        assert_eq!(
+            csp.get("media-src").map(String::as_str),
+            page_media(s),
+            "what the page at {path} plays: {csp:?}"
+        );
+        assert_eq!(csp.get("default-src").map(String::as_str), Some("'none'"));
+    }
+    let mut others = vec![h.route("hello"), "/etc/passwd".to_owned()];
+    others.extend(s.data_routes().iter().map(|n| h.route(n)));
+    for path in others {
+        let r = get(&h, &path, &[]).await;
+        let csp = directives(r.header("content-security-policy").unwrap());
+        assert!(!csp.contains_key("media-src"), "{path}: {csp:?}");
+    }
+}
+
 /// The page captures exactly as the subject says (`Subject::page_may_capture`): `the_page_may_capture` with that
 /// value. Part of `security_matrix!`, so an app that sets `GuardRules::with_page_capture` by mistake is red.
 pub async fn the_page_captures_as_the_subject_says(s: &dyn Subject) {
@@ -1999,7 +2047,7 @@ pub async fn the_page_captures_as_the_subject_says(s: &dyn Subject) {
 /// page with everything off; without, the permissions are `PERMISSIONS_OFF` byte for byte. That holds for the
 /// loopback host and, when the subject names one (`Subject::tailnet_name`), for the shell through the tailnet as well:
 /// a phone in the tailnet gets the same ceiling, and its browser asks the person on that device. Either way the
-/// policy of the page names no `media-src`, an answer of `hello`, of a route of data and of a path that is not ours
+/// policy of the page names the `media-src` of `Subject::page_may_play` only, an answer of `hello`, of a route of data and of a path that is not ours
 /// carries no permissions at all, and an installable page below `installable` (if the app has one) keeps the camera
 /// off.
 pub async fn the_page_may_capture(s: &dyn Subject, allowed: bool, installable: Option<&str>) {
@@ -2028,8 +2076,9 @@ pub async fn the_page_may_capture(s: &dyn Subject, allowed: bool, installable: O
     let page = get(&h, "/", &[]).await;
     assert_eq!(page.status, 200, "{page:?}");
     let csp = directives(page.header("content-security-policy").unwrap());
-    assert!(
-        !csp.contains_key("media-src"),
+    assert_eq!(
+        csp.get("media-src").map(String::as_str),
+        page_media(s),
         "capturing shows a stream, it plays no address: {csp:?}"
     );
     assert_eq!(csp.get("default-src").map(String::as_str), Some("'none'"));

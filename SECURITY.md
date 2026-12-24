@@ -87,6 +87,13 @@ tailnet name). A device that reaches the shell through the tailnet still needs a
 route of data. The matrix asks the page through the tailnet name too when the subject names one
 (`Subject::tailnet_name`; `DemoDevices::capturing()` and `a_page_that_was_let_capture_may_capture_through_the_tailnet_too`).
 
+A page plays no video and no sound: without a `media-src` in its policy, `default-src 'none'` holds. An app may let its
+own page (never the installable one) play what the page read itself: `GuardRules::with_page_playback()`. Its policy then
+adds `media-src blob:` and nothing else. An address of the hub stays no source: a `<video src>` sends no session, and a
+key in the address would be written into logs and histories. So the page reads the file with its session, like an image,
+and hands the bytes to the player. The matrix holds each app to what its subject says (`Subject::page_may_play`, default
+`false`; `the_page_plays_as_the_subject_says`).
+
 The installable page is opened by other apps too: a share target, a link in a mail, a launcher. The browser then sends
 `Sec-Fetch-Site: cross-site`, which step 3 refuses everywhere else. Below the installable prefix, and only for the page
 itself (`GET`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), that is let through: the page is static and

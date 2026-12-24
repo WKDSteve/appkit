@@ -136,6 +136,9 @@ pub struct DemoInstallableRecording;
 /// (`GuardRules::with_page_capture`).
 pub struct DemoCapturing;
 
+/// The same as `DemoInstallable`, whose desktop page may play its own blobs (`GuardRules::with_page_playback`).
+pub struct DemoPlaying;
+
 /// The prefix and the worker policy `DemoInstallable` names.
 pub const INSTALLABLE_PREFIX: &str = "/m";
 pub const INSTALLABLE_WORKER_POLICY: &str = "demo-worker";
@@ -460,6 +463,30 @@ impl Subject for DemoCapturing {
     }
 
     fn page_may_capture(&self) -> bool {
+        true
+    }
+}
+
+impl Subject for DemoPlaying {
+    fn identity(&self) -> &'static AppIdentity {
+        &IDENTITY
+    }
+
+    fn start(&self, cfg: StartConfig) -> BoxFuture<'_, std::io::Result<RunningServer>> {
+        start_with_pages(
+            cfg,
+            rules()
+                .with_installable_page(INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY)
+                .with_page_playback(),
+            Arc::new(TwoPages),
+        )
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        vec!["items", "item", "ops"]
+    }
+
+    fn page_may_play(&self) -> bool {
         true
     }
 }

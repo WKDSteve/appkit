@@ -134,6 +134,46 @@ async fn a_page_that_was_not_let_capture_does_not() {
     .await;
 }
 
+mod demo_playing {
+    appkit_testkit::security_matrix!(appkit_testkit::subjects::DemoPlaying);
+}
+
+#[tokio::test]
+async fn a_page_that_was_let_play_leaves_the_installable_page_as_it_was() {
+    appkit_testkit::security::the_installable_page_has_its_own_policy_and_nothing_more(
+        &appkit_testkit::subjects::DemoPlaying,
+        appkit_testkit::subjects::INSTALLABLE_PREFIX,
+        appkit_testkit::subjects::INSTALLABLE_WORKER_POLICY,
+    )
+    .await;
+}
+
+/// An app that sets `GuardRules::with_page_playback` (it is `DemoPlaying`) but does not say so.
+struct PlayingUnsaid;
+
+impl appkit_testkit::subject::Subject for PlayingUnsaid {
+    fn identity(&self) -> &'static appkit_core::identity::AppIdentity {
+        appkit_testkit::subject::Subject::identity(&appkit_testkit::subjects::DemoPlaying)
+    }
+
+    fn start(
+        &self,
+        cfg: appkit_testkit::subject::StartConfig,
+    ) -> appkit_hub::BoxFuture<'_, std::io::Result<appkit_hub::RunningServer>> {
+        appkit_testkit::subject::Subject::start(&appkit_testkit::subjects::DemoPlaying, cfg)
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        appkit_testkit::subject::Subject::data_routes(&appkit_testkit::subjects::DemoPlaying)
+    }
+}
+
+#[tokio::test]
+#[should_panic(expected = "what the page at / plays")]
+async fn the_matrix_is_red_for_an_app_that_plays_without_saying_so() {
+    appkit_testkit::security::the_page_plays_as_the_subject_says(&PlayingUnsaid).await;
+}
+
 /// An app that sets `GuardRules::with_page_capture` (it is `DemoCapturing`) but does not say so: the subject keeps the
 /// default of `Subject::page_may_capture`.
 struct CapturingUnsaid;

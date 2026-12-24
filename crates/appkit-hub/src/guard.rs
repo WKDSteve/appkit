@@ -67,6 +67,8 @@ pub struct GuardRules {
     push: Option<std::sync::Arc<crate::push::Push>>,
     /// The page of the app may use the camera and the microphone (`with_page_capture`).
     page_capture: bool,
+    /// The page of the app may play a video or a sound from its own blobs (`with_page_playback`).
+    page_playback: bool,
 }
 
 /// The routes of device keys (`with_devices`): pair with a code and a public key, ask a challenge, open a session.
@@ -236,6 +238,7 @@ impl GuardRules {
             device_default: Level::Create,
             push: None,
             page_capture: false,
+            page_playback: false,
         }
     }
 
@@ -450,6 +453,23 @@ impl GuardRules {
     pub fn with_page_capture(mut self) -> Self {
         self.page_capture = true;
         self
+    }
+
+    /// Let the page of the app (`/`, not the installable one) play a video or a sound from a `blob:` it made itself:
+    /// the policy of that page adds `media-src blob:`, and nothing else changes. A file of the app is played by
+    /// reading it with the session and handing the bytes to the player; an address of the hub is no source, since a
+    /// `<video src>` sends no session and a key in an address would be written into logs. An app that does not call
+    /// this plays nothing.
+    #[must_use]
+    pub fn with_page_playback(mut self) -> Self {
+        self.page_playback = true;
+        self
+    }
+
+    /// May the page at `path` play its own blobs: the app asked for it (`with_page_playback`) and the path is not on
+    /// the installable page?
+    fn plays(&self, path: &str) -> bool {
+        self.page_playback && !self.is_installable(path)
     }
 
     /// May the answer for `path` allow the camera and the microphone: the app asked for it (`with_page_capture`)
@@ -691,6 +711,7 @@ pub async fn guard<R: Runtime>(
     let class = classify(req.uri().path(), &st.guard_rules);
     let page = st.guard_rules.installable_for(req.uri().path()).cloned();
     let capture = st.guard_rules.captures(req.uri().path());
+    let playback = st.guard_rules.plays(req.uri().path());
     let mut response = judge(&st, class, req, next).await;
     page_headers(
         &mut response,
@@ -699,6 +720,7 @@ pub async fn guard<R: Runtime>(
         page.as_ref().map(|p| p.worker_policy.as_str()),
         page.as_ref().is_some_and(|p| p.microphone),
         capture,
+        playback,
     );
     response
 }
@@ -1046,16 +1068,26 @@ pub fn too_many() -> Response {
     )
 }
 
+/// What the installable page plays when it may record (`with_installable_microphone`): its own recording.
+const RECORDED_MEDIA: &str = "'self' blob:";
+
+/// What the page of the app plays when it may (`with_page_playback`): what it read itself.
+const OWN_BLOBS: &str = "blob:";
+
 /// The policy of the page: this origin only, plus the one address an app named for `connect-src`.
 #[cfg(test)]
 fn shell_policy(connect_src: Option<&str>) -> HeaderValue {
-    page_policy(connect_src, None, false)
+    page_policy(connect_src, None, None)
 }
 
 /// The policy of a page; with `worker_policy` the one of the installable page (`with_installable_page`): the same,
 /// plus its manifest, its service worker from this origin and the one more Trusted Types policy it names; with
-/// `media` also `media-src 'self' blob:` (a page that records plays back what it recorded).
-fn page_policy(connect_src: Option<&str>, worker_policy: Option<&str>, media: bool) -> HeaderValue {
+/// `media` also that `media-src` (`RECORDED_MEDIA`, `OWN_BLOBS`); without it the page plays nothing.
+fn page_policy(
+    connect_src: Option<&str>,
+    worker_policy: Option<&str>,
+    media: Option<&'static str>,
+) -> HeaderValue {
     let connect = match connect_src {
         Some(origin) => format!("'self' {origin}"),
         None => "'self'".to_owned(),
@@ -1067,11 +1099,7 @@ fn page_policy(connect_src: Option<&str>, worker_policy: Option<&str>, media: bo
         ),
         None => ("", "svelte-trusted-html".to_owned()),
     };
-    let media = if media && worker_policy.is_some() {
-        " media-src 'self' blob:;"
-    } else {
-        ""
-    };
+    let media = media.map_or_else(String::new, |sources| format!(" media-src {sources};"));
     // Nothing is allowed that the page does not name. Scripts and styles come from this origin only (no
     // inline), and a sink that takes a string as HTML or script (`innerHTML`, `eval`) is refused unless the
     // one policy of the page made it: Svelte's own, which wraps nothing a task's text could reach (the body
@@ -1112,12 +1140,14 @@ pub fn set_page_headers(
         worker_policy,
         microphone,
         false,
+        false,
     );
 }
 
-/// `set_page_headers`, and with `capture` the page of the app (never the installable one, which has a
-/// `worker_policy`) may use the camera and the microphone (`GuardRules::with_page_capture`). The policy of the page
-/// is the same either way.
+/// `set_page_headers`, and the page of the app (never the installable one, which has a `worker_policy`) may use the
+/// camera and the microphone with `capture` (`GuardRules::with_page_capture`: the permissions, the policy of the page
+/// is the same either way) and play its own blobs with `playback` (`GuardRules::with_page_playback`: the policy, the
+/// permissions are the same either way).
 fn page_headers(
     response: &mut Response,
     class: Class,
@@ -1125,9 +1155,17 @@ fn page_headers(
     worker_policy: Option<&str>,
     microphone: bool,
     capture: bool,
+    playback: bool,
 ) {
     let microphone = microphone && worker_policy.is_some();
     let capture = capture && worker_policy.is_none();
+    let media = if microphone {
+        Some(RECORDED_MEDIA)
+    } else if playback && worker_policy.is_none() {
+        Some(OWN_BLOBS)
+    } else {
+        None
+    };
     // An error on the path of the page (a wrong method, a missing asset) is no document: it keeps the opener and
     // permissions policy of the page but gets the policy of an answer that runs nothing.
     let document = response.status().is_success();
@@ -1154,7 +1192,7 @@ fn page_headers(
         h.insert(
             header::CONTENT_SECURITY_POLICY,
             if document {
-                page_policy(connect_src, worker_policy, microphone)
+                page_policy(connect_src, worker_policy, media)
             } else {
                 HeaderValue::from_static(NON_DOCUMENT_POLICY)
             },
@@ -1368,8 +1406,8 @@ mod tests {
 
     #[test]
     fn the_installable_policy_adds_three_words_and_nothing_else() {
-        let plain = super::page_policy(None, None, false);
-        let page = super::page_policy(None, Some("w1"), false);
+        let plain = super::page_policy(None, None, None);
+        let page = super::page_policy(None, Some("w1"), None);
         assert_eq!(
             page.to_str()
                 .unwrap()
@@ -1382,8 +1420,8 @@ mod tests {
 
     #[test]
     fn a_recording_installable_page_adds_media_from_blobs_and_only_there() {
-        let page = super::page_policy(None, Some("w1"), false);
-        let media = super::page_policy(None, Some("w1"), true);
+        let page = super::page_policy(None, Some("w1"), None);
+        let media = super::page_policy(None, Some("w1"), Some(super::RECORDED_MEDIA));
         assert_eq!(
             media
                 .to_str()
@@ -1393,10 +1431,46 @@ mod tests {
         );
         assert!(media.to_str().unwrap().contains("media-src 'self' blob:;"));
         // Without the installable page there is nothing to record on: the shell keeps no media.
-        assert_eq!(
-            super::page_policy(None, None, true),
-            super::page_policy(None, None, false)
-        );
+        let shell = |microphone| {
+            let mut response = axum::response::Response::new(axum::body::Body::empty());
+            super::set_page_headers(&mut response, Class::Shell, None, None, microphone);
+            response.headers()["content-security-policy"].clone()
+        };
+        assert_eq!(shell(true), shell(false));
+    }
+
+    #[test]
+    fn page_playback_adds_the_blobs_of_the_page_and_nothing_else() {
+        let headers = |worker_policy, playback| {
+            let mut response = axum::response::Response::new(axum::body::Body::empty());
+            super::page_headers(
+                &mut response,
+                Class::Shell,
+                None,
+                worker_policy,
+                false,
+                false,
+                playback,
+            );
+            response.headers().clone()
+        };
+        let (off, on) = (headers(None, false), headers(None, true));
+        let csp =
+            |h: &axum::http::HeaderMap| h["content-security-policy"].to_str().unwrap().to_owned();
+        assert!(!csp(&off).contains("media-src"));
+        assert!(csp(&on).contains(" media-src blob:;"));
+        assert_eq!(csp(&on).replace(" media-src blob:;", ""), csp(&off));
+        for (name, value) in &off {
+            if name != "content-security-policy" {
+                assert_eq!(on.get(name), Some(value), "{name}");
+            }
+        }
+        assert_eq!(on.len(), off.len());
+        assert_eq!(headers(Some("w1"), true), headers(Some("w1"), false));
+        let rules = rules().with_installable_page("/m", "w1");
+        assert!(!rules.plays("/"));
+        let rules = rules.with_page_playback();
+        assert!(rules.plays("/") && !rules.plays("/m/") && !rules.captures("/"));
     }
 
     fn permissions_of(worker_policy: Option<&str>, microphone: bool) -> String {
@@ -1427,6 +1501,7 @@ mod tests {
             worker_policy,
             false,
             capture,
+            false,
         );
         response.headers().clone()
     }
@@ -1468,7 +1543,7 @@ mod tests {
         assert!(!on.captures("/m/") && !on.captures("/m/sw.js"));
         // An answer of another class carries no permissions, switch or not.
         let mut response = axum::response::Response::new(axum::body::Body::empty());
-        super::page_headers(&mut response, Class::Api, None, None, false, true);
+        super::page_headers(&mut response, Class::Api, None, None, false, true, true);
         assert!(response.headers().get("permissions-policy").is_none());
     }
 

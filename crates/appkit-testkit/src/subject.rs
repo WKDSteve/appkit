@@ -48,6 +48,12 @@ pub trait Subject: Send + Sync {
         false
     }
 
+    /// Whether the app lets its page play a video or a sound from its own blobs (`GuardRules::with_page_playback`). The
+    /// matrix holds the page to exactly this (`the_page_plays_as_the_subject_says`). The default is `false`.
+    fn page_may_play(&self) -> bool {
+        false
+    }
+
     /// The name of the machine in the tailnet the hub takes (`GuardRules::with_tailnet_name`), if it takes one. The
     /// matrix then asks the page through that `Host` too: it carries the same permissions there.
     fn tailnet_name(&self) -> Option<&'static str> {
