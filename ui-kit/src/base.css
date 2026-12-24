@@ -71,6 +71,10 @@ pre {
 .hint-tip {
   position: fixed;
   z-index: 1000;
+  /* In the top layer (the hint of an entry of an open menu) the browser would center it; `tooltip.ts` places it. */
+  inset: auto;
+  margin: 0;
+  overflow: visible;
   max-width: min(26rem, 92vw);
   padding: 0.45rem 0.65rem;
   background: var(--surface-2);

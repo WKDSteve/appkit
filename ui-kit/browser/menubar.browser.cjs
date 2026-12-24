@@ -303,6 +303,137 @@ async function changes(browser, base, popover) {
   console.log(`ok  ${what}`);
 }
 
+/**
+ * The hint of an entry of an open menu: read whole (every corner and the middle is the hint, not the menu or a
+ * submenu), in the window, and over no entry of an open menu; with the keyboard and with the pointer.
+ */
+async function hints(browser, base, popover) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 640 } });
+  const page = await context.newPage();
+  if (!popover) {
+    await page.addInitScript(() => {
+      delete HTMLElement.prototype.showPopover;
+      delete HTMLElement.prototype.hidePopover;
+    });
+  }
+  await page.goto(base);
+  // The page around the menu is full of controls, as in tasks-desktop: they are no reason to stay on the menu.
+  await page.evaluate(() => {
+    const field = document.createElement('textarea');
+    field.setAttribute('aria-label', 'Suche');
+    Object.assign(field.style, { position: 'fixed', left: '0', top: '60px', width: '100vw', height: '70vh' });
+    document.querySelector('main').append(field);
+  });
+  const readable = async (name, side) => {
+    const what = `hint${popover ? '' : ', no popover'}, ${name}`;
+    const r = await page.evaluate(() => {
+      const tip = document.getElementById('hint-tip');
+      // A hint that lets the pointer through is not found by a hit test: for the look at it, it is not let through.
+      const through = tip.style.pointerEvents;
+      tip.style.pointerEvents = 'auto';
+      const t = tip.getBoundingClientRect();
+      const m = 8;
+      const spots = [
+        [t.left + m, t.top + m],
+        [t.right - m, t.top + m],
+        [t.left + m, t.bottom - m],
+        [t.right - m, t.bottom - m],
+        [(t.left + t.right) / 2, (t.top + t.bottom) / 2],
+      ];
+      const under = spots
+        .map(([x, y]) => document.elementFromPoint(x, y))
+        .filter((e) => !tip.contains(e))
+        .map((e) => `${e?.tagName}.${e?.className}`);
+      tip.style.pointerEvents = through;
+      const covered = [...document.querySelectorAll('[role="menu"] .mb-item')]
+        .filter((el) => {
+          const b = el.getBoundingClientRect();
+          return b.left < t.right && t.left < b.right && b.top < t.bottom && t.top < b.bottom;
+        })
+        .map((el) => el.textContent.trim());
+      const box = document.activeElement?.closest('[role="menu"]')?.getBoundingClientRect();
+      const inside = t.left >= 0 && t.top >= 0 && t.right <= innerWidth && t.bottom <= innerHeight;
+      return { hidden: tip.hidden, text: tip.textContent, under, covered, inside, left: t.left, right: t.right, top: t.top, box };
+    });
+    assert.equal(r.hidden, false, `${what}: shown`);
+    assert.deepEqual(r.under, [], `${what}: something lies over it`);
+    if (side === 'over') assert.ok(r.covered.length > 0, `${what}: there is no other room`);
+    else assert.deepEqual(r.covered, [], `${what}: it covers entries`);
+    assert.ok(r.inside, `${what}: in the window`);
+    if (side === 'right') assert.ok(r.left >= r.box.right, `${what}: right of the menu`);
+    if (side === 'left') assert.ok(r.right <= r.box.left, `${what}: left of the menu`);
+    if (side === 'below') assert.ok(r.top >= r.box.bottom, `${what}: below the menu`);
+    return r.text;
+  };
+  const gone = async () => assert.equal(await page.locator('#hint-tip').isVisible(), false);
+
+  // The keyboard: the first entry, one in the middle, one of the submenu.
+  await page.locator('button.mb-trigger[data-for="view"]').focus();
+  await page.keyboard.press('ArrowDown');
+  assert.match(await readable('Heute, keyboard', 'right'), /g h$/);
+  await page.keyboard.press('ArrowDown');
+  await gone();
+  await page.keyboard.press('ArrowDown');
+  assert.match(await readable('Board, keyboard', 'right'), /g b$/);
+  await axe(page, `hint of an entry${popover ? '' : ', no popover'}`);
+  // Escape closes the menu, and the hint goes with its entry.
+  await page.keyboard.press('Escape');
+  await gone();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowUp');
+  await readable('Lernpläne, keyboard', 'right');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await activeText(page), 'Kompetenzkarte');
+  assert.match(await readable('Kompetenzkarte, keyboard', 'right'), /g m$/);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('[data-menu]').count(), 0);
+  await gone();
+
+  // The pointer, and on it into the hint: it stays.
+  await page.locator('button.mb-trigger[data-for="view"]').click();
+  const board = await box(page, '.mb-item >> text=Board');
+  await page.mouse.move(board.left + 10, board.top + 6);
+  await page.mouse.move(board.left + 12, board.top + 8);
+  await page.waitForTimeout(450);
+  await readable('Board, pointer', null);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  // The submenu flies to the left: so does its hint, not over the menu it came from.
+  await page.setViewportSize({ width: 1000, height: 640 });
+  await page.locator('#bar').evaluate((el) => el.classList.add('end'));
+  await page.locator('button.mb-trigger[data-for="options"]').focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await activeText(page), 'English');
+  await readable('English, keyboard', 'left');
+  await page.locator('#bar').evaluate((el) => el.classList.remove('end'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+
+  // A phone: no room at the side, so below the whole menu.
+  await page.setViewportSize({ width: 380, height: 700 });
+  await page.locator('button.mb-trigger[data-for="view"]').focus();
+  await page.keyboard.press('ArrowDown');
+  await readable('Heute, phone', 'below');
+  await page.keyboard.press('Escape');
+
+  // The menu fills the window: the hint has to lie on it, on top, and lets the pointer through to the entries.
+  await page.setViewportSize({ width: 380, height: 240 });
+  await page.locator('button.mb-trigger[data-for="view"]').focus();
+  await page.keyboard.press('ArrowDown');
+  await readable('Heute, no room', 'over');
+  assert.equal(await page.locator('#hint-tip').evaluate((el) => el.style.pointerEvents), 'none');
+  await context.close();
+  console.log(`ok  hint of an entry${popover ? '' : ', no popover'}`);
+}
+
 (async () => {
   const dir = await buildPage();
   const server = await serve(dir);
@@ -310,6 +441,7 @@ async function changes(browser, base, popover) {
   const browser = await chromium.launch();
   try {
     for (const popover of [true, false]) {
+      await hints(browser, base, popover);
       await changes(browser, base, popover);
       for (const scheme of ['light', 'dark']) {
         await round(browser, base, scheme, popover);

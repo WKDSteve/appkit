@@ -7,11 +7,20 @@ import '../../src/base.css';
 import './example.css';
 import { mount } from 'svelte';
 import MenuBar from '../../src/MenuBar.svelte';
+import { installTooltips } from '../../src/tooltip';
 import { live } from './live.svelte';
 import type { Menu, MenuItem } from '../../src/menu';
 
 const picked: string[] = [];
 (window as unknown as { picked: string[] }).picked = picked;
+
+// Longer than the menu is wide, as the hints of tasks-desktop are.
+const HINTS: Record<string, string> = {
+  Heute: 'Was heute dran ist: angefangen, fällig oder geplant. Taste: g h',
+  Board: 'Die Aufgaben in Spalten nach ihrem Stand. Taste: g b',
+  Kompetenzkarte: 'Alle Lernpfade als Karte, mit dem Stand jedes Knotens. Taste: g m',
+  English: 'The words of the app in English, at once and without a restart.',
+};
 
 const radio = (label: string, checked: boolean, href?: string): MenuItem => ({
   kind: 'radio',
@@ -20,6 +29,7 @@ const radio = (label: string, checked: boolean, href?: string): MenuItem => ({
   href,
   onselect: () => picked.push(label),
   onopennew: href ? () => picked.push(`new:${label}`) : undefined,
+  hint: HINTS[label],
 });
 const action = (label: string, shortcut?: string): MenuItem => ({
   kind: 'action',
@@ -93,4 +103,5 @@ const props = live({ menus, label: 'Menü', labels: { submenuCurrent: '{label}, 
   };
   props.menus = menus.map((m) => (m.id === 'view' ? { ...m, items: items[how] } : m));
 };
+installTooltips(document, window, { regionLabel: () => 'Hinweis' });
 mount(MenuBar, { target: document.getElementById('bar')!, props });

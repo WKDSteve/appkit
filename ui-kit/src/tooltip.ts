@@ -59,6 +59,40 @@ export function placeTip(
   return { x: below.x, y: clampY(up ? above.y : below.y), side: up ? 'above' : 'below' };
 }
 
+const meets = (a: Box, b: Box): boolean =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/**
+ * Where the popup of an entry of an open menu goes: beside the menu level with the entry (right, else left), else
+ * below or above the whole menu - the first place in the window that meets none of the open `menus`. The person walks
+ * through the entries, so none of them may be covered; the page around the menu may be. Null when no place is left (a
+ * menu that fills a phone). With `only` it stays on that side, kept inside the window.
+ */
+export function placeBesideMenu(
+  entry: Box,
+  menu: Box,
+  menus: readonly Box[],
+  tip: { width: number; height: number },
+  view: { width: number; height: number },
+  gap = 6,
+  only?: Side,
+): { x: number; y: number; side: Side } | null {
+  const x = Math.max(0, Math.min(entry.x, view.width - tip.width));
+  const y = Math.max(0, Math.min(entry.y, view.height - tip.height));
+  const places = {
+    right: { x: menu.x + menu.width + gap, y },
+    left: { x: menu.x - gap - tip.width, y },
+    below: { x, y: menu.y + menu.height + gap },
+    above: { x, y: menu.y - gap - tip.height },
+  };
+  for (const side of only ? [only] : (['right', 'left', 'below', 'above'] as const)) {
+    const at = places[side];
+    const fits = at.x >= 0 && at.y >= 0 && at.x + tip.width <= view.width && at.y + tip.height <= view.height;
+    if (fits && !menus.some((m) => meets({ ...at, ...tip }, m))) return { ...at, side };
+  }
+  return null;
+}
+
 /**
  * What a press can mean: the popup must not lie on one of these (of another element). Not every element with a
  * `tabindex`: a region that scrolls by the keyboard has one and is no control.
@@ -269,6 +303,7 @@ export function installTooltips(
     viaFocus = false;
     pinned = false;
     tip.style.pointerEvents = '';
+    tip.removeAttribute('popover');
     tip.hidden = true;
     host.hidden = true;
     if (host.parentElement !== doc.body) doc.body.appendChild(host);
@@ -298,6 +333,44 @@ export function installTooltips(
     return (box) => !liesOnControl(box, controls, topControlAt);
   }
 
+  const boxOf = (el: Element): Box => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+
+  /** The place beside the open menu `el` is an entry of, or null: it is in none, or there is no room. */
+  function besideMenu(el: HTMLElement, size: { width: number; height: number }, only?: Side): ReturnType<typeof placeBesideMenu> {
+    const list = el.closest('[role="menu"]');
+    if (!list) return null;
+    // A list folded open inside another one is a part of it; one that stands beside its menu is a menu of its own.
+    let menu = boxOf(list);
+    for (let up = list.parentElement?.closest('[role="menu"]'); up; up = up.parentElement?.closest('[role="menu"]')) {
+      const outer = boxOf(up);
+      if (menu.x < outer.x || menu.x + menu.width > outer.x + outer.width) break;
+      menu = outer;
+    }
+    const menus = [...doc.querySelectorAll('[role="menu"]')].map(boxOf).filter((b) => b.width > 0 && b.height > 0);
+    return placeBesideMenu(boxOf(el), menu, menus, size, { width: win.innerWidth, height: win.innerHeight }, 6, only);
+  }
+
+  /**
+   * An open popover lies in the top layer, over everything else of the page whatever its z-index: the popup of an
+   * element in one goes there too, after it and so above it. Elsewhere, and in a browser without popovers, it is the
+   * fixed box it always was.
+   */
+  function raise(el: HTMLElement): void {
+    // Taking the attribute away closes it: shown again, it is the last one of the top layer.
+    tip.removeAttribute('popover');
+    if (typeof tip.showPopover !== 'function') return;
+    try {
+      if (!el.closest(':popover-open')) return;
+      tip.setAttribute('popover', 'manual');
+      tip.showPopover();
+    } catch {
+      tip.removeAttribute('popover');
+    }
+  }
+
   /** The side the popup was put on when it was shown: a scroll moves it with its element, on that side. */
   let side: Side | undefined;
 
@@ -308,14 +381,17 @@ export function installTooltips(
     tip.style.top = '0px';
     const size = tip.getBoundingClientRect();
     const free = keepSide && side ? () => true : freeFor(el);
-    const at = placeTip(
-      { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height },
-      { width: size.width, height: size.height },
-      { width: win.innerWidth, height: win.innerHeight },
-      6,
-      free,
-      keepSide ? side : undefined,
-    );
+    const only = keepSide ? side : undefined;
+    const at =
+      besideMenu(el, { width: size.width, height: size.height }, only) ??
+      placeTip(
+        { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height },
+        { width: size.width, height: size.height },
+        { width: win.innerWidth, height: win.innerHeight },
+        6,
+        free,
+        only,
+      );
     side = at.side;
     // No free place: the popup lies on a control. The pointer goes through it, so that the control is pressed and
     // its own hint shows (before, the popup stayed under the pointer and hid the next entry of a menu).
@@ -352,6 +428,7 @@ export function installTooltips(
     if (!ownsDescription(el)) el.setAttribute('aria-describedby', withToken(describedBefore, TIP_ID));
     host.hidden = false;
     tip.hidden = false;
+    raise(el);
     place(el);
   }
 

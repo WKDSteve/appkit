@@ -7,6 +7,7 @@ import {
   MAX_DELAY_MS,
   liesOnControl,
   ownControl,
+  placeBesideMenu,
   placeTip,
   SHOW_DELAY_MS,
   tooltip,
@@ -37,6 +38,40 @@ describe('placeTip', () => {
     expect(placeTip({ x: 950, y: 100, width: 40, height: 20 }, { width: 300, height: 40 }, view).x).toBe(700);
     const tall = placeTip({ x: 10, y: 300, width: 10, height: 10 }, { width: 100, height: 900 }, view);
     expect(tall.y).toBe(0);
+  });
+});
+
+describe('placeBesideMenu', () => {
+  // The menu of the finding: a hint wider than its menu, whose entry is the first of four.
+  const menu = { x: 235, y: 41, width: 208, height: 132 };
+  const entry = { x: 241, y: 47, width: 196, height: 30 };
+  const tip = { width: 382, height: 35 };
+  const at = (view: { width: number; height: number }, menus = [menu], e = entry, m = menu, only?: 'right') =>
+    placeBesideMenu(e, m, menus, tip, view, 6, only);
+  it('goes to the right of the menu, level with the entry', () => {
+    expect(at({ width: 1100, height: 640 })).toEqual({ x: 449, y: 47, side: 'right' });
+  });
+  it('goes to the left when the right has no room, or another menu', () => {
+    const far = { ...menu, x: 700 };
+    expect(at({ width: 1000, height: 640 }, [far], { ...entry, x: 706 }, far)).toEqual({ x: 312, y: 47, side: 'left' });
+    const sub = { x: 910, y: 100, width: 100, height: 60 };
+    expect(at({ width: 1400, height: 640 }, [far, sub], { ...entry, x: 706, y: 100 }, far)).toMatchObject({ side: 'left' });
+  });
+  it('goes below the whole menu, then above it, when it fits on no side', () => {
+    expect(at({ width: 500, height: 640 })).toEqual({ x: 118, y: 179, side: 'below' });
+    const low = { ...menu, y: 480 };
+    expect(at({ width: 500, height: 640 }, [low], { ...entry, y: 486 }, low)).toEqual({ x: 118, y: 439, side: 'above' });
+  });
+  it('has no place when the menu fills the window', () => {
+    expect(at({ width: 460, height: 190 }, [{ ...menu, y: 20 }], entry, { ...menu, y: 20 })).toBeNull();
+  });
+  it('keeps its side when it only follows a scroll', () => {
+    expect(at({ width: 1100, height: 640 }, [menu], { ...entry, y: 87 }, menu, 'right')).toMatchObject({ x: 449, y: 87 });
+    expect(at({ width: 500, height: 640 }, [menu], entry, menu, 'right')).toBeNull();
+  });
+  it('stays in the window at its lower end', () => {
+    const e = { ...entry, y: 620 };
+    expect(at({ width: 1100, height: 640 }, [menu], e)).toMatchObject({ y: 605, side: 'right' });
   });
 });
 
