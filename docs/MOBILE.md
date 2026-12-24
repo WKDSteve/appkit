@@ -108,14 +108,18 @@ Each device has a level, which the hub checks on every request:
 ## Updating the app
 
 A package that is not in a store updates itself from its own release. So far the kit has the decisions
-(`appkit-mobile::update`, no network, no platform); fetching the files, reading a package and calling the installer
-of Android are not built yet.
+(`appkit-mobile::update`, no network, no platform) and the loading (`appkit-mobile::release`); reading a package and
+calling the installer of Android are not built yet. Nothing here installs: that is always a tap of the person.
 
 - The release holds the package, a record beside it (`android.json`: schema, commit, file name, checksum, size, digest
   of the signing certificate, version code) and a list in the format of `sha256sum` that names both.
 - `Offer::read` takes the record and the list as untrusted text; `Offer::against` says whether it is newer. Newer means a
   higher version code. A record without one is "no version number", never 0.
 - `Download` counts and hashes the bytes as they come in and stops at the first one too many.
+- `Source::look` and `Source::load` fetch them. The requests carry no token, cookie or id. GitHub answers a download with a
+  redirect; it is followed only over HTTPS and only to the hosts in `release::HOSTS`, at most three times. The package is
+  written beside its place and gets its name when size and checksum fit; dropping the future stops it and removes
+  the half file. The reasons (`Failed::word`) tell no way (`offline`) from a release that is not right.
 - `Offer::accepts` compares what Android reads from the downloaded file with the installed app: the same application id,
   the same signing key, the version the record named, and newer. Anything else is thrown away with a reason
   (`Refused::word`).

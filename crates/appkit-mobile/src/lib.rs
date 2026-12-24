@@ -13,13 +13,15 @@
 //! * [`state`]: what the phone keeps about its pairing, versioned and written atomically, and wholly
 //!   removed on unpairing;
 //! * [`update`]: whether a published package of the app is newer, and whether the downloaded file is that package,
-//!   signed with the key of the installed app.
+//!   signed with the key of the installed app;
+//! * [`release`]: the published packages on GitHub: looking for one and loading it.
 //!
 //! The hub decides what a phone may see and do; nothing here filters or grants. What the page
 //! shows comes through [`link::Link::fetch`], which only reaches the routes of the app it was made for.
 
 pub mod cache;
 pub mod link;
+pub mod release;
 pub mod state;
 pub mod update;
 pub mod way;
