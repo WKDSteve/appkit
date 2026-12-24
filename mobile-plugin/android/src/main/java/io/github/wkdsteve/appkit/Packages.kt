@@ -112,7 +112,11 @@ internal object Packages {
             }
         } catch (e: Exception) {
             // The throw is the answer: nothing may come after it.
-            receiver?.let { activity.applicationContext.unregisterReceiver(it) }
+            try {
+                receiver?.let { activity.applicationContext.unregisterReceiver(it) }
+            } catch (gone: IllegalArgumentException) {
+                // The answer was there before the throw: it took itself off, and the session still has to go.
+            }
             abandon(installer, id)
             throw e
         }
