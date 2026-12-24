@@ -1852,9 +1852,567 @@ vim.version = setmetatable({ major = 0, minor = 11, patch = 0 }, {
   end,
 })
 
+-- ── vim.glob ────────────────────────────────────────────────────────────────────
+-- `to_lpeg(pattern):match(path)` with Neovim's answers, without lpeg: the pattern is read into a tree (`parse_*`), the
+-- tree is made into functions `(match, position) -> next position | nil` (`build_*`). Like Neovim's, these are ordered
+-- choices that do not come back: `*a*a` takes the first `a` it finds, so it matches "aa" and not "aaa". The odd answers
+-- of Neovim are kept, each where it arises (they are held by test/shim-parity.lua).
+--
+-- A pattern may come from a file of the folder. So that a hostile one cannot stop the page, every search keeps what it
+-- found per position of the text, a rest that several branches of `{}` share is built once, and a pattern whose `{}`
+-- stand for texts of more than GLOB_MAX characters is refused (Neovim makes them all, and does not come back from some
+-- 30 `{a,b}`).
+vim.glob = (function()
+  local GLOB_MAX = 1000000
+
+  -- Characters of a segment that stand for themselves.
+  local LETTER = "^[^%*%?%[%]{}/\\]+"
+
+  -- The length of the well-formed UTF-8 character at `i` as Neovim's grammar for `[...]` sees it, or nil.
+  local function utf8_len(s, i)
+    for _, form in ipairs({
+      "^[\0-\127]",
+      "^[\194-\223][\128-\191]",
+      "^[\224-\239][\128-\191][\128-\191]",
+      "^[\240-\244][\128-\191][\128-\191][\128-\191]",
+    }) do
+      local _, e = s:find(form, i)
+      if e then
+        return e - i + 1
+      end
+    end
+  end
+
+  -- The code point of the character `s[i, i + n)`.
+  local function codepoint(s, i, n)
+    local b = s:byte(i)
+    if n == 1 then
+      return b
+    end
+    local cp = b & (0x7F >> n)
+    for k = 1, n - 1 do
+      cp = cp << 6 | s:byte(i + k) & 0x3F
+    end
+    return cp
+  end
+
+  -- What `lpeg.utfR` reads at `i` of a text: no overlong form, nothing above U+10FFFF, surrogates as they are.
+  local function text_char(s, i)
+    local n = utf8_len(s, i)
+    if not n then
+      return nil
+    end
+    local cp = codepoint(s, i, n)
+    if cp > 0x10FFFF or (n == 3 and cp < 0x800) or (n == 4 and cp < 0x10000) then
+      return nil
+    end
+    return cp, i + n
+  end
+
+  -- ── the pattern as a tree ──
+  -- `st` is one text being read: `s`, and `inseg` when what it matches ends before a "/" instead of at the end.
+
+  local parse_element
+
+  -- `{a,b{c,d}}` at `i` as the list of its texts, and where it ends. `st.budget` bounds the texts of one pattern.
+  local function parse_braces(st, i)
+    if st.s:sub(i, i) ~= "{" then
+      return nil
+    end
+    local list, branches, pos = {}, 0, i + 1
+    while true do
+      local cond = nil
+      while true do
+        local from = pos
+        while true do
+          local c = st.s:sub(pos, pos)
+          if c == "\\" and pos < #st.s then
+            pos = pos + 2
+          elseif c == "" or c == "," or c == "\\" or c == "{" or c == "}" then
+            break
+          else
+            pos = pos + 1
+          end
+        end
+        local part, after
+        if pos > from then
+          part = { st.s:sub(from, pos - 1) }
+        else
+          part, after = parse_braces(st, pos)
+          if not part then
+            break
+          end
+          pos = after
+        end
+        if not cond then
+          cond = part
+        else
+          local all = {}
+          for _, a in ipairs(cond) do
+            for _, b in ipairs(part) do
+              st.budget:take(#a + #b)
+              all[#all + 1] = a .. b
+            end
+          end
+          cond = all
+        end
+      end
+      for _, text in ipairs(cond or { "" }) do
+        st.budget:take(#text + 1)
+        list[#list + 1] = text
+      end
+      local c = st.s:sub(pos, pos)
+      pos = pos + 1
+      if c == "}" then
+        -- One branch is none, also when braces in it stand for several texts.
+        return branches > 0 and list or nil, pos
+      elseif c ~= "," then
+        return nil
+      end
+      branches = branches + 1
+    end
+  end
+
+  -- `{...}` with the rest of the text that belongs to each branch: up to the next "/" when that is safe, else all.
+  local function parse_branch(st, i)
+    local list, pos = parse_braces(st, i)
+    if not list then
+      return nil
+    end
+    local s = st.s
+    local text = s:sub(i, pos - 1)
+    if not (text:find("/", 1, true) or text:find("**", 1, true)) then
+      local cut = pos
+      while true do
+        local c = s:sub(cut, cut)
+        if c == "/" then
+          return { "branch", list = list, tail = s:sub(pos, cut - 1), inseg = true }, cut
+        elseif c == "" or c == "{" or s:sub(cut, cut + 1) == "**" then
+          break
+        end
+        cut = cut + 1
+      end
+    end
+    return { "branch", list = list, tail = s:sub(pos), inseg = false }, #s + 1
+  end
+
+  local function parse_class(st, i)
+    local s = st.s
+    if s:sub(i, i) ~= "[" then
+      return nil
+    end
+    local pos = i + 1
+    local inverted = s:sub(pos, pos) == "!"
+    if inverted then
+      pos = pos + 1
+    end
+    local ranges = {}
+    while true do
+      local n = utf8_len(s, pos)
+      local to = n and s:sub(pos + n, pos + n) == "-" and pos + n + 1
+      local m = to and s:sub(to, to) ~= "]" and utf8_len(s, to)
+      if m then
+        ranges[#ranges + 1] = { codepoint(s, pos, n), codepoint(s, to, m) }
+        pos = to + m
+      elseif n and s:sub(pos, pos) ~= "]" then
+        ranges[#ranges + 1] = s:sub(pos, pos + n - 1)
+        pos = pos + n
+      else
+        break
+      end
+    end
+    if s:sub(pos, pos) ~= "]" then
+      return nil
+    end
+    return { "class", inverted = inverted, ranges = ranges }, pos + 1
+  end
+
+  -- The end of what `st` matches, at the end of its text only.
+  local function parse_eof(st, i)
+    if i == #st.s + 1 then
+      return { st.inseg and "before_slash" or "at_end" }, i
+    end
+  end
+
+  -- A run of characters, `?`, `[...]` and one `{...}`, which takes the rest with it.
+  local function parse_word(st, i)
+    local s, pos = st.s, i
+    local seq = { "seq" }
+    while true do
+      local c = s:sub(pos, pos)
+      local _, e = s:find(LETTER, pos)
+      local node, after
+      if e then
+        node, after = { "text", s:sub(pos, e) }, e + 1
+      elseif c == "?" then
+        node, after = { "one" }, pos + 1
+      elseif c == "[" then
+        node, after = parse_class(st, pos)
+      elseif c == "\\" and pos < #s then
+        node, after = { "text", s:sub(pos + 1, pos + 1) }, pos + 2
+      end
+      if not node then
+        break
+      end
+      seq[#seq + 1] = node
+      pos = after
+    end
+    if pos > i then
+      local eof = s:sub(pos, pos) == "/" and { "before_slash" } or parse_eof(st, pos)
+      seq[#seq + 1] = eof
+    end
+    local branch, after = parse_branch(st, pos)
+    if branch then
+      seq[#seq + 1] = branch
+      pos = after
+    end
+    if pos == i then
+      return nil
+    end
+    return { source = s:sub(i, pos - 1), node = seq }, pos
+  end
+
+  local function parse_segment(st, i)
+    local s = st.s
+    local first, pos = parse_word(st, i)
+    local found = {}
+    pos = pos or i
+    while s:sub(pos, pos) == "*" do
+      local word, after = parse_word(st, pos + 1)
+      if not word then
+        break
+      end
+      found[#found + 1] = word
+      pos = after
+    end
+    local star = s:sub(pos, pos) == "*" and (pos == #s or s:sub(pos + 1, pos + 1) == "/")
+    if star then
+      pos = pos + 1
+    elseif pos == i then
+      return nil
+    end
+    return { "segment", first = first and first.node, found = found, star = star }, pos
+  end
+
+  function parse_element(st, i)
+    local s = st.s
+    -- Several `**/` in a row match what one does.
+    local pos = i
+    while s:sub(pos, pos + 2) == "**/" do
+      pos = pos + 3
+    end
+    local globstar = pos > i
+    local node, after
+    if s:sub(pos) == "**" then
+      node, after = { "rest" }, pos + 2
+    else
+      node, after = parse_segment(st, pos)
+      if node then
+        local seq = { "seq", node }
+        while s:sub(after, after) == "/" do
+          local segment, next_after = parse_segment(st, after + 1)
+          if not segment then
+            break
+          end
+          seq[#seq + 1] = { "text", "/" }
+          seq[#seq + 1] = segment
+          after = next_after
+        end
+        if after == #s and s:sub(after, after) == "/" then
+          seq[#seq + 1] = { "text", "/" }
+          after = after + 1
+        end
+        seq[#seq + 1] = parse_eof(st, after)
+        node = seq
+      elseif globstar then
+        node, after = parse_eof(st, pos)
+      end
+    end
+    if not node then
+      return nil
+    end
+    return globstar and { "globstar", node } or node, after
+  end
+
+  -- A whole text; a leading "#" says that it ends before a "/" (Neovim's own mark, which it also takes from outside).
+  local function parse(text, budget)
+    local st = { s = text, inseg = text:sub(1, 1) == "#", budget = budget }
+    local seq = { "seq" }
+    local pos = st.inseg and 2 or 1
+    local node, after = parse_element(st, pos)
+    if node then
+      seq[2] = node
+      pos = after
+    end
+    while text:sub(pos, pos) == "/" do
+      node, after = parse_element(st, pos + 1)
+      if not node then
+        break
+      end
+      seq[#seq + 1] = { "text", "/" }
+      seq[#seq + 1] = node
+      pos = after
+    end
+    if pos == #text and text:sub(pos, pos) == "/" then
+      seq[#seq + 1] = { "text", "/" }
+      pos = pos + 1
+    end
+    local eof = parse_eof(st, pos)
+    if not eof then
+      return nil
+    end
+    seq[#seq + 1] = eof
+    return seq
+  end
+
+  -- ── the tree as functions ──
+  -- `m` is one match: `s`, the text, and per function that searches a table of what it answered (`false`: nothing).
+
+  local build
+
+  -- `step` from `pos`, else from the next position `advance` gives and so on. The answer is the same for every position
+  -- on the way, so it is kept for all of them.
+  local function search(step, advance)
+    local key = {}
+    return function(m, pos)
+      local known = m[key]
+      if not known then
+        known = {}
+        m[key] = known
+      end
+      local way, at, answer = {}, pos, nil
+      while at do
+        answer = known[at]
+        if answer ~= nil then
+          break
+        end
+        way[#way + 1] = at
+        answer = step(m, at)
+        if answer then
+          break
+        end
+        at = advance(m.s, at)
+      end
+      for _, p in ipairs(way) do
+        known[p] = answer or false
+      end
+      return answer or nil
+    end
+  end
+
+  local function next_byte(s, pos)
+    local b = s:byte(pos)
+    return b and b ~= 47 and pos + 1 or nil
+  end
+
+  local function next_segment(s, pos)
+    local slash = s:find("/", pos, true)
+    return slash and slash + 1
+  end
+
+  local function sequence(list)
+    if #list == 1 then
+      return list[1]
+    end
+    return function(m, pos)
+      for _, step in ipairs(list) do
+        pos = step(m, pos)
+        if not pos then
+          return nil
+        end
+      end
+      return pos
+    end
+  end
+
+  local BUILD = {
+    text = function(node)
+      local text = node[2]
+      return function(m, pos)
+        return m.s:sub(pos, pos + #text - 1) == text and pos + #text or nil
+      end
+    end,
+    one = function()
+      return function(m, pos)
+        return next_byte(m.s, pos)
+      end
+    end,
+    at_end = function()
+      return function(m, pos)
+        return pos == #m.s + 1 and pos or nil
+      end
+    end,
+    before_slash = function()
+      return function(m, pos)
+        return m.s:byte(pos) == 47 and pos or nil
+      end
+    end,
+    rest = function()
+      return function(m)
+        return #m.s + 1
+      end
+    end,
+    globstar = function(node, made)
+      return search(build(node[2], made), next_segment)
+    end,
+  }
+
+  function BUILD.seq(node, made)
+    local list = {}
+    for i = 2, #node do
+      list[i - 1] = build(node[i], made)
+    end
+    return sequence(list)
+  end
+
+  -- `[]` and `[!]` stand for themselves. An inverted class takes one byte, as Neovim's does.
+  function BUILD.class(node)
+    if #node.ranges == 0 then
+      return BUILD.text({ "text", node.inverted and "[!]" or "[]" })
+    end
+    for _, r in ipairs(node.ranges) do
+      if type(r) == "table" then
+        assert(r[1] <= r[2], "empty range")
+        assert(r[2] <= 0x10FFFF, "invalid code point")
+      end
+    end
+    return function(m, pos)
+      local s = m.s
+      local b = s:byte(pos)
+      if not b or b == 47 then
+        return nil
+      end
+      local cp, after = text_char(s, pos)
+      local hit
+      for _, r in ipairs(node.ranges) do
+        if type(r) == "string" then
+          hit = s:sub(pos, pos + #r - 1) == r and pos + #r
+        else
+          hit = cp and cp >= r[1] and cp <= r[2] and after
+        end
+        if hit then
+          break
+        end
+      end
+      if node.inverted then
+        return not hit and pos + 1 or nil
+      end
+      return hit or nil
+    end
+  end
+
+  -- The start, then every word after a `*` at the first place it is found. A word that is there twice is, as in Neovim,
+  -- the first one both times: in `*a*a` the second does not know that it is the last.
+  function BUILD.segment(node, made)
+    local list, by_source = {}, {}
+    if node.first then
+      list[1] = build(node.first, made)
+    end
+    for _, word in ipairs(node.found) do
+      by_source[word.source] = by_source[word.source] or search(build(word.node, made), next_byte)
+      list[#list + 1] = by_source[word.source]
+    end
+    if node.star then
+      list[#list + 1] = function(m, pos)
+        return m.s:find("/", pos, true) or #m.s + 1
+      end
+    end
+    return sequence(list)
+  end
+
+  -- How many of `n` branches Neovim looks at when some of them are no pattern: the length LuaJIT gives a list with
+  -- holes, which it finds by halving the room of the list. `{a,[,b}` is `a` alone there.
+  local function seen_branches(fns, n)
+    local room = 2
+    while room < n do
+      room = room * 2
+    end
+    if fns[room] then
+      return room
+    elseif room == n or fns[room] == nil then
+      local low, high = 0, room
+      while high - low > 1 do
+        local mid = (low + high) // 2
+        if fns[mid] then
+          low = mid
+        else
+          high = mid
+        end
+      end
+      return low
+    end
+  end
+
+  -- Every branch is read together with the text after the braces, as one pattern.
+  function BUILD.branch(node, made)
+    local fns, n = {}, #node.list
+    for i, text in ipairs(node.list) do
+      fns[i] = made:pattern((node.inseg and "#" or "") .. text .. node.tail)
+    end
+    local seen = seen_branches(fns, n)
+    for i = 1, math.max(seen, 1) do
+      assert(fns[i], "a branch that is no pattern")
+    end
+    return function(m, pos)
+      for i = 1, seen do
+        local after = fns[i](m, pos)
+        if after then
+          return after
+        end
+      end
+    end
+  end
+
+  function build(node, made)
+    return BUILD[node[1]](node, made)
+  end
+
+  local Budget = {}
+  Budget.__index = Budget
+  function Budget:take(n)
+    self.left = self.left - n
+    if self.left < 0 then
+      error("vim.glob: the pattern has too many alternatives for the browser", 0)
+    end
+  end
+
+  -- The texts already made into functions: nil for one that is no pattern.
+  local Made = {}
+  Made.__index = Made
+  function Made:pattern(text)
+    local known = self.fns[text]
+    if known == nil then
+      self.budget:take(#text)
+      local tree = parse(text, self.budget)
+      local step = tree and build(tree, self)
+      known = step and search(step, function() end) or false
+      self.fns[text] = known
+    end
+    return known or nil
+  end
+
+  local Pattern = {}
+  Pattern.__index = Pattern
+  function Pattern:match(text)
+    assert(type(text) == "string", "vim.glob: only a string can be matched")
+    return self.fn({ s = text }, 1)
+  end
+
+  return {
+    to_lpeg = function(pattern)
+      assert(type(pattern) == "string", "vim.glob.to_lpeg: the pattern must be a string")
+      local made =
+        setmetatable({ fns = {}, budget = setmetatable({ left = GLOB_MAX }, Budget) }, Made)
+      return setmetatable(
+        { fn = assert(made:pattern(pattern), "Invalid glob: " .. pattern) },
+        Pattern
+      )
+    end,
+  }
+end)()
+
 vim.api = missing("api")
 vim.ui = missing("ui")
-vim.glob = missing("glob")
 vim.keymap = missing("keymap")
 vim.diagnostic = { severity = { ERROR = 1, WARN = 2, INFO = 3, HINT = 4 } }
 function vim.cmd()

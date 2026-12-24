@@ -624,4 +624,187 @@ case("split.characters", function()
   return res
 end)
 
+-- vim.glob: what a pattern matches, and which ones are none
+local GLOB_TEXTS = {
+  "",
+  "a",
+  "b",
+  "aa",
+  "aaa",
+  "xaya",
+  "xayab",
+  "a/",
+  "a/b",
+  "b/a",
+  "a/b/c",
+  "b/ab",
+  "#a",
+  "a/x/y/b.md",
+  "docs/a.md",
+  "docs/sub/a.md",
+  "docs",
+  "src/x.ts",
+  "src/x.js",
+  "src/x.lua",
+  "pages/i.tsx",
+  "pages/[id].tsx",
+  "*",
+  "[]",
+  "[!]",
+  "[",
+  "\195\164",
+  "\195\188",
+  "\228",
+  "{a,b}",
+  "a,b",
+  "\237\160\128",
+}
+for _, pattern in ipairs({
+  "",
+  "/",
+  "a",
+  "a/",
+  "a/b",
+  "*",
+  "*a*a",
+  "*a*b*a",
+  "a*",
+  "?",
+  "??",
+  "**",
+  "**/",
+  "**/a",
+  "**/**/a",
+  "a/**",
+  "a/**/b.md",
+  "**/a/**",
+  "a**",
+  "**a",
+  "docs/**/*.md",
+  "docs/*.md",
+  "src/x.{ts,js}",
+  "src/{x,y}.{ts,js}",
+  "{a,b}",
+  "{a/b,b}/c",
+  "{a,{b,aa}}",
+  "{a}",
+  "{}",
+  "{x{a,b}}",
+  "{a,b",
+  "a,b",
+  "a}",
+  "{,a}",
+  "{a,**/b}",
+  "{**/a,b}/x",
+  "{*,b}/a",
+  "{a,b}{a,b}",
+  "pages/[id].tsx",
+  "[a-b]",
+  "[!a]",
+  "[!a-b]",
+  "[]",
+  "[!]",
+  "[",
+  "a]",
+  "[b-a]",
+  "[/]",
+  "[a-]",
+  "[-a]",
+  "[\195\164-\195\188]",
+  "[!\195\164]",
+  "[\228]",
+  "[a-\244\191\191\191]",
+  "[\237\160\128-\238\128\128]",
+  "\195\164",
+  "@*",
+  "@[a]",
+  "@{a,b@}",
+  "a@",
+  "#a",
+  "#a/b",
+  "{a,[}",
+  "{[,a}",
+  "{a,[,b}",
+  "{a,[,b,b}",
+  "{a,b,[,b}",
+  "{a,[}b]",
+  "{a,[b-a]}",
+}) do
+  pattern = pattern:gsub("@", string.char(92))
+  case("glob:" .. pattern:gsub("[^%w%*%?%[%]{},!/#%-]", hex), function()
+    local glob = vim.glob.to_lpeg(pattern)
+    local hits = {}
+    for _, text in ipairs(GLOB_TEXTS) do
+      local after = glob:match(text)
+      if after then
+        hits[#hits + 1] = text .. "=" .. after
+      end
+    end
+    return hits
+  end)
+end
+
+-- Patterns nobody would think of, the same ones on both sides: a digest per part, so a difference says where to look.
+do
+  local seed = 12345
+  local function pick(list, n)
+    local parts = {}
+    for i = 1, n do
+      seed = (seed * 1103 + 12289) % 1048573
+      parts[i] = list[math.floor(seed / 7) % #list + 1]
+    end
+    return table.concat(parts)
+  end
+  local PARTS = {
+    "a",
+    "b",
+    "a",
+    "c",
+    "*",
+    "*",
+    "**",
+    "/",
+    "/",
+    "**/",
+    "/**",
+    "?",
+    "{a,b}",
+    "{",
+    "}",
+    ",",
+    "[",
+    "]",
+    "[a-b]",
+    "[!a]",
+    "{a,b/c}",
+    "{*,b}",
+    "{**/a,b}",
+    "#",
+    "!",
+    "-",
+    string.char(92),
+    "\195\164",
+    "[\195\164-\195\188]",
+    "{a,{b,c}}",
+    "{,a}",
+  }
+  local LETTERS = { "a", "b", "a", "b", "/", "/", "c", "\195\164", "{", "*", "#", "[", "]" }
+  for part = 1, 8 do
+    case("glob.random." .. part, function()
+      local res = {}
+      for i = 1, 500 do
+        local pattern = pick(PARTS, i % 7 + 1)
+        local ok, glob = pcall(vim.glob.to_lpeg, pattern)
+        local line = { pattern, tostring(ok) }
+        for k = 1, 10 do
+          local text = pick(LETTERS, k % 7)
+          line[#line + 1] = ok and tostring(glob:match(text)) or nil
+        end
+        res[i] = table.concat(line, " ")
+      end
+      return table.concat(res, "\n")
+    end)
+  end
+end
+
 return table.concat(out, "\n")

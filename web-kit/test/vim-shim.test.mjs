@@ -149,7 +149,7 @@ test('what the browser does not have is refused by its name', async () => {
     ['vim.fn.system("ls")', /vim\.fn\.system is not available/],
     ['vim.api.nvim_buf_get_lines()', /vim\.api\.nvim_buf_get_lines is not available/],
     ['vim.uv.fs_chmod("/v/x.md", 438)', /vim\.uv\.fs_chmod is not available/],
-    ['vim.glob.to_lpeg("*.md")', /vim\.glob\.to_lpeg is not available/],
+    ['vim.glob.to_lpeg(("{a,b}"):rep(40) .. "*{" .. ("a,"):rep(600000) .. "b}")', /too many alternatives for the browser/],
     ['return vim.v.servername', /vim\.v\.servername is not available/],
     ['vim.fn.split("a,b", ",")', /vim\.fn\.split is not available/],
     ['vim.fn.readfile("/v/x.md", "", 1)', /number of lines/],
@@ -164,6 +164,32 @@ test('what the browser does not have is refused by its name', async () => {
     assert.match(await fails(code.startsWith('vim.fn.mkdir') ? `vim.uv.fs_mkdir("/v") ${code}` : code), says, code);
   }
   assert.equal(await runLua('return tostring(vim.v.shell_error)'), '0');
+});
+
+// -- a hostile pattern --------------------------------------------------------------------------------------------------
+
+// Each of these takes an lpeg of Neovim (or a matcher that comes back) from seconds to for ever.
+test('a hostile glob does not hold the page', async () => {
+  const code = `
+    local a, slow = ("a"):rep(5000), {}
+    for name, c in pairs({
+      stars = { ("*a"):rep(100) .. "b", a },
+      ["stars in braces"] = { ("{*a,*b}"):rep(30) .. "c", a },
+      braces = { ("{a,b}"):rep(40), ("a"):rep(40), 41 },
+      globstars = { ("**/"):rep(3000) .. "b", ("a/"):rep(5000) },
+      ["globstars and stars"] = { "**/" .. ("*a"):rep(50) .. "b", ("aaaaaaaaa/"):rep(500) },
+      ["nested braces"] = { ("{a,"):rep(3000) .. "b" .. ("}"):rep(3000), "a", false },
+      ["braces that multiply"] = { "{x," .. ("{a,b}"):rep(40) .. "}", "a", false },
+      ["open braces"] = { ("{a,"):rep(5000), "a", false },
+    }) do
+      local from = os.clock()
+      local ok, glob = pcall(vim.glob.to_lpeg, c[1])
+      local answer = ok and glob:match(c[2])
+      if answer ~= c[3] then slow[#slow + 1] = name .. " answers " .. tostring(answer) end
+      if os.clock() - from > 5 then slow[#slow + 1] = name .. " took " .. (os.clock() - from) .. " s" end
+    end
+    return table.concat(slow, "\\n")`;
+  assert.equal(await runLua(code), '');
 });
 
 // -- the file system of the VM ------------------------------------------------------------------------------------------
