@@ -41,7 +41,7 @@ page (Svelte)  --ipcFetch-->  shell (Rust, appkit-mobile)  --HTTPS or tunnel--> 
 
 - `appkit-mobile` (Rust): `way` (the ways and the pairing link), `link` (pairing, the device login, every request
   with a time limit and a byte limit; the session in memory; only routes of the app), `state` (the kept pairing,
-  versioned, written atomically, removed wholly on unpairing).
+  versioned, written atomically, removed wholly on unpairing), `update` (see "Updating the app").
 - `tauri-plugin-appkit` (`mobile-plugin/`, Rust and Kotlin, a Cargo project of its own): the Android side. The device
   keys in the Android Keystore (a login key, and a trigger key that signs only after the biometrics or the screen lock,
   bound by a `CryptoObject`), the QR code of a pairing (ZXing: no network, no analytics, unlike ML Kit; it reads
@@ -104,6 +104,24 @@ Each device has a level, which the hub checks on every request:
 - Never from a phone, at any level, because no app releases a route for it: trusting a commit of somebody else
   (`testing ci trust`), pushing, deleting for good, any command of the person's choice. Each app's tests prove that its
   released routes hold none of these.
+
+## Updating the app
+
+A package that is not in a store updates itself from its own release. So far the kit has the decisions
+(`appkit-mobile::update`, no network, no platform); fetching the files, reading a package and calling the installer
+of Android are not built yet.
+
+- The release holds the package, a record beside it (`android.json`: schema, commit, file name, checksum, size, digest
+  of the signing certificate, version code) and a list in the format of `sha256sum` that names both.
+- `Offer::read` takes the record and the list as untrusted text; `Offer::against` says whether it is newer. Newer means a
+  higher version code. A record without one is "no version number", never 0.
+- `Download` counts and hashes the bytes as they come in and stops at the first one too many.
+- `Offer::accepts` compares what Android reads from the downloaded file with the installed app: the same application id,
+  the same signing key, the version the record named, and newer. Anything else is thrown away with a reason
+  (`Refused::word`).
+
+The signing key is what makes a package trustworthy. The checksum comes from the same release, so it finds a broken
+download, not a forged one.
 
 ## Push
 

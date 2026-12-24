@@ -11,7 +11,9 @@
 //! * [`cache`]: the kept copy of what the hub answered, for the start and for a phone without a way to the
 //!   hub; it holds only what the hub sent this device;
 //! * [`state`]: what the phone keeps about its pairing, versioned and written atomically, and wholly
-//!   removed on unpairing.
+//!   removed on unpairing;
+//! * [`update`]: whether a published package of the app is newer, and whether the downloaded file is that package,
+//!   signed with the key of the installed app.
 //!
 //! The hub decides what a phone may see and do; nothing here filters or grants. What the page
 //! shows comes through [`link::Link::fetch`], which only reaches the routes of the app it was made for.
@@ -19,6 +21,7 @@
 pub mod cache;
 pub mod link;
 pub mod state;
+pub mod update;
 pub mod way;
 
 #[cfg(feature = "net")]
