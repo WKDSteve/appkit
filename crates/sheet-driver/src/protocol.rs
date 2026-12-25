@@ -20,7 +20,13 @@ const POLL: Duration = Duration::from_millis(20);
 /// changes what a step yields. 1: a shot of the client area down to its bottom edge (8e32a85),
 /// `scan`, `fill`, `contains`, `close`. 2: `press`, and a step after the program ended says that its window is gone.
 /// 3: the states `expanded` and `collapsed`, `focus`, a `click` that unfolds and folds, and `press` into a web page.
-pub const LEVEL: u64 = 3;
+/// 4: `tray` and `notice`, and `open` of a program without a window (`options.window` is `false`).
+pub const LEVEL: u64 = 4;
+/// How often the notification area is read again: it is the shell's, and every look asks another process.
+const SHELL_POLL: Duration = Duration::from_millis(200);
+/// How long a `notice` waits by default, in milliseconds: the shell shows a notification a moment after the program
+/// sent it.
+const NOTICE_MS: u64 = 5000;
 
 /// How a step names its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,8 +95,29 @@ pub struct Tree {
     pub cut: bool,
 }
 
+/// A notification on the screen, of the one sender a step names.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Notice {
+    pub title: String,
+    pub text: String,
+}
+
 /// The window of one program.
 pub trait Desktop {
+    /// Takes process `pid` without a window: one that sits in the notification area only. A step on its window fails.
+    fn attend(&mut self, pid: u32) -> Result<(), String>;
+    /// How many icons of the notification area have `icon` in their tooltip, those behind the arrow too. Looking
+    /// there opens the flyout; [`Desktop::tray_done`] closes it again.
+    fn icons(&mut self, icon: &str) -> Result<usize, String>;
+    /// Does what a click on the one icon with `icon` in its tooltip does.
+    fn icon_click(&mut self, icon: &str) -> Result<(), String>;
+    /// Opens the menu of the one icon with `icon` in its tooltip and chooses the entry called `item`. A menu without
+    /// that entry is closed again.
+    fn icon_menu(&mut self, icon: &str, item: &str) -> Result<(), String>;
+    /// Closes the flyout behind the arrow if a look opened it. One that was open before stays.
+    fn tray_done(&mut self);
+    /// The notifications on the screen now whose sender is called `sender`; those of other programs are not read.
+    fn notices(&mut self, sender: &str) -> Result<Vec<Notice>, String>;
     /// Finds the window of process `pid`, whose title contains `title` when one is given, and sizes it.
     fn open(
         &mut self,
@@ -135,6 +162,22 @@ pub struct NoDesktop;
 
 #[cfg(not(windows))]
 impl Desktop for NoDesktop {
+    fn attend(&mut self, _: u32) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn icons(&mut self, _: &str) -> Result<usize, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn icon_click(&mut self, _: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn icon_menu(&mut self, _: &str, _: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn tray_done(&mut self) {}
+    fn notices(&mut self, _: &str) -> Result<Vec<Notice>, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
     fn open(&mut self, _: u32, _: Option<&str>, _: u32, _: u32, _: Duration) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
     }
@@ -330,10 +373,116 @@ fn close_other(desktop: &mut dyn Desktop, window: &str, ms: u64) -> Result<(), S
     }
 }
 
+/// A field of a step that is a text, not empty; `None` when the step has none.
+fn text_field<'a>(step: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
+    match step.get(field) {
+        None => Ok(None),
+        Some(Value::String(s)) if !s.is_empty() => Ok(Some(s)),
+        Some(_) => Err(format!("{field} is a non-empty string")),
+    }
+}
+
+/// Waits until exactly `count` icons have `icon` in their tooltip.
+fn await_icons(desktop: &mut dyn Desktop, icon: &str, count: usize, ms: u64) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    loop {
+        // The shell builds its bar anew at times (a restart of the Explorer): a look that fails is "not yet".
+        let why = match desktop.icons(icon) {
+            Ok(n) if n == count => return Ok(()),
+            Ok(n) => format!("{n} icons have {icon:?} in their tooltip, not {count}"),
+            Err(why) => why,
+        };
+        if Instant::now() >= deadline {
+            return Err(format!("after {ms} ms: {why}"));
+        }
+        std::thread::sleep(SHELL_POLL);
+    }
+}
+
+/// `tray`: the icon of the program in the notification area is there (`count` times), is clicked (`activate`), or an
+/// entry of its menu is chosen (`item`).
+fn tray(desktop: &mut dyn Desktop, step: &Value, ms: u64) -> Result<(), String> {
+    let icon = text_field(step, "tray")?.ok_or("tray names a part of a tooltip")?;
+    let item = text_field(step, "item")?;
+    let click = match step.get("activate") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("activate is true".to_owned()),
+    };
+    let count = match step.get("count") {
+        None => None,
+        Some(n) => Some(
+            n.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or("count is a whole number from 0 on")?,
+        ),
+    };
+    if usize::from(item.is_some()) + usize::from(click) + usize::from(count.is_some()) > 1 {
+        return Err("a tray step has one of count, activate and item".to_owned());
+    }
+    await_icons(desktop, icon, count.unwrap_or(1), ms)?;
+    if click {
+        desktop.icon_click(icon)?;
+    }
+    if let Some(item) = item {
+        desktop.icon_menu(icon, item)?;
+    }
+    Ok(())
+}
+
+/// `notice`: waits until a notification of this sender is on the screen whose title and text hold the parts named.
+fn notice(desktop: &mut dyn Desktop, step: &Value, ms: u64) -> Result<(), String> {
+    let sender = text_field(step, "notice")?.ok_or("notice names the sender")?;
+    let title = text_field(step, "title")?.unwrap_or("");
+    let body = text_field(step, "text")?.unwrap_or("");
+    let deadline = Instant::now() + Duration::from_millis(ms);
+    // A notification goes away by itself: what was seen last is what the failure says.
+    let mut last = Vec::new();
+    loop {
+        let why = match desktop.notices(sender) {
+            Ok(now) => {
+                if now
+                    .iter()
+                    .any(|n| n.title.contains(title) && n.text.contains(body))
+                {
+                    return Ok(());
+                }
+                if !now.is_empty() {
+                    last = now;
+                }
+                None
+            }
+            Err(why) => Some(why),
+        };
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "after {ms} ms: {}",
+                match (why, last.last()) {
+                    (Some(why), _) => why,
+                    (None, Some(n)) => format!(
+                        "the notification of {sender:?} says {:?}, {:?}",
+                        n.title, n.text
+                    ),
+                    (None, None) => format!(
+                        "no notification of {sender:?} on the screen (does Windows hold them back, do not disturb?)"
+                    ),
+                }
+            ));
+        }
+        std::thread::sleep(SHELL_POLL);
+    }
+}
+
 fn step(desktop: &mut dyn Desktop, sheet: &Sheet, step: &Value) -> Result<Option<String>, String> {
     let timeout = step.get("timeout").and_then(Value::as_u64);
     if let Some(value) = step.get("wait") {
         await_want(desktop, &want(value)?, timeout.unwrap_or(WAIT_MS))?;
+    } else if step.get("tray").is_some() {
+        let done = tray(desktop, step, timeout.unwrap_or(WAIT_MS));
+        desktop.tray_done();
+        done?;
+    } else if step.get("notice").is_some() {
+        notice(desktop, step, timeout.unwrap_or(NOTICE_MS))?;
     } else if let Some(value) = step.get("close") {
         let window = value
             .as_str()
@@ -443,7 +592,13 @@ fn open(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
             .and_then(Value::as_u64)
             .unwrap_or(30_000),
     );
-    match desktop.open(pid, title, cols, rows, wait) {
+    let no_window = options.and_then(|o| o.get("window")) == Some(&Value::Bool(false));
+    let opened = if no_window {
+        desktop.attend(pid)
+    } else {
+        desktop.open(pid, title, cols, rows, wait)
+    };
+    match opened {
         Ok(()) => answer(&json!({ "ok": true })),
         Err(why) => answer(&json!({ "ok": false, "error": why })),
     }
@@ -583,6 +738,18 @@ mod tests {
         nodes: Vec<Node>,
         /// The keys pressed.
         pressed: Vec<String>,
+        /// Processes taken without a window.
+        attended: Vec<u32>,
+        /// The tooltips of the notification area, and the entries of every icon's menu.
+        tips: Vec<String>,
+        menu: Vec<String>,
+        /// Looks at the notification area that find nothing yet.
+        late: u32,
+        /// What was done to icons, and how often the flyout was put away.
+        done: Vec<String>,
+        put_away: u32,
+        /// The notifications on the screen, look by look, with their sender; the last one stays.
+        toasts: Vec<Vec<(String, Notice)>>,
     }
 
     impl Fake {
@@ -596,6 +763,43 @@ mod tests {
     }
 
     impl Desktop for Fake {
+        fn attend(&mut self, pid: u32) -> Result<(), String> {
+            self.attended.push(pid);
+            Ok(())
+        }
+        fn icons(&mut self, icon: &str) -> Result<usize, String> {
+            if self.late > 0 {
+                self.late -= 1;
+                return Ok(0);
+            }
+            Ok(self.tips.iter().filter(|t| t.contains(icon)).count())
+        }
+        fn icon_click(&mut self, icon: &str) -> Result<(), String> {
+            self.done.push(format!("click {icon}"));
+            Ok(())
+        }
+        fn icon_menu(&mut self, icon: &str, item: &str) -> Result<(), String> {
+            if !self.menu.iter().any(|i| i == item) {
+                return Err(format!("the menu has no entry {item:?}"));
+            }
+            self.done.push(format!("{icon}: {item}"));
+            Ok(())
+        }
+        fn tray_done(&mut self) {
+            self.put_away += 1;
+        }
+        fn notices(&mut self, sender: &str) -> Result<Vec<Notice>, String> {
+            let now = match self.toasts.len() {
+                0 => Vec::new(),
+                1 => self.toasts[0].clone(),
+                _ => self.toasts.remove(0),
+            };
+            Ok(now
+                .into_iter()
+                .filter(|(from, _)| from == sender)
+                .map(|(_, notice)| notice)
+                .collect())
+        }
         fn open(
             &mut self,
             pid: u32,
@@ -1283,5 +1487,118 @@ mod tests {
                 .is_some_and(|p| p.contains("more than 2")),
             "{a}"
         );
+    }
+
+    #[test]
+    fn a_program_without_a_window_is_taken_as_it_is() {
+        let mut f = fake();
+        let open = json!({ "cmd": "open", "options": { "pid": 7, "window": false } });
+        assert_eq!(send(&mut f, &open)["ok"], true);
+        assert_eq!(f.attended, [7]);
+        assert!(f.opened.is_empty());
+    }
+
+    #[test]
+    fn a_tray_step_waits_for_exactly_so_many_icons() {
+        let mut f = fake();
+        f.tips = vec!["demo: 2 runs".to_owned(), "other".to_owned()];
+        f.late = 1;
+        let one = json!({ "cmd": "step", "n": 1, "step": { "tray": "demo" } });
+        assert_eq!(send(&mut f, &one)["ok"], true);
+
+        f.tips.push("demo again".to_owned());
+        let two = json!({ "cmd": "step", "n": 1, "step": { "tray": "demo", "timeout": 1 } });
+        let said = send(&mut f, &two);
+        assert_eq!(said["ok"], false);
+        assert_eq!(
+            said["reason"],
+            "after 1 ms: 2 icons have \"demo\" in their tooltip, not 1"
+        );
+
+        f.tips.clear();
+        let gone = json!({ "cmd": "step", "n": 1, "step": { "tray": "demo", "count": 0 } });
+        assert_eq!(send(&mut f, &gone)["ok"], true);
+        assert_eq!(
+            f.put_away, 3,
+            "the flyout is put away after every step, a red one too"
+        );
+        assert!(f.done.is_empty());
+    }
+
+    #[test]
+    fn a_tray_step_clicks_the_one_icon_or_chooses_from_its_menu() {
+        let mut f = fake();
+        f.tips = vec!["demo".to_owned()];
+        f.menu = vec!["Quit".to_owned()];
+        for body in [
+            json!({ "tray": "demo", "activate": true }),
+            json!({ "tray": "demo", "item": "Quit" }),
+        ] {
+            let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+            assert_eq!(said["ok"], true, "{said}");
+        }
+        assert_eq!(f.done, ["click demo", "demo: Quit"]);
+
+        // of two icons none is clicked: a guess could end the wrong program
+        f.tips.push("demo 2".to_owned());
+        let body = json!({ "tray": "demo", "item": "Quit", "timeout": 1 });
+        let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+        assert_eq!(said["ok"], false);
+        assert_eq!(f.done.len(), 2);
+    }
+
+    #[test]
+    fn a_tray_step_that_says_two_things_does_nothing() {
+        let mut f = fake();
+        f.tips = vec!["demo".to_owned()];
+        f.menu = vec!["Quit".to_owned()];
+        for body in [
+            json!({ "tray": "demo", "activate": true, "item": "Quit" }),
+            json!({ "tray": "demo", "count": 1, "item": "Quit" }),
+            json!({ "tray": "demo", "activate": false }),
+            json!({ "tray": "demo", "count": -1 }),
+            json!({ "tray": "" }),
+            json!({ "tray": "demo", "item": 3 }),
+        ] {
+            let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+            assert_eq!(said["ok"], false, "{body}");
+        }
+        assert!(f.done.is_empty());
+    }
+
+    #[test]
+    fn a_notice_is_the_one_of_its_sender() {
+        let toast = |from: &str, title: &str, text: &str| {
+            (
+                from.to_owned(),
+                Notice {
+                    title: title.to_owned(),
+                    text: text.to_owned(),
+                },
+            )
+        };
+        let mut f = fake();
+        f.toasts = vec![
+            vec![],
+            vec![toast("mail", "Run failed", "private")],
+            vec![toast("demo", "Run failed", "3 of 40 specs")],
+        ];
+        let body = json!({ "notice": "demo", "title": "failed", "text": "3 of" });
+        let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+        assert_eq!(said["ok"], true, "{said}");
+
+        let body = json!({ "notice": "demo", "text": "4 of", "timeout": 1 });
+        let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+        assert_eq!(
+            said["reason"],
+            "after 1 ms: the notification of \"demo\" says \"Run failed\", \"3 of 40 specs\""
+        );
+
+        // what another program shows is not told
+        f.toasts = vec![vec![toast("mail", "Run failed", "private")]];
+        let body = json!({ "notice": "demo", "timeout": 1 });
+        let said = send(&mut f, &json!({ "cmd": "step", "n": 1, "step": body }));
+        assert_eq!(said["ok"], false);
+        assert!(!said.to_string().contains("private"), "{said}");
     }
 }

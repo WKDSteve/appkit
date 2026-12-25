@@ -32,6 +32,6 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# A window of its own for the test of a shot.
+# A window of its own for the test of a shot, an icon for the example `tray_fixture`.
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62", features = ["Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Win32_System_LibraryLoader", "Win32_UI_Shell"] }

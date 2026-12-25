@@ -35,7 +35,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::keys::Chord;
 use crate::press::{self, Target};
-use crate::protocol::{By, Desktop, Node, Seen, Tree};
+use crate::protocol::{By, Desktop, Node, Notice, Seen, Tree};
+
+mod shell;
 
 /// `PW_CLIENTONLY | PW_RENDERFULLCONTENT`: the client area only (the bitmap has its size; without the flag the
 /// window is drawn from its frame, and the title bar pushes the bottom edge out of the picture), and also what the
@@ -52,6 +54,8 @@ pub struct Uia {
     root: Option<IUIAutomationElement>,
     /// The app's process: its own windows are never "another program's".
     pid: Option<u32>,
+    /// The flyout behind the arrow of the taskbar is open because this driver opened it.
+    flyout_opened: bool,
 }
 
 struct Search {
@@ -348,6 +352,34 @@ fn seen(mut found: Vec<IUIAutomationElement>, name: &str, by: By) -> Result<Opti
 }
 
 impl Desktop for Uia {
+    fn attend(&mut self, pid: u32) -> Result<(), String> {
+        self.automation()?;
+        self.hwnd = None;
+        self.root = None;
+        self.pid = Some(pid);
+        Ok(())
+    }
+
+    fn icons(&mut self, icon: &str) -> Result<usize, String> {
+        self.count_icons(icon)
+    }
+
+    fn icon_click(&mut self, icon: &str) -> Result<(), String> {
+        self.click_icon(icon)
+    }
+
+    fn icon_menu(&mut self, icon: &str, item: &str) -> Result<(), String> {
+        self.choose(icon, item)
+    }
+
+    fn tray_done(&mut self) {
+        self.close_flyout();
+    }
+
+    fn notices(&mut self, sender: &str) -> Result<Vec<Notice>, String> {
+        self.toasts(sender)
+    }
+
     fn open(
         &mut self,
         pid: u32,
