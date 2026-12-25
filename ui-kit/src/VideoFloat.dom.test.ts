@@ -137,6 +137,36 @@ describe('the player over the page', () => {
     expect(times).toEqual([480]);
   });
 
+  it('leads with the arrows, Home and the chapter keys in a recording that names no length', async () => {
+    await show({ start: 30 });
+    await loaded(Number.POSITIVE_INFINITY);
+    let at = 30;
+    const set = (to: number) => {
+      if (!Number.isFinite(to)) throw new TypeError('not finite'); // as a browser does
+      at = to;
+    };
+    Object.defineProperty(video(), 'currentTime', { configurable: true, get: () => at, set });
+    let end = 0;
+    Object.defineProperty(video(), 'seekable', { configurable: true, get: () => ({ length: end > 0 ? 1 : 0, start: () => 0, end: () => end }) });
+    // No end is known: the step itself is, in both directions, and never before the start.
+    press(video(), 'ArrowRight');
+    expect(at).toBe(35);
+    press(video(), 'ArrowRight', { shiftKey: true });
+    expect(at).toBe(65);
+    press(video(), 'ArrowLeft');
+    expect(at).toBe(60);
+    press(video(), 'PageDown');
+    expect(at).toBe(90);
+    press(video(), 'Home');
+    expect(at).toBe(0);
+    press(video(), 'ArrowLeft');
+    expect(at).toBe(0);
+    // As far as it can be sought, and no further.
+    end = 20;
+    press(video(), 'ArrowRight', { shiftKey: true });
+    expect(at).toBe(20);
+  });
+
   it('stays open when Escape only drops a word that is being composed', async () => {
     const state = await show();
     await loaded();
