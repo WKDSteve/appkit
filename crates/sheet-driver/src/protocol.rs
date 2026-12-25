@@ -19,7 +19,8 @@ const POLL: Duration = Duration::from_millis(20);
 /// `version`). Raise it with every change a sheet can see: a new step, a new field, a fix that
 /// changes what a step yields. 1: a shot of the client area down to its bottom edge (8e32a85),
 /// `scan`, `fill`, `contains`, `close`. 2: `press`, and a step after the program ended says that its window is gone.
-pub const LEVEL: u64 = 2;
+/// 3: the states `expanded` and `collapsed`, `focus`, a `click` that unfolds and folds, and `press` into a web page.
+pub const LEVEL: u64 = 3;
 
 /// How a step names its element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -39,6 +40,10 @@ pub struct Want {
     pub by: By,
     /// `on` or `off`.
     pub state: Option<bool>,
+    /// The state `expanded` or `collapsed`.
+    pub expanded: Option<bool>,
+    /// Whether the keyboard's focus is on it.
+    pub focus: Option<bool>,
     pub value: Option<f64>,
     /// The text of a field (its value as UI Automation's ValuePattern reads it), whole.
     pub text: Option<String>,
@@ -51,6 +56,10 @@ pub struct Want {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Seen {
     pub state: Option<bool>,
+    /// Unfolded or folded; `None` for what does not fold.
+    pub expanded: Option<bool>,
+    /// The keyboard's focus is on it.
+    pub focus: bool,
     pub value: Option<f64>,
     /// The text of a field.
     pub text: Option<String>,
@@ -167,7 +176,7 @@ impl Desktop for NoDesktop {
 #[cfg(not(windows))]
 const UNSUPPORTED: &str = "this driver has only a Windows part so far";
 
-/// Reads what a `wait` or `expect` step wants: a name, or `{ name | contains, state, value, window }`.
+/// Reads what a `wait` or `expect` step wants: a name, or `{ name | contains, state, focus, value, text, window }`.
 fn want(value: &Value) -> Result<Want, String> {
     if let Some(name) = value.as_str() {
         return Ok(Want {
@@ -186,11 +195,22 @@ fn want(value: &Value) -> Result<Want, String> {
         }
         _ => return Err("it names no element".to_owned()),
     };
-    let state = match value.get("state").and_then(Value::as_str) {
+    let (state, expanded) = match value.get("state").and_then(Value::as_str) {
+        None => (None, None),
+        Some("on") => (Some(true), None),
+        Some("off") => (Some(false), None),
+        Some("expanded") => (None, Some(true)),
+        Some("collapsed") => (None, Some(false)),
+        Some(other) => {
+            return Err(format!(
+                "state is on or off, expanded or collapsed, not {other}"
+            ))
+        }
+    };
+    let focus = match value.get("focus") {
         None => None,
-        Some("on") => Some(true),
-        Some("off") => Some(false),
-        Some(other) => return Err(format!("state is on or off, not {other}")),
+        Some(Value::Bool(focus)) => Some(*focus),
+        Some(_) => return Err("focus is true or false".to_owned()),
     };
     let window = match value.get("window") {
         None => None,
@@ -201,6 +221,8 @@ fn want(value: &Value) -> Result<Want, String> {
         name: name.clone(),
         by,
         state,
+        expanded,
+        focus,
         value: value.get("value").and_then(Value::as_f64),
         text: match value.get("text") {
             None => None,
@@ -223,6 +245,24 @@ fn holds(want: &Want, seen: Option<&Seen>) -> Result<(), String> {
         && seen.state != Some(state)
     {
         return Err(format!("{:?} is {:?}", want.name, seen.state));
+    }
+    if let Some(expanded) = want.expanded
+        && seen.expanded != Some(expanded)
+    {
+        return Err(match seen.expanded {
+            Some(true) => format!("{:?} is expanded", want.name),
+            Some(false) => format!("{:?} is collapsed", want.name),
+            None => format!("{:?} does not fold", want.name),
+        });
+    }
+    if let Some(focus) = want.focus
+        && seen.focus != focus
+    {
+        return Err(format!(
+            "{:?} {} the focus",
+            want.name,
+            if seen.focus { "has" } else { "does not have" }
+        ));
     }
     if let Some(value) = want.value {
         // A level comes back through f32 and a scale: a hundredth is no difference a person hears.
@@ -702,16 +742,14 @@ mod tests {
             "mute".to_owned(),
             Seen {
                 state: Some(false),
-                value: None,
-                text: None,
+                ..Seen::default()
             },
         );
         f.elements.insert(
             "gain".to_owned(),
             Seen {
-                state: None,
                 value: Some(-3.0),
-                text: None,
+                ..Seen::default()
             },
         );
         f
@@ -723,6 +761,56 @@ mod tests {
 
     fn run(f: &mut Fake, body: &Value) -> Value {
         send(f, &json!({ "cmd": "step", "n": 1, "step": body }))
+    }
+
+    #[test]
+    fn a_step_asks_whether_an_element_is_unfolded_and_has_the_focus() {
+        let mut f = fake();
+        f.elements.insert(
+            "More".to_owned(),
+            Seen {
+                expanded: Some(false),
+                focus: true,
+                ..Seen::default()
+            },
+        );
+        for want in [
+            json!({ "name": "More", "state": "collapsed" }),
+            json!({ "name": "More", "focus": true }),
+            json!({ "name": "More", "state": "collapsed", "focus": true }),
+            json!({ "name": "mute", "state": "off", "focus": false }),
+        ] {
+            let a = run(&mut f, &json!({ "expect": want }));
+            assert_eq!(a["ok"], true, "{want}: {a}");
+        }
+        for (want, why) in [
+            (
+                json!({ "name": "More", "state": "expanded" }),
+                "is collapsed",
+            ),
+            (
+                json!({ "name": "mute", "state": "expanded" }),
+                "does not fold",
+            ),
+            (json!({ "name": "More", "focus": false }), "has the focus"),
+            (
+                json!({ "name": "mute", "focus": true }),
+                "does not have the focus",
+            ),
+            (json!({ "name": "More", "state": "on" }), "is None"),
+            (
+                json!({ "name": "More", "state": "open" }),
+                "expanded or collapsed",
+            ),
+            (json!({ "name": "More", "focus": "yes" }), "true or false"),
+        ] {
+            let a = run(&mut f, &json!({ "expect": want }));
+            assert_eq!(a["ok"], false, "{want}: {a}");
+            assert!(
+                a["reason"].as_str().is_some_and(|r| r.contains(why)),
+                "{want}: {a}"
+            );
+        }
     }
 
     #[test]

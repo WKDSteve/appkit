@@ -5,10 +5,14 @@
 //! is where a program looks for Shift (and the system for the character of a key), so the driver shares the input
 //! state of the window's thread while the key is down (`AttachThreadInput`), and sets it there. The keyboard state of
 //! other threads, the layout and the lock keys stay as they are.
+//!
+//! A web page in the window (WebView2) reads the keys of a window of its own, which belongs to the browser's process and
+//! lies inside the app's: a key posted to the app's window never reaches the page, so it goes there ([`page_in`]).
 #![allow(unsafe_code)]
 
 use std::time::Duration;
 
+use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -19,8 +23,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RIGHT, VK_RMENU, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, PeekMessageW, PostMessageW, SendMessageTimeoutW, MSG, PM_NOREMOVE,
-    SMTO_ABORTIFHUNG, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
+    EnumChildWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW,
+    PostMessageW, SendMessageTimeoutW, MSG, PM_NOREMOVE, SMTO_ABORTIFHUNG, WM_KEYDOWN, WM_KEYUP,
+    WM_NULL, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
 };
 
 use crate::keys::{Chord, Key};
@@ -52,6 +57,52 @@ impl Target {
         // SAFETY: a handle, which may be stale (the call then answers 0), and a local to write to.
         let thread = unsafe { GetWindowThreadProcessId(self.handle(), Some(&raw mut pid)) };
         (thread != 0 && pid == self.pid).then_some(thread)
+    }
+}
+
+/// The class of the window in which Chromium, and so WebView2, takes the keys of a page.
+const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+
+extern "system" fn collect_page(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `data` is the list `page_in` keeps alive for the whole of EnumChildWindows, which calls this on its thread.
+    let pages = unsafe { &mut *(data.0 as *mut Vec<Target>) };
+    let mut class = [0u16; 64];
+    // SAFETY: a window the system just listed and a buffer that outlives the call.
+    let length = unsafe { GetClassNameW(hwnd, &mut class) };
+    let class = String::from_utf16_lossy(&class[..usize::try_from(length).unwrap_or(0)]);
+    // SAFETY: the same window, only read.
+    if class == PAGE_CLASS && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        let mut pid = 0;
+        // SAFETY: the same window and a local to write to.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+        pages.push(Target {
+            hwnd: hwnd.0 as isize,
+            pid,
+        });
+    }
+    true.into()
+}
+
+/// The web page inside the app's window that takes its keys: `None` without one, an error with several (a guess would
+/// press in the wrong page). Only a window inside the app's own is ever taken.
+pub fn page_in(app: Target) -> Result<Option<Target>, String> {
+    let mut pages: Vec<Target> = Vec::new();
+    // SAFETY: the callback uses the pointer only while EnumChildWindows runs, and `pages` lives past it. The call
+    // answers nothing of use.
+    let _ = unsafe {
+        EnumChildWindows(
+            Some(app.handle()),
+            Some(collect_page),
+            LPARAM(&raw mut pages as isize),
+        )
+    };
+    match pages.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(*one)),
+        many => Err(format!(
+            "the window shows {} web pages, and a key goes to one",
+            many.len()
+        )),
     }
 }
 
@@ -385,8 +436,8 @@ mod tests {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, RegisterClassW,
-        TranslateMessage, PM_REMOVE, WM_CHAR, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_OVERLAPPEDWINDOW,
+        ShowWindow, TranslateMessage, PM_REMOVE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_CHAR,
+        WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     use super::*;
@@ -408,6 +459,8 @@ mod tests {
     }
 
     static GOT: Mutex<Vec<Got>> = Mutex::new(Vec::new());
+    /// The keys that went down in a page inside the window.
+    static IN_PAGE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
     /// One window at a time: they share [`GOT`].
     static ONE_WINDOW: Mutex<()> = Mutex::new(());
 
@@ -438,6 +491,53 @@ mod tests {
         }
     }
 
+    extern "system" fn record_page(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_KEYDOWN {
+            lock(&IN_PAGE).push(wparam.0);
+            return LRESULT(0);
+        }
+        // SAFETY: the messages of a window this test made, answered on its own thread.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    /// Shows the window of the test and puts `count` pages into it, with the class of Chromium's.
+    fn add_pages(parent: HWND, count: i32) {
+        // SAFETY: windows of this thread; they go away with their parent.
+        unsafe {
+            let instance = GetModuleHandleW(None).expect("module handle");
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(record_page),
+                hInstance: instance.into(),
+                lpszClassName: w!("Chrome_RenderWidgetHostHWND"),
+                ..WNDCLASSW::default()
+            };
+            RegisterClassW(&raw const class);
+            let _ = ShowWindow(parent, SW_SHOWNOACTIVATE);
+            for i in 0..count {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("Chrome_RenderWidgetHostHWND"),
+                    w!("page"),
+                    WS_CHILD | WS_VISIBLE,
+                    i * 50,
+                    0,
+                    50,
+                    50,
+                    Some(parent),
+                    None,
+                    Some(instance.into()),
+                    None,
+                )
+                .expect("a page");
+            }
+        }
+    }
+
     fn layouts() -> Vec<isize> {
         let mut list = [HKL::default(); 64];
         // SAFETY: a buffer that outlives the call.
@@ -449,7 +549,7 @@ mod tests {
     }
 
     /// The window, hidden, on the thread that calls this, with `layout` for this thread only.
-    fn window(layout: PCWSTR, stop: &AtomicBool, ready: &mpsc::Sender<isize>) {
+    fn window(layout: PCWSTR, pages: i32, stop: &AtomicBool, ready: &mpsc::Sender<isize>) {
         // SAFETY: a window and a layout of this thread, made and taken back here.
         unsafe {
             let before = layouts();
@@ -479,6 +579,9 @@ mod tests {
                 None,
             )
             .expect("a window");
+            if pages > 0 {
+                add_pages(hwnd, pages);
+            }
             let _ = ready.send(hwnd.0 as isize);
             let mut msg = MSG::default();
             while !stop.load(Ordering::SeqCst) {
@@ -498,14 +601,20 @@ mod tests {
 
     /// Runs `body` against the test window of this process, which goes away afterwards.
     fn with_window<T>(layout: PCWSTR, body: impl FnOnce(Target) -> T) -> T {
+        with_pages(layout, 0, body)
+    }
+
+    /// The same with `pages` web pages in the window.
+    fn with_pages<T>(layout: PCWSTR, pages: i32, body: impl FnOnce(Target) -> T) -> T {
         let _one = lock(&ONE_WINDOW);
         lock(&GOT).clear();
+        lock(&IN_PAGE).clear();
         let layout = layout.0 as usize;
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let owner = {
             let stop = stop.clone();
-            std::thread::spawn(move || window(PCWSTR(layout as *const u16), &stop, &tx))
+            std::thread::spawn(move || window(PCWSTR(layout as *const u16), pages, &stop, &tx))
         };
         let hwnd = rx
             .recv_timeout(Duration::from_secs(10))
@@ -633,6 +742,24 @@ mod tests {
                     .any(|g| g.msg == WM_SYSKEYDOWN && (g.bits >> 29) & 1 == 1),
                 "{got:?}"
             );
+        });
+    }
+
+    #[test]
+    fn a_key_goes_to_the_one_web_page_in_the_window() {
+        let escape = parse("Escape").expect("a key");
+        with_pages(GERMAN, 1, |target| {
+            assert_eq!(Uia::of(target).press(&escape), Ok(()));
+            assert_eq!(*lock(&IN_PAGE), [usize::from(VK_ESCAPE.0)]);
+            assert!(lock(&GOT).is_empty(), "the window itself gets no key");
+        });
+        with_pages(GERMAN, 2, |target| {
+            let why = Uia::of(target).press(&escape);
+            assert!(
+                why.as_ref().is_err_and(|e| e.contains("2 web pages")),
+                "{why:?}"
+            );
+            assert!(lock(&IN_PAGE).is_empty() && lock(&GOT).is_empty());
         });
     }
 

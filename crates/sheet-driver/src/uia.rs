@@ -19,12 +19,13 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+    CUIAutomation8, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded, IUIAutomation,
+    IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern,
     IUIAutomationRangeValuePattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern,
     IUIAutomationTreeWalker, IUIAutomationValuePattern, IUIAutomationWindowPattern, ToggleState_On,
-    TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_InvokePatternId, UIA_NamePropertyId,
-    UIA_RangeValuePatternId, UIA_SelectionItemPatternId, UIA_TextControlTypeId,
-    UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowPatternId,
+    TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId,
+    UIA_InvokePatternId, UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_SelectionItemPatternId,
+    UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowPatternId,
 };
 use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -323,7 +324,26 @@ fn seen(mut found: Vec<IUIAutomationElement>, name: &str, by: By) -> Result<Opti
             .ok()
             .and_then(|p| p.CurrentValue().ok())
             .map(|v| v.to_string());
-        Ok(Some(Seen { state, value, text }))
+        // `None` for what does not fold: a leaf of a tree, a button that only opens a dialog.
+        let expanded = element
+            .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+            .ok()
+            .and_then(|p| p.CurrentExpandCollapseState().ok())
+            .and_then(|s| match s {
+                s if s == ExpandCollapseState_Expanded => Some(true),
+                s if s == ExpandCollapseState_Collapsed => Some(false),
+                _ => None,
+            });
+        let focus = element
+            .CurrentHasKeyboardFocus()
+            .is_ok_and(|has| has.as_bool());
+        Ok(Some(Seen {
+            state,
+            expanded,
+            focus,
+            value,
+            text,
+        }))
     }
 }
 
@@ -446,18 +466,30 @@ impl Desktop for Uia {
 
     fn click(&mut self, name: &str) -> Result<(), String> {
         let element = self.one(name)?;
-        // SAFETY: counted references. A tab offers selection where a button offers invoke.
+        // SAFETY: counted references. A tab offers selection where a button offers invoke; a button that opens a menu
+        // or folds a part of a page offers only to unfold and to fold, and a click does the one it is not.
         unsafe {
             if let Ok(p) =
                 element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
             {
                 return p.Invoke().map_err(|e| text(&e));
             }
+            if let Ok(p) = element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                UIA_SelectionItemPatternId,
+            ) {
+                return p.Select().map_err(|e| text(&e));
+            }
             element
-                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
-                    UIA_SelectionItemPatternId,
+                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
                 )
-                .and_then(|p| p.Select())
+                .and_then(|p| {
+                    if p.CurrentExpandCollapseState()? == ExpandCollapseState_Expanded {
+                        p.Collapse()
+                    } else {
+                        p.Expand()
+                    }
+                })
         }
         .map_err(|e| format!("{name:?} cannot be clicked: {}", text(&e)))
     }
@@ -553,7 +585,8 @@ impl Desktop for Uia {
     }
 
     fn press(&mut self, chord: &Chord) -> Result<(), String> {
-        press::press(self.window()?, chord)
+        let window = self.window()?;
+        press::press(press::page_in(window)?.unwrap_or(window), chord)
     }
 
     fn shot(&mut self, file: &str) -> Result<(), String> {
