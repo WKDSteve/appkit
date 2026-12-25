@@ -297,6 +297,95 @@ async fn what_a_call_left_running_is_ended() {
     assert!(stops(&file).await, "the leftover outlived the call");
 }
 
+/// A process that left the group of the child is not reached by its end, and it holds the pipes:
+/// the call answers all the same, with everything the child wrote. (Windows ends it with the job.)
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_that_left_the_group_and_holds_the_output_does_not_hold_the_call() {
+    let dir = Scratch::new("child-detached");
+    let file = dir.join("beat");
+    let start = Instant::now();
+    let out = child::run(call(probe(&["detach", text(&file)])))
+        .await
+        .unwrap();
+    assert_eq!(out.code, Some(0));
+    assert_eq!(lines(&out.stdout), ["answer", "tail"]);
+    assert!(start.elapsed() < Duration::from_secs(20), "held");
+    assert!(beats(&file).await, "it did not outlive the call: no proof");
+    std::fs::write(dir.join("beat.stop"), "").unwrap();
+    assert!(stops(&file).await);
+
+    let file = dir.join("lines");
+    let mut told = Vec::new();
+    let code = child::run_lines(call(probe(&["detach", text(&file)])), |stream, line| {
+        told.push((stream, line.to_owned()));
+    })
+    .await
+    .unwrap();
+    assert_eq!(code, Some(0));
+    let want = ["answer", "tail"].map(|line| (Stream::Stdout, line.to_owned()));
+    assert_eq!(told, want);
+    std::fs::write(dir.join("lines.stop"), "").unwrap();
+    assert!(stops(&file).await);
+}
+
+/// A line callback that takes longer than the pipes of an ended child are read on: every line arrives. On Windows a
+/// pipe is read in pieces by another thread, so the rest of the output is still to come after each piece.
+#[tokio::test]
+async fn slow_lines_of_a_child_that_ended_all_arrive() {
+    let count = 600;
+    let text: String = (0..count).map(|i| format!("{i:099}\n")).collect();
+    let mut run = call(probe(&["cat"]));
+    // Less than a pipe holds: the child ends while most of it is unread.
+    run.stdin = text.into_bytes();
+    let mut told = 0;
+    let code = child::run_lines(run, |_, line| {
+        assert_eq!(line, format!("{told:099}"));
+        // Once in each of the first three pieces of 16 KiB: the child takes its input to the end during the first ones,
+        // so the third pause falls after its end, with a piece still unread.
+        if [0, 200, 350].contains(&told) {
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        told += 1;
+    })
+    .await
+    .unwrap();
+    assert_eq!((code, told), (Some(0), count));
+}
+
+/// The silence is counted from the last piece, not from the end of the child: a process that left the
+/// group and still writes for longer than that is read to its last line.
+#[cfg(unix)]
+#[tokio::test]
+async fn pipes_that_still_give_something_are_read_on_after_the_child_ended() {
+    let dir = Scratch::new("child-talks");
+    let file = dir.join("beat");
+    let out = child::run(call(probe(&["detach", text(&file), "3", "1200"])))
+        .await
+        .unwrap();
+    assert_eq!(out.code, Some(0));
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.ends_with("said 3\n"), "given up too early: {said:?}");
+    std::fs::write(dir.join("beat.stop"), "").unwrap();
+    assert!(stops(&file).await);
+}
+
+/// One that never stops writing: the call ends with its time, and not as if it had an answer.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_that_left_the_group_and_writes_on_ends_the_call_with_its_time() {
+    let dir = Scratch::new("child-talks-on");
+    let file = dir.join("beat");
+    let mut run = call(probe(&["detach", text(&file), "0", "100"]));
+    run.timeout = Duration::from_secs(5);
+    let start = Instant::now();
+    let answer = child::run(run).await;
+    assert!(matches!(answer, Err(ProcError::Timeout(_))), "{answer:?}");
+    assert!(start.elapsed() < Duration::from_secs(20), "held");
+    std::fs::write(dir.join("beat.stop"), "").unwrap();
+    assert!(stops(&file).await);
+}
+
 #[tokio::test]
 async fn what_a_call_left_running_on_purpose_stays() {
     let dir = Scratch::new("child-kept");

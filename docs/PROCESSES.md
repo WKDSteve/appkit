@@ -162,7 +162,11 @@ runs `install` in a terminal sees it there.
   child another thread starts at the moment the pipe is made can hold its write end until it ends
   (`crates/appkit-core/tests/group_watcher.rs`, both ways).
   Linux also gives the child itself the parent-death signal, as before.
-- A process that leaves its group (`setsid`) or its job on purpose is not ended.
+- A process that leaves its group (`setsid`) or its job on purpose is not ended. When it holds a pipe
+  of the child on Linux or macOS, `run` and `run_lines` with `Leftovers::End` answer when the child has
+  ended and nothing came for two seconds (the time `on_line` takes does not count), with what was
+  written until then. When it goes on writing, the call ends with its time, as an error. On Windows
+  it holds the call until the time is over.
 - With `Leftovers::Keep`, a process the child left running that holds one of the child's pipes
   keeps the call waiting until the time is over.
 
