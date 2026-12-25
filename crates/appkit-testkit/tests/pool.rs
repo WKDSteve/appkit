@@ -290,7 +290,7 @@ async fn body(response: axum::response::Response) -> Value {
 }
 
 #[tokio::test]
-async fn the_route_takes_one_word_and_only_the_pc_gets_the_commit() {
+async fn the_route_takes_one_word_and_only_the_pc_gets_the_repository_and_the_commit() {
     let engine = Engine::new(DOC);
     let pool = engine.pool(times(LONG, LONG));
     for bad in ["refresh=0", "refresh=", "days=7", "refresh=1&refresh=1"] {
@@ -300,11 +300,16 @@ async fn the_route_takes_one_word_and_only_the_pc_gets_the_commit() {
     assert_eq!(engine.asked().len(), 0);
     let pc = body(pool.respond(None, Some(&Caller::Pc)).await).await;
     assert_eq!(pc["machines"][0]["current"]["sha"], "0123abcd");
+    assert_eq!(pc["machines"][0]["current"]["repo"], "x.nvim");
     let phone = Caller::Device("d1".to_owned());
     for caller in [Some(&phone), None] {
         let cut = body(pool.respond(None, caller).await).await;
         assert_eq!(cut["machines"][0]["label"], "Old box");
-        assert_eq!(cut["machines"][0]["current"]["repo"], "x.nvim");
+        assert_eq!(
+            cut["machines"][0]["current"],
+            json!({ "what": "ci commit" })
+        );
+        assert!(!cut.to_string().contains("x.nvim"), "{cut}");
         assert!(!cut.to_string().contains("0123abcd"), "{cut}");
         assert!(!cut.to_string().contains("linux"), "{cut}");
     }

@@ -39,6 +39,15 @@
       }
     },
     {
+      "name": "busy, as a phone gets it: no repository, no commit",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "busy": 1, "free": 0, "current": {"what": "ci commit", "since": "2026-12-25T15:50:00Z"}, "last": [{"verdict": "CLEAN", "at": "2026-12-25T13:00:00Z"}]},
+      "state": "occupied",
+      "rows": {
+        "en": [["Places", "0 of 1 free"], ["Running", "ci commit, for 10 min"], ["Last run", "CLEAN, 3 h ago"]],
+        "de": [["Plätze", "0 von 1 frei"], ["Läuft", "ci commit, seit 10 min"], ["Letzter Lauf", "CLEAN, vor 3 Std"]]
+      }
+    },
+    {
       "name": "two places, one taken",
       "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 2, "busy": 1, "free": 1, "current": {"what": "ci commit", "repo": "example.nvim"}},
       "state": "online",

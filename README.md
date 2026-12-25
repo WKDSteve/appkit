@@ -181,7 +181,9 @@ in the folder of its program, never in the temp folder. A number the engine does
 Every new read starts the engine and connects to each machine of the list. So an open page comes back after a minute
 (`again`), a reload or a second window within 15 seconds gets the kept answer, and that there is no engine or one too old
 is kept for 10 minutes; `?refresh=1` asks at once, unless the last read is younger than 5 seconds. A list the engine cannot
-read is `failed`, not `empty`. `id` and `label` go to every page and phone as the person wrote them in that list. Each app that is open asks for itself, so two of them differ by a
+read is `failed`, not `empty`. `id` and `label` go to every page and phone as the person wrote them in that list. A phone
+gets no name of a repository, no commit and no capabilities, whatever level it has: of a run it gets its kind (`ci commit`, `land`;
+`busy` for one the kit does not know), since when it runs, and the verdicts. An app need not cut that itself. Each app that is open asks for itself, so two of them differ by a
 minute at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
 
 ## A hub in the background ends itself

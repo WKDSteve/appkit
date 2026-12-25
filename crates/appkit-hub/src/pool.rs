@@ -16,7 +16,9 @@
 //! * An open page asks by itself, and every new read starts the engine and connects to each machine. So `again` tells the
 //!   page to come back after [`AGAIN`], which is longer than an answer is kept: [`FRESH`] is for a reload.
 //! * Only the fields of the contract are passed on, with their lengths cut: a field the engine adds (an address, a user
-//!   name) never reaches a page, whatever the engine writes. A phone gets less: no commit, no capabilities.
+//!   name) never reaches a page, whatever the engine writes. A phone gets less: no
+//!   repository (its name may be a private one), no commit and no capabilities, and of what runs only a kind this
+//!   module knows ([`RUNS`]): the engine's words may name the repository again.
 //!
 //! The answer is `{ "schema": 1, "kind": "hub.pool", "status", "fetched", "stale", "again", "machines": [...] }`.
 //! `status` is `ok`, `empty` (the engine is there and lists no machine: nobody set up a pool), or why there is no new
@@ -70,6 +72,11 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 /// The variable that keeps the engine from lowering its own priority, and its word. An engine that takes `machines` for
 /// a heavy run got no CPU on a full machine: 44 s and more instead of 6 s.
 const KEEP_PRIORITY: (&str, &str) = ("TESTING_PRIORITY", "normal");
+
+/// What may run on a machine, as a phone is told it: how the engine's words for it begin. `busy` is its own word for a
+/// run nobody knows more of, and what a phone gets for every other one.
+pub const RUNS: [&str; 6] = ["ci commit", "testing ci", "the suite", "land", "chat", BUSY];
+const BUSY: &str = "busy";
 
 /// The program that answers: Neovim with the engine's script, or a `testing` program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -359,7 +366,17 @@ fn document(held: Option<&Held>, problem: Option<Problem>, again: Duration) -> V
     })
 }
 
-/// What a phone does not get: the commits, and what a machine can do.
+/// What a run is, without what else the engine wrote about it (`land 0123abc on origin/main (x.nvim)`).
+fn kind_of_run(what: &str) -> &'static str {
+    RUNS.into_iter()
+        .find(|kind| {
+            what.strip_prefix(kind)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        })
+        .unwrap_or(BUSY)
+}
+
+/// What a phone does not get: the repositories, the commits, and what a machine can do.
 fn cut_for_device(answer: &mut Value) {
     for machine in answer["machines"].as_array_mut().into_iter().flatten() {
         let Some(machine) = machine.as_object_mut() else {
@@ -367,10 +384,15 @@ fn cut_for_device(answer: &mut Value) {
         };
         machine.remove("capabilities");
         if let Some(current) = machine.get_mut("current").and_then(Value::as_object_mut) {
+            current.remove("repo");
             current.remove("sha");
+            if let Some(what) = current.get_mut("what") {
+                *what = kind_of_run(what.as_str().unwrap_or_default()).into();
+            }
         }
         let last = machine.get_mut("last").and_then(Value::as_array_mut);
         for row in last.into_iter().flatten().filter_map(Value::as_object_mut) {
+            row.remove("repo");
             row.remove("sha");
         }
     }
@@ -665,14 +687,35 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_gets_no_commit_and_no_capability() {
+    fn a_phone_gets_no_repository_no_commit_and_no_capability() {
         let mut answer = json!({ "machines": [{ "id": "a", "label": "A", "free": 1, "capabilities": ["linux"],
-            "current": { "what": "ci commit", "sha": "0123" }, "last": [{ "verdict": "CLEAN", "sha": "0123" }] }] });
+            "current": { "what": "ci commit", "repo": "x.nvim", "sha": "0123", "since": "s" },
+            "last": [{ "verdict": "CLEAN", "repo": "x.nvim", "sha": "0123", "at": "t", "duration_s": 3 }] }] });
         cut_for_device(&mut answer);
         assert_eq!(
             answer,
             json!({ "machines": [{ "id": "a", "label": "A", "free": 1,
-                "current": { "what": "ci commit" }, "last": [{ "verdict": "CLEAN" }] }] })
+                "current": { "what": "ci commit", "since": "s" },
+                "last": [{ "verdict": "CLEAN", "at": "t", "duration_s": 3 }] }] })
         );
+    }
+
+    #[test]
+    fn the_words_for_a_run_tell_a_phone_no_repository_either() {
+        for (what, kind) in [
+            ("land 0123abc on origin/main (x.nvim)", "land"),
+            ("ci commit 0123abc in x.nvim", "ci commit"),
+            ("testing ci full of x.nvim", "testing ci"),
+            ("the suite of x.nvim", "the suite"),
+            ("chat", "chat"),
+            ("busy", "busy"),
+            ("landscape.nvim", "busy"),
+            ("build x.nvim", "busy"),
+            ("", "busy"),
+        ] {
+            let mut answer = json!({ "machines": [{ "current": { "what": what } }] });
+            cut_for_device(&mut answer);
+            assert_eq!(answer["machines"][0]["current"]["what"], kind, "{what}");
+        }
     }
 }
