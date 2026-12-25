@@ -333,6 +333,62 @@ async fn ending_the_child_ends_it_with_what_it_started() {
     assert!(stops(&file).await, "the grandchild outlived its owner");
 }
 
+/// The child ended, a process it started still holds its stdout and stderr: the call returns
+/// what was read shortly afterwards, instead of running into its time limit. `session`: the
+/// process left the group (`setsid`), so nothing ends it. `group`: it was left running on purpose.
+#[cfg(unix)]
+async fn held_pipes(how: &str, leftovers: Leftovers) {
+    let dir = Scratch::new(&format!("child-held-{how}"));
+    let file = dir.join("beat");
+    let mut run = call(probe(&["hold-pipes", how, text(&file)]));
+    // Less than the half minute the holder lives at most.
+    run.timeout = Duration::from_secs(20);
+    run.leftovers = leftovers;
+
+    let began = Instant::now();
+    let out = child::run(run.clone()).await.unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(out.code, Some(0));
+    assert_eq!(lines(&out.stdout), ["answer", "tail"]);
+    assert!(
+        beats(&file).await,
+        "the holder does not live: the test proves nothing"
+    );
+
+    let mut seen = Vec::new();
+    let began = Instant::now();
+    let code = child::run_lines(run, |_, line| seen.push(line.to_owned()))
+        .await
+        .unwrap();
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(seen, ["answer", "tail"]);
+
+    // Nothing else ends them: tell them to stop before the folder is removed.
+    std::fs::write(dir.join("beat.stop"), "").unwrap();
+    assert!(stops(&file).await);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_that_left_the_group_and_holds_the_pipes_does_not_hold_the_call() {
+    held_pipes("session", Leftovers::End).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_kept_process_that_holds_the_pipes_does_not_hold_the_call() {
+    held_pipes("group", Leftovers::Keep).await;
+}
+
 /// An app (`child-probe app`) that is killed, not asked to end: nothing of it cleans up.
 /// Windows ends the job of the child, Linux sends the parent-death signal. macOS has neither
 /// (see the limits in `appkit_core::child`), so this is not tested there.

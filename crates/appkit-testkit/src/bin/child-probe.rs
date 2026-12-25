@@ -21,6 +21,9 @@
 //!   `<file>.stop` exists. A test sees a process live by the file growing.
 //! - `tree <file>`: starts `beat <file>` as a process of its own and then sleeps.
 //! - `leave <file>`: starts `beat <file>` as a process of its own and ends.
+//! - `hold-pipes <group|session> <file>`: starts `beat <file>` with this program's stdout and
+//!   stderr, in its group or (`session`, `setsid`; Linux and macOS) in a session of its own,
+//!   writes `answer` and `tail` without a line end once the beat runs, and ends.
 //! - `launch <file>`: as `leave`, but the way a hub starts a program of somebody else
 //!   (`appkit_hub::launch`): it holds no pipe of this program.
 //! - `start`: plays `<hub> start` for `background::start_from` (`tests/start_from.rs`): starts
@@ -99,6 +102,7 @@ fn main() {
             std::thread::sleep(Duration::from_secs(60));
         }
         "leave" => start_beat(&rest[0]),
+        "hold-pipes" => hold_pipes(&rest[0], &rest[1]),
         "launch" => {
             let me = std::env::current_exe().expect("the path of this program");
             let cwd = std::env::current_dir().expect("a working folder");
@@ -185,13 +189,55 @@ fn beaten(file: &str) {
 /// program ends or sleeps.
 #[allow(clippy::zombie_processes)]
 fn start_beat(file: &str) {
-    Command::new(std::env::current_exe().expect("the path of this program"))
-        .args(["beat", file])
-        .stdin(Stdio::null())
+    beat_command(file)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .expect("start the beat");
+}
+
+/// `beat <file>` of this program without a stdin; stdout and stderr are this program's.
+fn beat_command(file: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().expect("the path of this program"));
+    command.args(["beat", file]).stdin(Stdio::null());
+    command
+}
+
+/// A process that keeps the pipes of this program open after it ended.
+#[allow(clippy::zombie_processes)]
+fn hold_pipes(how: &str, file: &str) {
+    let mut command = beat_command(file);
+    if how == "session" {
+        own_session(&mut command);
+    }
+    command.spawn().expect("start the beat");
+    beaten(file);
+    print!("answer\ntail");
+    std::io::stdout().flush().expect("write stdout");
+}
+
+/// `command` starts in a session of its own, so also in a group of its own.
+#[cfg(unix)]
+fn own_session(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    unsafe extern "C" {
+        fn setsid() -> i32;
+    }
+    // SAFETY: `setsid` takes nothing and is safe to call between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            if setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn own_session(_command: &mut Command) {
+    panic!("no sessions here");
 }
 
 fn hub(how: &str, out: &str) {

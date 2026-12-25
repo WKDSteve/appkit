@@ -46,8 +46,13 @@
 //! - macOS has no `pipe2`: the watcher's pipe gets close-on-exec right after it is made, and a
 //!   child another thread starts in that moment holds its write end until it ends.
 //! - A process that leaves its group (`setsid`) or its job on purpose is not ended.
-//! - With [`Leftovers::Keep`], a process the child left running that holds one of the child's
-//!   pipes keeps the call waiting until the time is over.
+//! - Linux and macOS: once the child of a [`run`] or [`run_lines`] has ended, its pipes are read
+//!   for at most 2 s more (also past the time limit). A process that still holds one then (one
+//!   that left the group, or with [`Leftovers::Keep`] one left running on purpose) does not hold
+//!   the call: the pipe is given up, the call returns what was read with the child's exit status,
+//!   the log gets a line, and that process gets a broken pipe if it writes there again.
+//! - Windows: with [`Leftovers::Keep`], a process the child left running that holds one of the
+//!   child's pipes keeps the call waiting until the time is over.
 //! - Windows gives a console program a console also without a window, so a `conhost.exe`
 //!   runs beside such a child and ends with it.
 
@@ -70,6 +75,14 @@ mod unix;
 
 /// How long a killed child may take to be reaped.
 const REAP_GRACE: Duration = Duration::from_secs(2);
+
+/// How long the pipes of a call are still read after its child ended (Linux and macOS; see
+/// "Limits"). None on Windows: there the job ends what would hold them, and the call waits.
+const DRAIN: Option<Duration> = if cfg!(unix) {
+    Some(Duration::from_secs(2))
+} else {
+    None
+};
 
 /// Names of this process's environment that no child inherits ([`withhold_from_children`]).
 static WITHHELD: Mutex<Vec<OsString>> = Mutex::new(Vec::new());
@@ -581,18 +594,19 @@ async fn read_limited<R>(
     mut reader: R,
     limit: usize,
     stream: &'static str,
-) -> Result<Vec<u8>, ProcError>
+    // The caller's: what was read stays there when the pipe is given up.
+    buf: &mut Vec<u8>,
+) -> Result<(), ProcError>
 where
     R: AsyncRead + Unpin,
 {
-    let mut buf = Vec::new();
     // On the heap: the futures of a call are moved, and two such blocks in each would be copied
     // on the stack every time.
     let mut chunk = vec![0u8; 16 * 1024];
     loop {
         let n = reader.read(&mut chunk).await.map_err(ProcError::Io)?;
         if n == 0 {
-            return Ok(buf);
+            return Ok(());
         }
         if buf.len() + n > limit {
             return Err(ProcError::TooLarge { stream, limit });
@@ -634,6 +648,16 @@ impl Stream {
     }
 }
 
+/// One line for `on_line`, without a carriage return at its end.
+fn hand_over<F>(on_line: &Mutex<F>, stream: Stream, line: &[u8])
+where
+    F: FnMut(Stream, &str),
+{
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    let mut on_line = on_line.lock().unwrap_or_else(PoisonError::into_inner);
+    on_line(stream, &String::from_utf8_lossy(line));
+}
+
 /// Hand every line of `reader` to `on_line` as it arrives; more than `limit` bytes in all is an
 /// error. A line is what stands before a line feed, without a carriage return at its end; bytes
 /// that are no UTF-8 become the replacement character.
@@ -642,17 +666,13 @@ async fn read_lines<R, F>(
     limit: usize,
     stream: Stream,
     on_line: &Mutex<F>,
+    // The caller's: a line without its end stays there when the pipe is given up.
+    pending: &mut Vec<u8>,
 ) -> Result<(), ProcError>
 where
     R: AsyncRead + Unpin,
     F: FnMut(Stream, &str),
 {
-    let emit = |line: &[u8]| {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let mut on_line = on_line.lock().unwrap_or_else(PoisonError::into_inner);
-        on_line(stream, &String::from_utf8_lossy(line));
-    };
-    let mut pending: Vec<u8> = Vec::new();
     let mut total = 0usize;
     // On the heap: the futures of a call are moved, and two such blocks in each would be copied
     // on the stack every time.
@@ -662,7 +682,7 @@ where
         if n == 0 {
             // What the child wrote last without ending the line.
             if !pending.is_empty() {
-                emit(&pending);
+                hand_over(on_line, stream, &std::mem::take(pending));
             }
             return Ok(());
         }
@@ -676,7 +696,7 @@ where
         let mut rest = &chunk[..n];
         while let Some(at) = rest.iter().position(|b| *b == b'\n') {
             pending.extend_from_slice(&rest[..at]);
-            emit(&pending);
+            hand_over(on_line, stream, pending);
             pending.clear();
             rest = &rest[at + 1..];
         }
@@ -684,14 +704,55 @@ where
     }
 }
 
+/// Wait for the end of a child (`exit`) and of its `pipes`; the first error of either ends the
+/// wait. The child has `timeout` to end. Without a `drain` the pipes share that time. With one,
+/// they get that long after the child ended, whatever is left of the time, and pipes still open
+/// then are given up: the answer says `false` for them.
+async fn exit_and_pipes<E>(
+    pipes: impl Future<Output = Result<(), ProcError>>,
+    exit: impl Future<Output = Result<E, ProcError>>,
+    timeout: Duration,
+    drain: Option<Duration>,
+) -> Result<(E, bool), ProcError> {
+    // One deadline for the whole call: the pipes and the wait share it, so the time is never
+    // granted twice.
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut pipes = Box::pin(pipes);
+    let mut exit = Box::pin(exit);
+    let mut read = false;
+    let ended = async {
+        loop {
+            tokio::select! {
+                done = &mut pipes, if !read => {
+                    done?;
+                    read = true;
+                }
+                status = &mut exit => return status,
+            }
+        }
+    };
+    let status = tokio::time::timeout_at(deadline, ended)
+        .await
+        .map_err(|_| ProcError::Timeout(timeout))??;
+    if read {
+        return Ok((status, true));
+    }
+    let until = drain.map_or(deadline, |drain| tokio::time::Instant::now() + drain);
+    match tokio::time::timeout_at(until, pipes).await {
+        Ok(done) => done.map(|()| (status, true)),
+        Err(_) if drain.is_some() => Ok((status, false)),
+        Err(_) => Err(ProcError::Timeout(timeout)),
+    }
+}
+
 /// The part every call shares: wait for the pipes and the end of the child within the time,
 /// deal with what the child left running, and end everything when something went wrong.
-async fn finish<T>(
+async fn finish(
     mut owned: Owned,
     timeout: Duration,
     leftovers: Leftovers,
-    pipes: impl Future<Output = Result<T, ProcError>>,
-) -> Result<(T, ExitStatus), ProcError> {
+    pipes: impl Future<Output = Result<(), ProcError>>,
+) -> Result<ExitStatus, ProcError> {
     // What the child left running is ended as soon as the child itself has ended, not after the
     // pipes: a leftover that inherited a pipe would hold it open until the time is over.
     let child = &mut owned.child;
@@ -706,19 +767,20 @@ async fn finish<T>(
         Ok(status)
     };
 
-    // One deadline for the whole call: the pipes and the wait share it, so the time is never
-    // granted twice.
-    let deadline = tokio::time::Instant::now() + timeout;
-    let both = Box::pin(async { tokio::try_join!(pipes, exit) });
-    let failure = match tokio::time::timeout_at(deadline, both).await {
-        Ok(Ok(done)) => {
+    let failure = match exit_and_pipes(pipes, exit, timeout, DRAIN).await {
+        Ok((status, read)) => {
+            if !read {
+                log(&format!(
+                    "child of {} ended, but a pipe of it was still open afterwards (a process it started holds it): what was read is returned",
+                    owned.what
+                ));
+            }
             if leftovers == Leftovers::Keep {
                 owned.tree.release();
             }
-            return Ok(done);
+            return Ok(status);
         }
-        Ok(Err(e)) => e,
-        Err(_) => ProcError::Timeout(timeout),
+        Err(e) => e,
     };
 
     // Every way that gets here ends the child and what it started.
@@ -757,14 +819,16 @@ async fn call_pipes(
 /// (the child and what it started are ended first); [`ProcError::Io`] when a pipe failed.
 pub async fn run(run: Run) -> Result<Output, ProcError> {
     let (owned, stdin, stdout, stderr) = call_pipes(&run.start).await?;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
     let pipes = async {
         tokio::try_join!(
             write_stdin(stdin, run.stdin),
-            read_limited(stdout, run.max_stdout, "stdout"),
-            read_limited(stderr, run.max_stderr, "stderr"),
+            read_limited(stdout, run.max_stdout, "stdout", &mut out),
+            read_limited(stderr, run.max_stderr, "stderr", &mut err),
         )
+        .map(|_| ())
     };
-    let (((), out, err), status) = finish(owned, run.timeout, run.leftovers, pipes).await?;
+    let status = finish(owned, run.timeout, run.leftovers, pipes).await?;
     Ok(Output {
         code: status.code(),
         stdout: out,
@@ -786,13 +850,90 @@ where
 {
     let (owned, stdin, stdout, stderr) = call_pipes(&run.start).await?;
     let on_line = Mutex::new(on_line);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
     let pipes = async {
         tokio::try_join!(
             write_stdin(stdin, run.stdin),
-            read_lines(stdout, run.max_stdout, Stream::Stdout, &on_line),
-            read_lines(stderr, run.max_stderr, Stream::Stderr, &on_line),
+            read_lines(stdout, run.max_stdout, Stream::Stdout, &on_line, &mut out),
+            read_lines(stderr, run.max_stderr, Stream::Stderr, &on_line, &mut err),
         )
+        .map(|_| ())
     };
-    let (_, status) = finish(owned, run.timeout, run.leftovers, pipes).await?;
+    let status = finish(owned, run.timeout, run.leftovers, pipes).await?;
+    // A pipe that was given up may hold the start of a line.
+    for (stream, pending) in [(Stream::Stdout, out), (Stream::Stderr, err)] {
+        if !pending.is_empty() {
+            hand_over(&on_line, stream, &pending);
+        }
+    }
     Ok(status.code())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::{pending, ready};
+
+    use super::*;
+
+    const LONG: Duration = Duration::from_secs(20);
+    const SHORT: Duration = Duration::from_millis(100);
+
+    async fn after<T>(wait: Duration, value: T) -> Result<T, ProcError> {
+        tokio::time::sleep(wait).await;
+        Ok(value)
+    }
+
+    #[tokio::test]
+    async fn pipes_that_stay_open_after_the_child_ended_are_given_up() {
+        let began = std::time::Instant::now();
+        let got = exit_and_pipes(pending(), ready(Ok(7)), LONG, Some(SHORT)).await;
+        assert!(matches!(got, Ok((7, false))), "{got:?}");
+        assert!(began.elapsed() < LONG / 2);
+    }
+
+    #[tokio::test]
+    async fn pipes_that_close_within_the_drain_are_read_to_their_end() {
+        let got = exit_and_pipes(after(SHORT, ()), ready(Ok(7)), LONG, Some(LONG)).await;
+        assert!(matches!(got, Ok((7, true))), "{got:?}");
+        // Also when the pipes are done before the child is.
+        let got = exit_and_pipes(ready(Ok(())), after(SHORT, 7), LONG, Some(SHORT)).await;
+        assert!(matches!(got, Ok((7, true))), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn the_drain_holds_also_past_the_time_limit() {
+        let got = exit_and_pipes(after(SHORT * 4, ()), ready(Ok(7)), SHORT, Some(LONG)).await;
+        assert!(matches!(got, Ok((7, true))), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn a_child_that_does_not_end_is_a_timeout_with_and_without_a_drain() {
+        for drain in [None, Some(SHORT)] {
+            let exit = pending::<Result<(), ProcError>>();
+            let got = exit_and_pipes(ready(Ok(())), exit, SHORT, drain).await;
+            assert!(
+                matches!(got, Err(ProcError::Timeout(t)) if t == SHORT),
+                "{got:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_drain_open_pipes_are_a_timeout() {
+        let got = exit_and_pipes(pending(), ready(Ok(7)), SHORT, None).await;
+        assert!(matches!(got, Err(ProcError::Timeout(_))), "{got:?}");
+    }
+
+    #[tokio::test]
+    async fn an_error_of_the_pipes_ends_the_wait_before_and_after_the_child() {
+        let broken = || ready(Err(ProcError::Io(io::Error::other("broken"))));
+        let got = exit_and_pipes(broken(), pending::<Result<(), _>>(), LONG, Some(LONG)).await;
+        assert!(matches!(got, Err(ProcError::Io(_))), "{got:?}");
+        let late = async {
+            tokio::time::sleep(SHORT).await;
+            broken().await
+        };
+        let got = exit_and_pipes(late, ready(Ok(7)), LONG, Some(LONG)).await;
+        assert!(matches!(got, Err(ProcError::Io(_))), "{got:?}");
+    }
 }

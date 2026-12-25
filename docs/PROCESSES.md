@@ -163,8 +163,13 @@ runs `install` in a terminal sees it there.
   (`crates/appkit-core/tests/group_watcher.rs`, both ways).
   Linux also gives the child itself the parent-death signal, as before.
 - A process that leaves its group (`setsid`) or its job on purpose is not ended.
-- With `Leftovers::Keep`, a process the child left running that holds one of the child's pipes
-  keeps the call waiting until the time is over.
+- Linux and macOS: once the child of `run` or `run_lines` has ended, its pipes are read for at most
+  2 s more (also past the time limit). A process that still holds one then (it left the group, or
+  with `Leftovers::Keep` it was left running on purpose) does not hold the call: the pipe is given
+  up, the call returns what was read with the child's exit status, the log gets a line, and that
+  process gets a broken pipe if it writes there again.
+- Windows: with `Leftovers::Keep`, a process the child left running that holds one of the child's
+  pipes keeps the call waiting until the time is over.
 
 ### The folder dialog
 
