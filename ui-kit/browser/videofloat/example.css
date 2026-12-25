@@ -1,0 +1,15 @@
+/* The page around the player. */
+main {
+  padding: 1rem;
+  max-width: 40rem;
+}
+/* The places in the text: buttons in the colours of the page (the browser's own are too faint in the dark). */
+button[data-at] {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-block-size: 24px;
+  cursor: pointer;
+}

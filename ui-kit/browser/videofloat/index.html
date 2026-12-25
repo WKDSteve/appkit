@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VideoFloat</title>
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>Weekly, 12 December</h1>
+      <p>
+        The plan was agreed at <button type="button" id="stamp" data-at="312">05:12</button>, the open questions came
+        up at <button type="button" id="late" data-at="420">07:00</button>.
+      </p>
+      <p><label>Notes <input id="notes" type="text" /></label></p>
+      <p id="said" aria-live="polite"></p>
+    </main>
+    <div id="player"></div>
+  </body>
+</html>

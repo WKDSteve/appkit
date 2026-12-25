@@ -12,6 +12,8 @@ import EmojiPicker from './EmojiPicker.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
 import SignOutButton from './SignOutButton.svelte';
+import VideoFloat from './VideoFloat.svelte';
+import { videoFloatLabels } from './video-time';
 import { contextTarget, ContextRegistry } from './contextmenu';
 import { emojiPickerLabels, loadEmojis } from './emoji';
 import { kitTexts, lookup } from './i18n';
@@ -180,6 +182,30 @@ describe('axe on the widgets', () => {
     flushSync();
     await settle();
     expect(document.querySelector('select')).toBeNull();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('VideoFloat, with a recording and its chapters, and while it is read', async () => {
+    // jsdom has a dialog but shows nothing: show() only sets `open`.
+    HTMLDialogElement.prototype.show = function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    };
+    const labels = videoFloatLabels((key) => lookup(kitTexts.en, key));
+    const chapters = [
+      { start: 0, end: 90, title: 'Welcome' },
+      { start: 90, end: 300, title: 'The plan' },
+    ];
+    const props = { open: true, src: 'blob:one', title: 'Weekly', chapters, labels, onclose: noop, oninsertstamp: noop, onchapterhere: noop };
+    app = mount(VideoFloat, { target: document.body, props });
+    flushSync();
+    await settle();
+    expect(document.querySelectorAll('[data-video-chapters] button')).toHaveLength(2);
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+    await unmount(app);
+    app = mount(VideoFloat, { target: document.body, props: { ...props, src: null, progress: 0.4 } });
+    flushSync();
+    await settle();
+    expect(document.querySelector('[data-video-loading]')).not.toBeNull();
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
   });
 
