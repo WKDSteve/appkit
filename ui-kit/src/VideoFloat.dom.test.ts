@@ -122,6 +122,29 @@ describe('the player over the page', () => {
     expect(video().currentTime).toBe(600);
   });
 
+  it('goes to the end of a recording that names no length as far as it can be sought, and stays where no end is known', async () => {
+    // What a browser recorded itself: its length is Infinity, and a browser throws at a time that is not finite.
+    await show({ start: 30 });
+    await loaded(Number.POSITIVE_INFINITY);
+    const times: number[] = [];
+    Object.defineProperty(video(), 'currentTime', { configurable: true, get: () => times.at(-1) ?? 30, set: (at: number) => times.push(at) });
+    let end = 0;
+    Object.defineProperty(video(), 'seekable', { configurable: true, get: () => ({ length: end > 0 ? 1 : 0, start: () => 0, end: () => end }) });
+    press(video(), 'End');
+    expect(times).toEqual([]);
+    end = 480;
+    press(video(), 'End');
+    expect(times).toEqual([480]);
+  });
+
+  it('stays open when Escape only drops a word that is being composed', async () => {
+    const state = await show();
+    await loaded();
+    press(dialog(), 'Escape', { isComposing: true });
+    expect(dialog().open).toBe(true);
+    expect(state.onclose).not.toHaveBeenCalled();
+  });
+
   it('takes a key once: the browser does not handle it again, and the page does not see it', async () => {
     await show();
     await loaded();

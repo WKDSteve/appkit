@@ -97,11 +97,23 @@
     return () => document.removeEventListener('focusin', outside);
   });
 
+  /**
+   * The end of the recording, as far as the browser knows it: a recording a browser wrote itself often names no length
+   * (`Infinity`), and then the end is as far as it can be sought. Infinity when neither is known.
+   */
+  function lengthOf(of: HTMLVideoElement): number {
+    if (Number.isFinite(of.duration)) return of.duration;
+    const reach = of.seekable.length > 0 ? of.seekable.end(of.seekable.length - 1) : 0;
+    return Number.isFinite(reach) && reach > 0 ? reach : Number.POSITIVE_INFINITY;
+  }
+
   /** Leads to `to`, inside the recording (its length is not known before its first data). */
   function lead(to: number): void {
     if (!media) return;
-    const length = Number.isFinite(media.duration) ? media.duration : Number.POSITIVE_INFINITY;
-    media.currentTime = Math.min(Math.max(0, to), length);
+    const at = Math.min(Math.max(0, to), lengthOf(media));
+    // "To the end" of a recording whose end nobody knows: a browser throws at a time that is not finite.
+    if (!Number.isFinite(at)) return;
+    media.currentTime = at;
     now = media.currentTime;
   }
 
@@ -144,6 +156,8 @@
    * handle that moves the window keeps its arrow keys.
    */
   function onkeydown(event: KeyboardEvent): void {
+    // A key that belongs to a word being composed (Japanese, Chinese): Escape drops the word, not the player.
+    if (event.isComposing) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.closest('[data-float-move]') && event.key !== 'Escape') return;
     const action = playerAction(event, { tag: target?.tagName ?? '', editable: target?.isContentEditable === true });
