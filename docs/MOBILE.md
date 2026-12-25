@@ -23,7 +23,7 @@ the ruleset `mobile` of the maintainer's rules (`MOB-*`, `MSEC-*`, `AND-*`); thi
   hub's own port on both ends: the guard takes `127.0.0.1:<its port>` as the host.
 - A cloned vault is read only. The hub is not involved, so the data classes are the clone's: a vault (or an export)
   with private parts is never cloned onto a phone, and the app refuses one that says it holds any.
-- Folder or repo on the phone is planned: `appkit-web/github` (the transport over
+- Folder or repo on the phone is planned as a way; the kit already has its parts: `appkit-web/github` (the transport over
   `api.github.com`, the only GitHub host that sends CORS headers), `appkit-web/working-copy` (the copy in the Origin
   Private File System, its changes, a pull that never overwrites) and a panel in `appkit-ui`. The phone writes its own
   repository there (`createCommitOnBranch` with the head it read, so only a fast-forward, signed by GitHub); that is no
@@ -59,7 +59,7 @@ page (Svelte)  --ipcFetch-->  shell (Rust, appkit-mobile)  --HTTPS or tunnel--> 
 
 The hub cuts, never the phone:
 
-- A route reaches a device only when the app released it: `GuardRules::with_device_route(path)`. Every other route
+- A route reaches a device only when the app released it: `GuardRules::with_device_route(path, level)`. Every other route
   below `/api/` answers a device `403 not_for_devices` before it runs, the core's choice of vault among them. An app
   that releases nothing gives a device nothing.
 - A released route reads who asks (`Caller::Pc` or `Caller::Device(id)`, set by the guard) and gives a device only data
