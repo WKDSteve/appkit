@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canConfirm, confirmHeader, confirmMessage, deviceLogin, loginMessage, NoConfirmKey, pairDevice, type DeviceDeps, type DeviceRecord, type DeviceRecordStore } from './device';
+import golden from './device-login.golden.json';
+import { canConfirm, confirmHeader, confirmMessage, deviceLogin, loginMessage, NoConfirmKey, pairDevice, publicKeyHex, signLogin, type DeviceDeps, type DeviceRecord, type DeviceRecordStore } from './device';
 
 // Node's WebCrypto, the same API as the browser's.
 const subtle = globalThis.crypto.subtle;
@@ -143,6 +144,22 @@ describe('device keys', () => {
 
   it('writes the login message the hub checks, byte for byte', () => {
     expect(loginMessage('http://127.0.0.1:1', 'ab', 'cd')).toBe('appkit-device-login/1\nhttp://127.0.0.1:1\nab\ncd');
+  });
+
+  it('signs what the golden file says, which the hub is tested against as well', async () => {
+    const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
+    const privateKey = await subtle.importKey('jwk', golden.test_key.jwk, algorithm, false, ['sign']);
+    const publicKey = await subtle.importKey('raw', fromHex(golden.test_key.public), algorithm, true, ['verify']);
+    const keys = { privateKey, publicKey };
+    expect(await publicKeyHex(subtle, keys)).toBe(golden.test_key.public);
+    expect(golden.logins.length).toBeGreaterThanOrEqual(2);
+    for (const { origin, device, challenge, message, signature } of golden.logins) {
+      const verify = (hex: string) =>
+        subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, fromHex(hex), new TextEncoder().encode(message));
+      expect(loginMessage(origin, device, challenge)).toBe(message);
+      expect(await verify(await signLogin(subtle, keys, origin, device, challenge))).toBe(true);
+      expect(await verify(signature)).toBe(true);
+    }
   });
 });
 

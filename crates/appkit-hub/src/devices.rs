@@ -575,6 +575,28 @@ mod tests {
         assert!(s.list()[0].last_used.is_some());
     }
 
+    /// The same examples the page's client is tested against (`ui-kit/src/device.test.ts`).
+    #[test]
+    fn the_login_message_is_the_one_of_the_golden_file() {
+        let golden: serde_json::Value =
+            serde_json::from_str(include_str!("../../../ui-kit/src/device-login.golden.json"))
+                .unwrap();
+        let (signing, public) = key(7);
+        assert_eq!(golden["test_key"]["public"], public);
+        let logins = golden["logins"].as_array().unwrap();
+        assert!(logins.len() >= 2);
+        for login in logins {
+            let of = |name: &str| login[name].as_str().unwrap();
+            let message = login_message(of("origin"), of("device"), of("challenge"));
+            assert_eq!(message, of("message"));
+            let signature = Signature::from_slice(&decode_hex(of("signature")).unwrap()).unwrap();
+            let verified = signing
+                .verifying_key()
+                .verify(message.as_bytes(), &signature);
+            assert!(verified.is_ok(), "{message}");
+        }
+    }
+
     #[test]
     fn a_login_is_refused_for_another_key_origin_device_or_an_old_challenge() {
         let (s, clock, _d) = store("refuse");
