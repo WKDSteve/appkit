@@ -20,6 +20,7 @@
     "./conflicts": "./src/conflicts.ts",
     "./copy": "./src/copy.ts",
     "./device": "./src/device.ts",
+    "./device-login.golden.json": "./src/device-login.golden.json",
     "./contextmenu": "./src/contextmenu.ts",
     "./docs": "./src/docs.ts",
     "./emoji": "./src/emoji.ts",
