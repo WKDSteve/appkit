@@ -1,0 +1,585 @@
+//! The pool of machines, for every app: which computers take runs of testing.nvim, whether they are awake, how many
+//! places are free and what runs on them.
+//!
+//! Nothing of it is worked out here. The hub starts the engine's `testing machines --json` as a child and passes on the
+//! fields of its one document (`testing-machines/1`); which machine is free is the engine's word, and a number it does
+//! not say is missing, never guessed.
+//!
+//! * Read only and never a trigger: the command is fixed, a request says at most `refresh=1`. The engine wakes no
+//!   machine for it. An app opens the route to a phone at [`crate::Level::Read`].
+//! * The page is never held up: the command has a time limit ([`LIMIT`]), a good answer is kept for a short while
+//!   ([`FRESH`]), and pages that come together wait for the same start. When the engine fails after one good answer, the
+//!   page gets that answer again, marked `stale`, with the time it was read.
+//! * An app without the engine does not look for it over and over: that it is missing or too old is kept for
+//!   [`GONE`]. `refresh=1` looks again at once. `again` tells the page when a new ask is worth it.
+//! * Only the fields of the contract are passed on, with their lengths cut: a field the engine adds (an address, a user
+//!   name) never reaches a page, whatever the engine writes. A phone gets less: no commit, no capabilities.
+//!
+//! The answer is `{ "schema": 1, "kind": "hub.pool", "status", "fetched", "stale", "again", "machines": [...] }`.
+//! `status` is `ok`, `empty` (the engine is there and lists no machine: nobody set up a pool), or why there is no new
+//! list: `unavailable` (no engine), `unsupported` (an engine without the command), `timeout` or `failed` (it gave no
+//! document). `fetched` is when the held list was read, in seconds since 1970; `again` is in seconds.
+//!
+//! Several apps at once each ask the engine themselves, so what they show differs by [`FRESH`] at most. No app holds a
+//! place on a machine: the lock is on the machine, and this module starts nothing there.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use appkit_core::child::{self, Environment, Leftovers, ProcError, Run, Start};
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde_json::{json, Map, Value};
+
+use crate::{error_body, json_response, parse_query, Caller};
+
+/// The contract of the document the engine prints.
+pub const SCHEMA: &str = "testing-machines/1";
+
+/// How long the command may take: less than the 30 seconds a hub gives a request and the 15 s of a phone's link. The
+/// engine gives each machine 3 s to connect and 8 s in all, side by side.
+pub const LIMIT: Duration = Duration::from_secs(12);
+
+/// How long an answer is good for a page that asks again (a reload, a second window, a phone).
+pub const FRESH: Duration = Duration::from_secs(15);
+
+/// How long it is kept that there is no engine, or one without the command.
+pub const GONE: Duration = Duration::from_secs(600);
+
+/// The most machines, last results and capabilities that are taken over.
+const MAX_MACHINES: usize = 32;
+const MAX_LAST: usize = 10;
+const MAX_CAPABILITIES: usize = 16;
+/// The longest text of a field.
+const MAX_TEXT: usize = 80;
+/// The largest document: far more than a pool of a few machines writes.
+const MAX_OUTPUT: usize = 1024 * 1024;
+
+/// The variable that keeps the engine from lowering its own priority, and its word. An engine that takes `machines` for
+/// a heavy run got no CPU on a full machine: 44 s and more instead of 6 s.
+const KEEP_PRIORITY: (&str, &str) = ("TESTING_PRIORITY", "normal");
+
+/// The program that answers: Neovim with the engine's script, or a `testing` program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PoolProgram {
+    pub program: PathBuf,
+    /// What stands before the words of the command (`-l <script>` for Neovim).
+    pub args: Vec<OsString>,
+    /// The whole environment of the child; nothing of the hub's own is added but the priority.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// How an app finds the engine. It is asked again after [`GONE`] and by `refresh=1`, on a thread that may block.
+pub type FindEngine = Arc<dyn Fn() -> Option<PoolProgram> + Send + Sync>;
+
+/// Why there is no new list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem {
+    /// The app found no engine.
+    Unavailable,
+    /// The engine does not know `testing machines`: it is older than the command.
+    Unsupported,
+    /// The time of [`LIMIT`] was up.
+    Timeout,
+    /// The engine could not be started or gave no document.
+    Failed,
+}
+
+impl Problem {
+    /// The word the page gets in `status`.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::Unsupported => "unsupported",
+            Self::Timeout => "timeout",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Whether only somebody who sets something up changes it.
+    fn lasts(self) -> bool {
+        matches!(self, Self::Unavailable | Self::Unsupported)
+    }
+}
+
+/// How long the parts of an answer are kept. [`Default`] is what an app takes; tests take less.
+#[derive(Debug, Clone, Copy)]
+pub struct PoolTimes {
+    pub limit: Duration,
+    pub fresh: Duration,
+    pub gone: Duration,
+}
+
+impl Default for PoolTimes {
+    fn default() -> Self {
+        Self {
+            limit: LIMIT,
+            fresh: FRESH,
+            gone: GONE,
+        }
+    }
+}
+
+/// A list that was read, and when.
+#[derive(Debug, Clone)]
+struct Held {
+    at: Instant,
+    unix: u64,
+    machines: Vec<Value>,
+}
+
+/// The last good list, and why the last start gave none (with when).
+#[derive(Debug, Default)]
+struct Known {
+    held: Option<Held>,
+    failed: Option<(Instant, Problem)>,
+}
+
+/// The ask of the machines: how the engine is found, what is known, and the one command at a time.
+pub struct Pool {
+    find: FindEngine,
+    times: PoolTimes,
+    busy: tokio::sync::Mutex<()>,
+    known: Mutex<Known>,
+}
+
+impl Pool {
+    #[must_use]
+    pub fn new(find: FindEngine) -> Self {
+        Self::with_times(find, PoolTimes::default())
+    }
+
+    #[must_use]
+    pub fn with_times(find: FindEngine, times: PoolTimes) -> Self {
+        Self {
+            find,
+            times,
+            busy: tokio::sync::Mutex::new(()),
+            known: Mutex::new(Known::default()),
+        }
+    }
+
+    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn kept_for(&self, problem: Problem) -> Duration {
+        if problem.lasts() {
+            self.times.gone
+        } else {
+            self.times.fresh
+        }
+    }
+
+    /// The document of the last start when it is still good: read at `since` or later where that is said, else for as
+    /// long as it is kept.
+    fn answer_known(&self, since: Option<Instant>) -> Option<Value> {
+        let known = self.known();
+        // the newer of the two is what the last start said
+        let failed = known
+            .failed
+            .filter(|(at, _)| known.held.as_ref().is_none_or(|h| h.at <= *at));
+        let (at, kept, problem) = match (failed, &known.held) {
+            (Some((at, problem)), _) => (at, self.kept_for(problem), Some(problem)),
+            (None, Some(held)) => (held.at, self.times.fresh, None),
+            (None, None) => return None,
+        };
+        let left = kept.saturating_sub(at.elapsed());
+        let good = since.map_or(!left.is_zero(), |since| at >= since);
+        good.then(|| document(known.held.as_ref(), problem, left))
+    }
+
+    /// The answer for a page: what is known while it is good, else a new read. `refresh` always starts one, unless
+    /// another page's read ended while this one waited for its turn.
+    pub async fn answer(&self, refresh: bool) -> Value {
+        if !refresh && let Some(answer) = self.answer_known(None) {
+            return answer;
+        }
+        // One command at a time: a page that comes while it runs waits for the same one.
+        let came = Instant::now();
+        let _one = self.busy.lock().await;
+        if let Some(answer) = self.answer_known(refresh.then_some(came)) {
+            return answer;
+        }
+        let read = self.read().await;
+        let now = Instant::now();
+        let mut known = self.known();
+        match read {
+            Ok(machines) => {
+                known.held = Some(Held {
+                    at: now,
+                    unix: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs()),
+                    machines,
+                });
+                known.failed = None;
+                document(known.held.as_ref(), None, self.times.fresh)
+            }
+            Err(problem) => {
+                known.failed = Some((now, problem));
+                document(known.held.as_ref(), Some(problem), self.kept_for(problem))
+            }
+        }
+    }
+
+    async fn read(&self) -> Result<Vec<Value>, Problem> {
+        let find = Arc::clone(&self.find);
+        let program = tokio::task::spawn_blocking(move || find())
+            .await
+            .map_err(|_| Problem::Failed)?
+            .ok_or(Problem::Unavailable)?;
+        let (name, word) = KEEP_PRIORITY;
+        let env = program
+            .env
+            .into_iter()
+            .filter(|(n, _)| !n.eq_ignore_ascii_case(name))
+            .chain(std::iter::once((name.into(), word.into())))
+            .collect();
+        let start = Start::as_given("pool machines", &program.program)
+            .args(&program.args)
+            .args(["machines", "--json"])
+            .env(Environment::Only(env))
+            // not a checkout: the command reads the list of the person and no project
+            .cwd(std::env::temp_dir());
+        let out = child::run(Run {
+            start,
+            stdin: Vec::new(),
+            timeout: self.times.limit,
+            max_stdout: MAX_OUTPUT,
+            max_stderr: MAX_OUTPUT,
+            leftovers: Leftovers::End,
+        })
+        .await
+        .map_err(|error| match error {
+            ProcError::Timeout(_) => Problem::Timeout,
+            ProcError::Spawn(e) => {
+                eprintln!("pool: the engine could not be started: {e}");
+                Problem::Failed
+            }
+            ProcError::TooLarge { .. } | ProcError::Io(_) => Problem::Failed,
+        })?;
+        let parsed = parse(&out.stdout, out.code);
+        if parsed == Err(Problem::Failed) {
+            // one line for the log of the hub, never for a page
+            let line = String::from_utf8_lossy(&out.stderr);
+            let line = line.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+            eprintln!(
+                "pool: the engine gave no document (exit {:?}): {}",
+                out.code,
+                line.chars().take(200).collect::<String>()
+            );
+        }
+        parsed
+    }
+
+    /// The route of an app, `GET <its path>[?refresh=1]`. Always `200` with a document; why there is no list is in its
+    /// `status`, so that the page says it in a sentence. A query of another form is `400`. A request the guard did not
+    /// mark as the PC's gets what a phone gets.
+    pub async fn respond(&self, query: Option<&str>, caller: Option<&Caller>) -> Response {
+        let refresh = match parse_query(query, &["refresh"]) {
+            Ok(q) => match q.get("refresh").map(String::as_str) {
+                None => false,
+                Some("1") => true,
+                Some(_) => return error_body(StatusCode::BAD_REQUEST, "bad_query", "refresh is 1"),
+            },
+            Err(why) => return error_body(StatusCode::BAD_REQUEST, "bad_query", why),
+        };
+        let mut answer = self.answer(refresh).await;
+        if caller != Some(&Caller::Pc) {
+            cut_for_device(&mut answer);
+        }
+        json_response(StatusCode::OK, answer.to_string(), None)
+    }
+}
+
+/// The answer for a page; `left` is how long it is still kept.
+fn document(held: Option<&Held>, problem: Option<Problem>, left: Duration) -> Value {
+    let status = match (problem, held) {
+        (Some(problem), _) => problem.word(),
+        (None, Some(h)) if h.machines.is_empty() => "empty",
+        (None, _) => "ok",
+    };
+    json!({
+        "schema": 1,
+        "kind": "hub.pool",
+        "status": status,
+        "stale": problem.is_some() && held.is_some(),
+        "fetched": held.map(|h| h.unix),
+        // rounded up: a page that asks then finds it no longer kept
+        "again": left.as_millis().div_ceil(1000) as u64,
+        "machines": held.map(|h| h.machines.clone()).unwrap_or_default(),
+    })
+}
+
+/// What a phone does not get: the commits, and what a machine can do.
+fn cut_for_device(answer: &mut Value) {
+    for machine in answer["machines"].as_array_mut().into_iter().flatten() {
+        let Some(machine) = machine.as_object_mut() else {
+            continue;
+        };
+        machine.remove("capabilities");
+        if let Some(current) = machine.get_mut("current").and_then(Value::as_object_mut) {
+            current.remove("sha");
+        }
+        let last = machine.get_mut("last").and_then(Value::as_array_mut);
+        for row in last.into_iter().flatten().filter_map(Value::as_object_mut) {
+            row.remove("sha");
+        }
+    }
+}
+
+/// The machines in what the command printed: the whole text is the document, or its last line. `Unsupported` is only
+/// the wrong use of an engine that does not know the command: exit 2 (its usage on stderr) and nothing on stdout. Any
+/// other end without a document (a Lua error, a broken list of machines) is `Failed`.
+fn parse(out: &[u8], code: Option<i32>) -> Result<Vec<Value>, Problem> {
+    let text = std::str::from_utf8(out).map_err(|_| Problem::Failed)?;
+    let doc = serde_json::from_str::<Value>(text.trim()).or_else(|_| {
+        let line = text.lines().rev().find(|l| !l.trim().is_empty());
+        serde_json::from_str::<Value>(line.unwrap_or_default())
+    });
+    let Ok(doc) = doc else {
+        return Err(if code == Some(2) && text.trim().is_empty() {
+            Problem::Unsupported
+        } else {
+            Problem::Failed
+        });
+    };
+    if doc["schema"] != SCHEMA {
+        return Err(Problem::Failed);
+    }
+    let list = doc["machines"].as_array().ok_or(Problem::Failed)?;
+    // An id names a machine once: a second one of the same (also after the cut to MAX_TEXT) is left out.
+    let mut seen = std::collections::HashSet::new();
+    Ok(list
+        .iter()
+        .take(MAX_MACHINES)
+        .filter_map(machine)
+        .filter(|m| {
+            m["id"]
+                .as_str()
+                .is_some_and(|id| seen.insert(id.to_owned()))
+        })
+        .collect())
+}
+
+/// A text of the contract: one line, printable, cut. `None` for what is no text or is empty.
+fn text(value: &Value) -> Option<String> {
+    let clean: String = value
+        .as_str()?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_TEXT)
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// A whole number that is not negative.
+fn count(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| {
+        // `12.0` of a writer that has only floats; nothing else is a count
+        value
+            .as_f64()
+            .filter(|f| f.is_finite() && *f >= 0.0 && f.fract() == 0.0 && *f < 1e12)
+            .map(|f| f as u64)
+    })
+}
+
+/// The fields of `raw` that are texts and those that are counts; `None` when nothing is left.
+fn part(raw: &Value, texts: &[&str], counts: &[&str]) -> Option<Value> {
+    let mut out = Map::new();
+    for key in texts {
+        if let Some(v) = text(&raw[*key]) {
+            out.insert((*key).to_owned(), v.into());
+        }
+    }
+    for key in counts {
+        if let Some(v) = count(&raw[*key]) {
+            out.insert((*key).to_owned(), v.into());
+        }
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
+/// One machine with the fields of the contract and no other. A machine without an id is none. A `state` the page does
+/// not know is `unknown`.
+fn machine(raw: &Value) -> Option<Value> {
+    let id = text(&raw["id"])?;
+    let mut out = Map::new();
+    if let Some(Value::Object(plain)) =
+        part(raw, &["checked"], &["slots", "busy", "free", "waiting"])
+    {
+        out.extend(plain);
+    }
+    let label = text(&raw["label"]).unwrap_or_else(|| id.clone());
+    out.insert("label".to_owned(), label.into());
+    out.insert("id".to_owned(), id.into());
+    if let Some(kind) = raw["kind"]
+        .as_str()
+        .filter(|k| matches!(*k, "local" | "wsl" | "ssh"))
+    {
+        out.insert("kind".to_owned(), kind.into());
+    }
+    let state = raw["state"]
+        .as_str()
+        .filter(|s| matches!(*s, "online" | "asleep" | "offline"));
+    out.insert("state".to_owned(), state.unwrap_or("unknown").into());
+    if let Some(wake) = raw["wake"].as_bool() {
+        out.insert("wake".to_owned(), wake.into());
+    }
+    let words = raw["capabilities"].as_array().into_iter().flatten();
+    let words: Vec<Value> = words
+        .filter_map(text)
+        .take(MAX_CAPABILITIES)
+        .map(Value::from)
+        .collect();
+    out.insert("capabilities".to_owned(), Value::Array(words));
+    if let Some(mut load) = part(&raw["load"], &[], &["cpu_percent", "mem_free_mb"]) {
+        if let Some(cpu) = load["cpu_percent"].as_u64() {
+            load["cpu_percent"] = cpu.min(100).into();
+        }
+        out.insert("load".to_owned(), load);
+    }
+    if let Some(current) = part(&raw["current"], &["what", "repo", "sha", "since"], &[]) {
+        out.insert("current".to_owned(), current);
+    }
+    if let Some(list) = raw["last"].as_array() {
+        let rows = list.iter().take(MAX_LAST).filter_map(|r| {
+            text(&r["verdict"])?;
+            part(r, &["verdict", "repo", "sha", "at"], &["duration_s"])
+        });
+        out.insert("last".to_owned(), rows.collect());
+    }
+    if let Some(stats) = part(&raw["stats"], &[], &["runs_7d", "busy_s_7d", "green_7d"]) {
+        out.insert("stats".to_owned(), stats);
+    }
+    Some(Value::Object(out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(text: &str) -> Result<Vec<Value>, Problem> {
+        parse(text.as_bytes(), Some(0))
+    }
+
+    #[test]
+    fn only_the_fields_of_the_contract_are_passed_on() {
+        let list = doc(
+            r#"{"schema":"testing-machines/1","host":"secret","machines":[{"id":"box1","label":"Old box","kind":"ssh",
+            "state":"online","addr":"192.0.2.10","user":"tester","mac":"02:00:00:00:00:01","capabilities":["linux","rust"],
+            "slots":2,"busy":1,"free":1,"waiting":3,"wake":true,"load":{"cpu_percent":12,"mem_free_mb":4100,"name":"secret"},
+            "current":{"what":"ci commit","repo":"x.nvim","sha":"0123abcd","since":"2026-12-23T18:58:00Z","cmd":"secret"},
+            "last":[{"repo":"x.nvim","sha":"0123abcd","verdict":"CLEAN","at":"t","duration_s":164,"path":"/home/secret"},{"repo":"y"}],
+            "stats":{"runs_7d":12,"busy_s_7d":4200,"green_7d":11,"token":"secret"}}]}"#,
+        )
+        .expect("a list");
+        assert_eq!(
+            list,
+            [
+                json!({"id":"box1","label":"Old box","kind":"ssh","state":"online","capabilities":["linux","rust"],
+                "slots":2,"busy":1,"free":1,"waiting":3,"wake":true,"load":{"cpu_percent":12,"mem_free_mb":4100},
+                "current":{"what":"ci commit","repo":"x.nvim","sha":"0123abcd","since":"2026-12-23T18:58:00Z"},
+                "last":[{"repo":"x.nvim","sha":"0123abcd","verdict":"CLEAN","at":"t","duration_s":164}],
+                "stats":{"runs_7d":12,"busy_s_7d":4200,"green_7d":11}})
+            ]
+        );
+    }
+
+    /// The example the page and a phone app are tested with is an answer of this module: every machine of it comes out
+    /// as it stands.
+    #[test]
+    fn the_example_of_the_page_is_an_answer_of_this_module() {
+        let golden: Value =
+            serde_json::from_str(include_str!("../../../ui-kit/src/pool.golden.json"))
+                .expect("the example is JSON");
+        let engine = json!({ "schema": SCHEMA, "machines": golden["machines"] });
+        let list = parse(engine.to_string().as_bytes(), Some(0)).expect("a list");
+        let held = Held {
+            at: Instant::now(),
+            unix: golden["fetched"].as_u64().expect("a time"),
+            machines: list,
+        };
+        assert_eq!(document(Some(&held), None, FRESH), golden);
+    }
+
+    #[test]
+    fn what_the_engine_does_not_say_stays_missing_and_is_never_worked_out() {
+        let list = doc(
+            r#"{"schema":"testing-machines/1","machines":[{"id":"a","state":"hibernating"},
+            {"id":"b","state":"online","slots":1,"free":null},{"label":"no id"}]}"#,
+        )
+        .expect("a list");
+        assert_eq!(list.len(), 2, "a machine without an id is none");
+        assert_eq!(list[0]["state"], "unknown");
+        assert_eq!(list[0]["label"], "a");
+        for part in ["free", "busy", "load", "current", "last", "stats", "kind"] {
+            assert!(list[1].get(part).is_none(), "{part}");
+        }
+    }
+
+    #[test]
+    fn texts_are_cut_and_numbers_are_sane() {
+        let long = "x".repeat(500);
+        let list = doc(&format!(
+            r#"{{"schema":"testing-machines/1","machines":[{{"id":"{long}","label":"a\u001b[31m\nb","free":-1,
+            "slots":2.0,"load":{{"cpu_percent":900,"mem_free_mb":-5}},"stats":{{"runs_7d":"many"}}}}]}}"#
+        ))
+        .expect("a list");
+        assert_eq!(list[0]["id"].as_str().map(str::len), Some(MAX_TEXT));
+        assert_eq!(list[0]["label"], "a [31m b");
+        assert_eq!(list[0]["slots"], 2);
+        assert_eq!(list[0]["load"], json!({ "cpu_percent": 100 }));
+        assert!(list[0].get("free").is_none());
+        assert!(list[0].get("stats").is_none());
+    }
+
+    #[test]
+    fn only_the_wrong_use_of_an_old_engine_is_unsupported_everything_else_is_failed() {
+        assert_eq!(parse(b"", Some(2)), Err(Problem::Unsupported));
+        for (out, code) in [
+            (&b""[..], Some(1)),
+            (b"", None),
+            (b"", Some(0)),
+            (b"E5113: Lua chunk: boom\n", Some(2)),
+            (b"\xff", Some(0)),
+            (br#"{"schema":"testing-export/1","machines":[]}"#, Some(0)),
+            (br#"{"schema":"testing-machines/1"}"#, Some(0)),
+        ] {
+            assert_eq!(parse(out, code), Err(Problem::Failed), "{out:?} {code:?}");
+        }
+        // a line before the document (a warning of the engine) does no harm
+        assert_eq!(
+            doc("a note\n{\"schema\":\"testing-machines/1\",\"machines\":[]}\n"),
+            Ok(vec![])
+        );
+    }
+
+    #[test]
+    fn an_id_names_a_machine_once_also_after_the_cut() {
+        let long = "x".repeat(MAX_TEXT);
+        let list = doc(&format!(
+            r#"{{"schema":"testing-machines/1","machines":[{{"id":"a"}},{{"id":"a","state":"online"}},{{"id":"{long}a"}},{{"id":"{long}b"}}]}}"#
+        ))
+        .expect("a list");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["state"], "unknown", "the first of an id stays");
+    }
+
+    #[test]
+    fn a_phone_gets_no_commit_and_no_capability() {
+        let mut answer = json!({ "machines": [{ "id": "a", "label": "A", "free": 1, "capabilities": ["linux"],
+            "current": { "what": "ci commit", "sha": "0123" }, "last": [{ "verdict": "CLEAN", "sha": "0123" }] }] });
+        cut_for_device(&mut answer);
+        assert_eq!(
+            answer,
+            json!({ "machines": [{ "id": "a", "label": "A", "free": 1,
+                "current": { "what": "ci commit" }, "last": [{ "verdict": "CLEAN" }] }] })
+        );
+    }
+}

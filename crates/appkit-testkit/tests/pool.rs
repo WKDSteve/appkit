@@ -1,0 +1,214 @@
+//! `appkit_hub::pool` against a stand-in for the engine (`child-probe machines-engine <folder>`): how often it is
+//! started, with which words, and what a page gets when it is slow, old or not there.
+
+use std::ffi::OsString;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use appkit_hub::pool::{Pool, PoolProgram, PoolTimes};
+use appkit_hub::Caller;
+use appkit_scratch::Scratch;
+use serde_json::{json, Value};
+
+const PROBE: &str = env!("CARGO_BIN_EXE_child-probe");
+
+const DOC: &str = r#"{ "schema": "testing-machines/1", "machines": [
+  { "id": "box1", "label": "Old box", "state": "online", "addr": "192.0.2.10", "slots": 1, "free": 0,
+    "capabilities": ["linux"], "current": { "what": "ci commit", "repo": "x.nvim", "sha": "0123abcd" } },
+  { "id": "box2", "state": "asleep" } ] }"#;
+
+struct Engine {
+    dir: Scratch,
+    looked: Arc<AtomicUsize>,
+}
+
+impl Engine {
+    fn new(doc: &str) -> Self {
+        let dir = Scratch::new("pool");
+        std::fs::write(dir.join("doc.json"), doc).unwrap();
+        Self {
+            dir,
+            looked: Arc::default(),
+        }
+    }
+
+    /// A pool whose engine is there as long as `doc.json` is.
+    fn pool(&self, times: PoolTimes) -> Pool {
+        let (dir, looked) = (self.dir.to_path_buf(), Arc::clone(&self.looked));
+        let find = move || {
+            looked.fetch_add(1, Ordering::SeqCst);
+            dir.join("doc.json").is_file().then(|| PoolProgram {
+                program: PROBE.into(),
+                args: vec!["machines-engine".into(), dir.clone().into_os_string()],
+                env: ["PATH", "SystemRoot", "TEMP", "TMP"]
+                    .iter()
+                    .filter_map(|n| std::env::var_os(n).map(|v| (OsString::from(n), v)))
+                    .chain([("testing_priority".into(), "low".into())])
+                    .collect(),
+            })
+        };
+        Pool::with_times(Arc::new(find), times)
+    }
+
+    fn mode(&self, mode: &str) {
+        std::fs::write(self.dir.join("mode.txt"), mode).unwrap();
+    }
+
+    /// The words of each start, and the priority the child was told to keep.
+    fn asked(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join("asked.txt"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn looked(&self) -> usize {
+        self.looked.load(Ordering::SeqCst)
+    }
+}
+
+fn times(fresh: Duration, gone: Duration) -> PoolTimes {
+    PoolTimes {
+        limit: Duration::from_secs(20),
+        fresh,
+        gone,
+    }
+}
+
+const LONG: Duration = Duration::from_secs(600);
+
+#[tokio::test]
+async fn pages_that_come_together_or_soon_share_one_start_with_fixed_words() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(LONG, LONG));
+    let (one, two) = tokio::join!(pool.answer(false), pool.answer(false));
+    assert_eq!(one["status"], "ok", "{one}");
+    assert_eq!(one["machines"], two["machines"]);
+    assert_eq!(one["fetched"], two["fetched"]);
+    assert_eq!(one["stale"], false);
+    assert!(one["fetched"].as_u64().is_some_and(|t| t > 1_700_000_000));
+    assert_eq!(one["machines"][0]["free"], 0);
+    assert!(!one.to_string().contains("192.0.2.10"), "{one}");
+    assert_eq!(pool.answer(false).await["fetched"], one["fetched"]);
+    assert_eq!(engine.asked(), ["machines --json priority=normal"]);
+}
+
+/// A page that comes late to a kept answer is told what is left of its time, not the whole of it again.
+#[tokio::test]
+async fn a_kept_answer_says_how_long_it_is_still_good() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(LONG, LONG));
+    let first = pool.answer(false).await["again"].as_u64().expect("seconds");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let later = pool.answer(false).await["again"].as_u64().expect("seconds");
+    assert!(later + 2 <= first, "{first} then {later}");
+    assert_eq!(engine.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn read_again_starts_one_more_and_two_of_them_at_once_share_it() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(LONG, LONG));
+    pool.answer(false).await;
+    let (one, two) = tokio::join!(pool.answer(true), pool.answer(true));
+    assert_eq!(one["fetched"], two["fetched"]);
+    assert_eq!(engine.asked().len(), 2);
+    pool.answer(true).await;
+    assert_eq!(engine.asked().len(), 3, "a later one asks anew");
+}
+
+#[tokio::test]
+async fn an_app_without_the_engine_does_not_look_for_it_at_every_ask() {
+    let engine = Engine::new(DOC);
+    std::fs::rename(engine.dir.join("doc.json"), engine.dir.join("away")).unwrap();
+    // fresh time zero: only the long time keeps it from looking
+    let pool = engine.pool(times(Duration::ZERO, LONG));
+    for _ in 0..3 {
+        let answer = pool.answer(false).await;
+        assert_eq!(answer["status"], "unavailable", "{answer}");
+        assert_eq!(answer["machines"], json!([]));
+        let again = answer["again"].as_u64().expect("seconds");
+        assert!((500..=600).contains(&again), "{answer}");
+    }
+    assert_eq!(engine.looked(), 1);
+    // set up meanwhile: "read again" finds it at once
+    std::fs::rename(engine.dir.join("away"), engine.dir.join("doc.json")).unwrap();
+    assert_eq!(pool.answer(true).await["status"], "ok");
+    assert_eq!(engine.looked(), 2);
+}
+
+#[tokio::test]
+async fn an_engine_that_is_too_old_is_kept_too_and_one_that_failed_is_not() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(Duration::ZERO, LONG));
+    engine.mode("broken");
+    for _ in 0..2 {
+        let answer = pool.answer(false).await;
+        assert_eq!(answer["status"], "failed", "{answer}");
+        assert!(!answer.to_string().contains("boom"), "{answer}");
+    }
+    assert_eq!(engine.asked().len(), 2);
+    engine.mode("old");
+    for _ in 0..2 {
+        assert_eq!(pool.answer(false).await["status"], "unsupported");
+    }
+    assert_eq!(engine.asked().len(), 3);
+}
+
+#[tokio::test]
+async fn a_slow_engine_does_not_hold_the_page_and_the_list_of_before_comes_back_stale() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(PoolTimes {
+        limit: Duration::from_secs(5),
+        fresh: Duration::ZERO,
+        gone: LONG,
+    });
+    let good = pool.answer(false).await;
+    assert_eq!(good["status"], "ok", "{good}");
+    engine.mode("slow");
+    let began = Instant::now();
+    let late = pool.answer(false).await;
+    assert!(began.elapsed() < Duration::from_secs(20), "the page waited");
+    assert_eq!(late["status"], "timeout", "{late}");
+    assert_eq!(late["stale"], true);
+    assert_eq!(late["fetched"], good["fetched"]);
+    assert_eq!(late["machines"], good["machines"]);
+}
+
+#[tokio::test]
+async fn nobody_set_up_a_pool_is_a_word_of_its_own() {
+    let engine = Engine::new(r#"{"schema":"testing-machines/1","machines":[]}"#);
+    let answer = engine.pool(times(LONG, LONG)).answer(false).await;
+    assert_eq!(answer["status"], "empty", "{answer}");
+    assert_eq!(answer["stale"], false);
+}
+
+async fn body(response: axum::response::Response) -> Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn the_route_takes_one_word_and_only_the_pc_gets_the_commit() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(LONG, LONG));
+    for bad in ["refresh=0", "refresh=", "days=7", "refresh=1&refresh=1"] {
+        let response = pool.respond(Some(bad), Some(&Caller::Pc)).await;
+        assert_eq!(response.status(), 400, "{bad}");
+    }
+    assert_eq!(engine.asked().len(), 0);
+    let pc = body(pool.respond(None, Some(&Caller::Pc)).await).await;
+    assert_eq!(pc["machines"][0]["current"]["sha"], "0123abcd");
+    let phone = Caller::Device("d1".to_owned());
+    for caller in [Some(&phone), None] {
+        let cut = body(pool.respond(None, caller).await).await;
+        assert_eq!(cut["machines"][0]["label"], "Old box");
+        assert_eq!(cut["machines"][0]["current"]["repo"], "x.nvim");
+        assert!(!cut.to_string().contains("0123abcd"), "{cut}");
+        assert!(!cut.to_string().contains("linux"), "{cut}");
+    }
+}

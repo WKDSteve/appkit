@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { coreTexts, lookup } from './i18n';
+import golden from './pool.golden.json';
+import {
+  isOccupied,
+  poolFrom,
+  poolMark,
+  poolNote,
+  poolRows,
+  poolStateWord,
+  poolTexts,
+  poolUnreachable,
+  type PoolMachine,
+  type PoolText,
+} from './pool';
+
+const words = { ...coreTexts.en, ...poolTexts.en };
+const t: PoolText = (key, params) => lookup(words, key, params);
+const NOW = Date.parse('2026-12-25T16:00:00Z');
+const doc = (machines: unknown[], rest: object = {}) => ({ schema: 1, kind: 'hub.pool', status: 'ok', machines, ...rest });
+const first = (machine: object): PoolMachine => poolFrom(doc([{ id: 'a', state: 'online', ...machine }]))?.machines[0] as PoolMachine;
+const rows = (machine: PoolMachine) => Object.fromEntries(poolRows(machine, t, 'en', NOW).map((r) => [r.key, r.value]));
+
+describe('poolFrom', () => {
+  it('reads the example document of the hub', () => {
+    const answer = poolFrom(golden);
+    expect(answer).toMatchObject({ status: 'ok', stale: false, fetched: NOW, again: 15 });
+    expect(answer?.machines.map((m) => [m.id, m.state, m.free])).toEqual([
+      ['local', 'online', 0],
+      ['attic', 'online', 2],
+      ['linux', 'online', undefined],
+      ['shelf', 'asleep', undefined],
+      ['cellar', 'offline', undefined],
+    ]);
+  });
+
+  it('is null for what is no answer of the route', () => {
+    for (const bad of [null, 'x', [], {}, { ...doc([]), schema: 2 }, { ...doc([]), kind: 'hub.presence' }]) {
+      expect(poolFrom(bad)).toBeNull();
+    }
+  });
+
+  it('takes a machine once, only with an id, and what it does not know as unknown', () => {
+    const answer = poolFrom(doc([{ id: 'a', state: 'dreaming' }, { id: 'a' }, { label: 'x' }, null, 3], { status: 'new word' }));
+    expect(answer?.status).toBe('failed');
+    expect(answer?.machines).toEqual([{ id: 'a', label: 'a', state: 'unknown', capabilities: [], last: [] }]);
+  });
+
+  it('keeps the time to the next ask within bounds', () => {
+    const again = (value: unknown) => poolFrom(doc([], { again: value }))?.again;
+    expect([again(0), again(600), again(1e9), again(undefined), again('5')]).toEqual([5, 600, 3600, 15, 15]);
+  });
+});
+
+describe('what a machine shows', () => {
+  it('never turns a number that is not said into 0', () => {
+    for (const bad of [undefined, null, -1, 1.5, '1']) {
+      const machine = first({ slots: 2, free: bad });
+      expect(machine.free).toBeUndefined();
+      expect(rows(machine)['places']).toBe('not known');
+      expect(isOccupied(machine)).toBe(false);
+    }
+  });
+
+  it('says how many places are free, and who has none is busy', () => {
+    expect(rows(first({ slots: 2, free: 1 }))['places']).toBe('1 of 2 free');
+    expect(rows(first({ free: 1 }))['places']).toBe('1 free');
+    const full = first({ slots: 1, free: 0 });
+    expect([poolStateWord(full, t), poolMark(full)]).toEqual(['busy', '◼']);
+    // The number counts, not the run: one of two places is taken.
+    expect(isOccupied(first({ slots: 2, free: 1, current: { what: 'ci commit' } }))).toBe(false);
+  });
+
+  it('without a number a run makes it busy, an open chat does not', () => {
+    expect(isOccupied(first({ current: { what: 'busy' } }))).toBe(true);
+    const chat = first({ current: { what: 'chat' } });
+    expect(isOccupied(chat)).toBe(false);
+    expect(rows(chat)['running']).toBe('an open chat (takes no place)');
+  });
+
+  it('says nothing about the places of a machine that sleeps', () => {
+    const machine = first({ state: 'asleep', slots: 1 });
+    expect(rows(machine)).toEqual({});
+    expect(poolStateWord(machine, t)).toBe('asleep');
+  });
+
+  it('puts the lines of the example into words', () => {
+    const machines = poolFrom(golden)?.machines ?? [];
+    expect(rows(machines[0] as PoolMachine)).toEqual({
+      places: '0 of 1 free',
+      waiting: '2',
+      running: 'ci commit, example.nvim, 0123abc, for 10 min',
+      load: 'CPU 72 %, 6 GB of memory free',
+      last: 'CLEAN, example.nvim, 4567cde, 60 min ago',
+      week: '31 runs, 28 green',
+      can: 'windows, rust',
+    });
+    expect(rows(machines[1] as PoolMachine)['load']).toBe('CPU 3 %, 12.2 GB of memory free');
+  });
+
+  it('leaves out a time that is none', () => {
+    expect(rows(first({ current: { what: 'x', since: 'soon' } }))['running']).toBe('x');
+  });
+});
+
+describe('poolNote', () => {
+  it('is quiet when all is well, else says why, and that the list is old', () => {
+    const good = poolFrom(golden);
+    if (good === null) throw new Error('the example is no answer');
+    expect(poolNote(good, t)).toBe('');
+    expect(poolNote({ ...good, status: 'timeout', stale: true }, t)).toBe(
+      'The machines took too long to answer. The list below is the last one that was read.',
+    );
+    expect(poolNote(poolUnreachable(null), t)).toBe('The app does not answer.');
+    expect(poolUnreachable(good)).toMatchObject({ stale: true, fetched: good.fetched, machines: good.machines });
+  });
+});
+
+describe('poolTexts', () => {
+  it('has every text in both languages, with the same holes', () => {
+    const holes = (text: string) => [...text.matchAll(/\{\w+\}/g)].map((m) => m[0]).sort();
+    expect(Object.keys(poolTexts.de).sort()).toEqual(Object.keys(poolTexts.en).sort());
+    for (const [key, text] of Object.entries(poolTexts.en)) {
+      expect(holes(poolTexts.de[key as keyof typeof poolTexts.de]), key).toEqual(holes(text));
+    }
+  });
+});

@@ -157,6 +157,25 @@ export {
   type RepoToken,
 } from './repo';
 export {
+  isOccupied,
+  poolFrom,
+  poolMark,
+  poolNote,
+  poolRows,
+  poolStateWord,
+  poolTexts,
+  poolUnreachable,
+  type PoolAnswer,
+  type PoolKey,
+  type PoolMachine,
+  type PoolResult,
+  type PoolRow,
+  type PoolRun,
+  type PoolState,
+  type PoolStatus,
+  type PoolText,
+} from './pool';
+export {
   CHANNELS,
   commitUrl,
   pinMatch,

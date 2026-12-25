@@ -12,6 +12,9 @@
 //!   started hidden (see `console_hidden`): it still gets a console with a window, which shows
 //!   nowhere.
 //! - `sleep`: does nothing for a minute.
+//! - `machines-engine <folder> <word>...`: plays the engine for `appkit_hub::pool` (`tests/pool.rs`): appends its words
+//!   and the priority it was told to `asked.txt` and prints `doc.json`. The word in `mode.txt` makes it `old` (usage on
+//!   stderr, exit 2), `broken` (an error, exit 1) or `slow` (nothing for a minute).
 //! - `console [<out>]`: prints `window` when its console has a window, else `none` (Windows;
 //!   elsewhere `none`); with `<out>` it writes the answer there instead, a window followed by
 //!   whether it shows on the desktop (`window shown`, `window hidden`).
@@ -73,6 +76,7 @@ fn main() {
         "hub" => hub(&rest[0], &rest[1]),
         "hidden-console" => println!("{}", console_hidden(true, std::path::Path::new(&rest[0]))),
         "sleep" => std::thread::sleep(Duration::from_secs(60)),
+        "machines-engine" => machines_engine(std::path::Path::new(&rest[0]), &rest[1..]),
         "hold" => hold(rest[0].parse().unwrap_or(0)),
         "console" => {
             let answer = if console_window() { "window" } else { "none" };
@@ -113,6 +117,33 @@ fn main() {
         "bare" => bare(rest),
         other => panic!("unknown role {other}"),
     }
+}
+
+fn machines_engine(dir: &std::path::Path, words: &[String]) {
+    let priority = std::env::var("TESTING_PRIORITY").unwrap_or_default();
+    let mut asked = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("asked.txt"))
+        .expect("open asked.txt");
+    writeln!(asked, "{} priority={priority}", words.join(" ")).expect("write asked.txt");
+    match std::fs::read_to_string(dir.join("mode.txt"))
+        .unwrap_or_default()
+        .as_str()
+    {
+        "old" => {
+            eprintln!("usage: testing [run|fast|init]");
+            std::process::exit(2);
+        }
+        "broken" => {
+            eprintln!("E5113: Lua chunk: boom");
+            std::process::exit(1);
+        }
+        "slow" => std::thread::sleep(Duration::from_secs(60)),
+        _ => {}
+    }
+    let doc = std::fs::read_to_string(dir.join("doc.json")).expect("read doc.json");
+    println!("{doc}");
 }
 
 /// Starts `role[0]` with `role[1..]` and null standard handles: this probe gives up its own

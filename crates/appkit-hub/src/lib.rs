@@ -78,6 +78,7 @@ pub mod limits;
 pub mod loginitems;
 pub mod loginstate;
 pub mod phone;
+pub mod pool;
 pub mod presence;
 mod process;
 pub mod push;

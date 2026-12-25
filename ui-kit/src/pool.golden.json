@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "kind": "hub.pool",
+  "status": "ok",
+  "stale": false,
+  "fetched": 1798214400,
+  "again": 15,
+  "machines": [
+    {
+      "id": "local",
+      "label": "Desk",
+      "kind": "local",
+      "state": "online",
+      "slots": 1,
+      "busy": 1,
+      "free": 0,
+      "waiting": 2,
+      "capabilities": ["windows", "rust"],
+      "load": { "cpu_percent": 72, "mem_free_mb": 6144 },
+      "current": { "what": "ci commit", "repo": "example.nvim", "sha": "0123abcd", "since": "2026-12-25T15:50:00Z" },
+      "last": [{ "repo": "example.nvim", "sha": "4567cdef", "verdict": "CLEAN", "at": "2026-12-25T15:00:00Z", "duration_s": 164 }],
+      "stats": { "runs_7d": 31, "busy_s_7d": 8200, "green_7d": 28 }
+    },
+    {
+      "id": "attic",
+      "label": "Old laptop in the attic",
+      "kind": "ssh",
+      "state": "online",
+      "slots": 2,
+      "busy": 0,
+      "free": 2,
+      "capabilities": ["linux"],
+      "load": { "cpu_percent": 3, "mem_free_mb": 12492 },
+      "last": []
+    },
+    { "id": "linux", "label": "Linux here", "kind": "wsl", "state": "online", "capabilities": ["linux"] },
+    { "id": "shelf", "label": "Shelf", "kind": "ssh", "state": "asleep", "wake": true, "slots": 1, "capabilities": [] },
+    { "id": "cellar", "label": "Cellar", "kind": "ssh", "state": "offline", "slots": 1, "capabilities": [] }
+  ]
+}

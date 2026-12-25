@@ -169,6 +169,14 @@ is installed (`has_viewer`); the answer says which viewer it was and whether it 
 
 ## A hub in the background ends itself
 
+`pool::Pool` is the pool of machines of testing.nvim, the same for every app: which computers take runs, whether they are
+awake, how many places are free and what runs on them. The app says how the engine is found (`FindEngine` gives the program
+with its whole environment, or none) and puts `Pool::respond(query, caller)` behind a route of its own at `Level::Read`; the
+kit starts `testing machines --json`, passes on the fields of `testing-machines/1` and nothing else, and starts nothing on a
+machine. A number the engine does not say is missing, never guessed. A good answer is kept for 15 seconds, that there is no
+engine or one too old for 10 minutes; `?refresh=1` asks at once. Each app that is open asks for itself, so two of them
+differ by those 15 seconds at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
+
 `background::start` puts `serve` in the background, without a window. Such a hub must not stay
 behind when nobody uses it (an install that was cancelled, a tab closed days ago), so the kit
 gives the app what it needs to end it. `start` waits 20 seconds for the hub to come up (`<APP>_START_SECS`: another

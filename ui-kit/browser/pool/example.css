@@ -1,0 +1,8 @@
+/* The page around the panel. */
+main {
+  padding: 1rem;
+  max-width: 64rem;
+}
+a {
+  color: var(--accent);
+}
