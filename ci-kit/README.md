@@ -10,7 +10,8 @@ is copied into the app except a one-line `uses:` and the file of paths.
 | `plan/` | A GitHub Action, the body of the job `plan`: asks testing.nvim (`testing ci reuse`) per job whether an earlier run of this workflow had it green for an ancestor with its paths unchanged, and answers `results` and `parts`. Its work is `ci_plan.py`. |
 | `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
 | `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
-| `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. |
+| `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. It also runs the check of the copies below. |
+| `copies/` | A GitHub Action: the app's copies of appkit's tools are the files of the pinned appkit (`check_copies.py`). Only for a repository without `check/`, which runs it anyway. |
 | `pnpm-resolution/` | A GitHub Action: the `resolution:` of every appkit package of the page's `pnpm-lock.yaml` still carries `path: <folder>` (`check_pnpm_resolution.py`). One check for all apps, see below. |
 
 ## The shape every app's CI has
@@ -133,6 +134,17 @@ In the app's hygiene job, after the checkout, pinned like every part of the kit:
 Locally (from the app): `python <appkit>/ci-kit/check_pnpm_resolution.py --lock ui/pnpm-lock.yaml`; exit 0 holds, 1 lists
 the findings, 2 means the lock cannot be read. The job `ci-kit` of this repository shows it on a test app: the lock
 fixtures of the four apps (`testdata/pnpm-locks/`) go through the action.
+
+## The copies of appkit's tools (`check_copies.py`)
+
+`tools/check-control-chars.py` and its test are copied into every app (in `tools/` or `scripts/`), so that they run there
+without appkit. The check compares them with the files of the appkit the app pins; one changed byte is red (line ends do not
+count), and so is the tool without its test. An app without the tool is not asked for it.
+
+- A change of the tool goes into appkit first. An app takes it with the bump of its pin: `python
+  <appkit>/ci-kit/check_copies.py` in the app, with that commit checked out, names what to copy.
+- What an app needs of its own stays out of the copy: a file with such characters on purpose is named in the call
+  (`check-control-chars.py --allow <file>`), a test of its own is a file of its own.
 
 ## Tests
 

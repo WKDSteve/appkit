@@ -1,0 +1,17 @@
+# ci-kit/copies: the app's copies of appkit's tools are the files of the pinned appkit (ci-kit/check_copies.py).
+#
+#   - uses: WKDSteve/appkit/ci-kit/copies@<sha> # vX.Y.Z
+#
+# For a repository without `ci-kit/check`, which does the same. It needs the checkout of the app.
+
+name: ci-kit copies
+description: Fail when the app's copy of a tool of appkit is not the file of the appkit it pins.
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        & $py "${{ github.action_path }}/../check_copies.py"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

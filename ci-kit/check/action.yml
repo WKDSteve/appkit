@@ -4,7 +4,8 @@
 #
 # Put it in the hygiene job, which needs the checkout of the app. The guard lives in the kit and runs from the commit the
 # app pinned, so there is no copy in the app that could drift. It reads `.github/workflows/ci.yml` and `.github/ci-plan.txt`
-# (inputs below). Exit 1 lists what left the shape, see check_ci.py.
+# (inputs below). Exit 1 lists what left the shape, see check_ci.py. It also holds the app's copies of appkit's tools
+# to the files of the pinned appkit (check_copies.py).
 
 name: ci-kit check
 description: Fail when the CI workflow of the app leaves the shape of the CI kit.
@@ -29,4 +30,7 @@ runs:
       run: |
         $py = if ($IsWindows) { 'python' } else { 'python3' }
         & $py "${{ github.action_path }}/../check_ci.py" --workflow $env:WORKFLOW --plan-file $env:PLAN_FILE
+        $shape = $LASTEXITCODE
+        & $py "${{ github.action_path }}/../check_copies.py"
+        if ($shape -ne 0) { exit $shape }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

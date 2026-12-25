@@ -226,6 +226,7 @@ jobs:
         with:
           workflow: ci-kit/testdata/ci.yml
           plan-file: ci-kit/testdata/ci-plan.txt
+      - uses: ./ci-kit/copies
       # The pnpm resolution check on a test app: the lock of each app's shape (hub, tasks, rules, testing).
       - uses: ./ci-kit/pnpm-resolution
         with:
