@@ -7,18 +7,13 @@
 //! pairing, sessions, rate limit) and `registry` (the discovery file) now;
 //! `sse` and `pathguard` follow.
 
-#[cfg(windows)]
-mod acl;
 pub mod authn;
 pub mod check_start;
 pub mod child;
 pub mod classes;
-pub mod cli_entry;
 pub mod code_ref;
 pub mod console;
-pub mod env;
 pub mod family;
-pub mod fs;
 #[cfg(windows)]
 pub mod handles;
 pub mod identity;
@@ -26,5 +21,10 @@ pub mod job;
 pub mod launch;
 pub mod proc;
 pub mod registry;
+
+// A crate of its own, with the minimum Rust version of the oldest app; here under the names they always had.
 #[cfg(windows)]
-pub mod winreg;
+use appkit_cli_entry::acl;
+#[cfg(windows)]
+pub use appkit_cli_entry::winreg;
+pub use appkit_cli_entry::{cli_entry, env, fs};

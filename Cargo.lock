@@ -54,10 +54,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "appkit-cli-entry"
+version = "0.0.0"
+dependencies = [
+ "appkit-scratch",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "appkit-core"
 version = "0.0.0"
 dependencies = [
  "appkit-check-start",
+ "appkit-cli-entry",
  "appkit-scratch",
  "getrandom 0.4.3",
  "libc",

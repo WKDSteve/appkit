@@ -1,0 +1,21 @@
+[package]
+name = "appkit-cli-entry"
+version = "0.0.0"
+edition.workspace = true
+# Like appkit-install: an app with an older minimum (takt: 1.90) takes this crate too. An app on appkit-core uses it
+# through there (`appkit_core::cli_entry`, `env`, `fs`, `winreg`).
+rust-version = "1.90"
+license.workspace = true
+publish = false
+description = "The command of an app in the terminal: a starter in a folder all apps share, that folder on the PATH of the user once, and both taken back; with the file, environment and registry pieces it stands on"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The folders of the tests, removed also when a test fails.
+appkit-scratch = { path = "../appkit-scratch" }
+
+# The direct calls of the system (src/acl.rs, src/winreg.rs): the version the rest of the kit uses.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::env::Env;
-use crate::family;
+use crate::family_dir as family;
 use crate::fs::{is_temp, replace_with, Rights};
 
 /// The line every starter carries; a file without it is not one of ours.
@@ -163,7 +163,7 @@ fn cmd_program(program: &Path, env: &Env) -> Result<String, String> {
 ///
 /// # Errors
 ///
-/// The program cannot be named in a `.cmd` (see [`cmd_program`]).
+/// The program cannot be named in a `.cmd` (see `cmd_program`).
 pub fn cmd_text(command: &str, program: &Path, env: &Env) -> Result<String, String> {
     let named = cmd_program(program, env)?;
     // One-line ifs: a path with ")" (Program Files (x86)) would end a block in parentheses early.
