@@ -63,6 +63,7 @@ return {
       },
       quick = {
         "fast",
+        "lint-ps1-changed",
         "tools-test",
         "clippy",
         "ui-install",
@@ -75,6 +76,7 @@ return {
       },
       full = {
         "quick",
+        "lint-ps1",
         "rust-test",
         "mobile-clippy",
         "mobile-test",
@@ -111,6 +113,20 @@ return {
           "ui-kit/src/tokens-core.css",
         },
         timeout = "2m",
+      },
+      -- PSScriptAnalyzer as in the CI (one script, one version). It takes seconds, so quick runs it only when a .ps1 was
+      -- changed. Without the module it skips itself; nothing is installed here.
+      ["lint-ps1-changed"] = {
+        run = { "tools/lint-ps1.ps1", "-Changed" },
+        when = { os = { "windows" } },
+        skip_exit = 3,
+        timeout = "3m",
+      },
+      ["lint-ps1"] = {
+        run = { "tools/lint-ps1.ps1" },
+        when = { os = { "windows" } },
+        skip_exit = 3,
+        timeout = "3m",
       },
 
       -- the job rust of ci.yml (the Windows leg)
