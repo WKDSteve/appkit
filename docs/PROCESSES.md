@@ -199,6 +199,14 @@ A program of the system is not started where the system has a call for the same 
   `open`; elsewhere `open` or `xdg-open` with the link as one argument), so the check
   `check-process-starts` sees no new place. The call is refused when `NVIM_MACHINE_ROLE` is
   `workstation`: the app hides its button there.
+- **A PDF beside the vault** (`document::open`, `FileOpener::open_pdf`): a book a learning point names. Not a way to
+  open files either. The file ends in `.pdf`, lies on a drive of this machine (a share is refused before the disk is
+  asked) and, once `..` and links are resolved, below one of the folders the person entered; without an entered folder
+  nothing opens. What is opened is the resolved file. By default Windows hands it to the shell (`ShellExecuteW`, verb
+  `open`; elsewhere `open` or `xdg-open`), which takes no page. A person may choose SumatraPDF instead: a program of the
+  person, started the way (b) starts one, with `-page <n>` and the file as arguments of their own. It is looked for only
+  where it installs itself (`Program Files`, `%LOCALAPPDATA%`), never on `PATH` or in the working folder, and never
+  installed. When it is gone, the viewer of the system opens the file and the answer says so (`Opened`).
 
 ## A program of somebody else (`appkit_core::launch`)
 

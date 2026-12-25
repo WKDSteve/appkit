@@ -2,7 +2,8 @@
 //!
 //! Only `http://127.0.0.1:<port>/…` with a port the app names. Never a name other than the loopback
 //! address, and never a file a caller names: the one file that is opened is the page of a pairing
-//! code the hub wrote itself ([`open_own_page`], `phone::show_qr`), by its fixed name. On Windows the link
+//! code the hub wrote itself ([`open_own_page`], `phone::show_qr`), by its fixed name (a PDF below a folder the
+//! person entered is checked by [`crate::document`], which only borrows the hand-over). On Windows the link
 //! goes to `ShellExecuteW` (verb `open`), no helper program is started; elsewhere the program that
 //! opens links gets exactly one argument, the link, and it is an absolute program. That program is
 //! not a child of the app (it may become the browser): it is started the way a hub starts a program
@@ -183,6 +184,12 @@ pub(crate) fn open_own_page(path: &std::path::Path) -> Result<(), String> {
         .to_str()
         .ok_or("the settings folder has a name that is no text: not opened")?;
     hand_over(text)
+}
+
+/// Hand over the PDF [`crate::document`] checked, with the program the system opens one with. `file` is the resolved
+/// file as text, never text of a caller: only that module calls this.
+pub(crate) fn open_checked_file(file: &str) -> Result<(), String> {
+    hand_over(file)
 }
 
 /// The one file name [`open_index_html`] opens.

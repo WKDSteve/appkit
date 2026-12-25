@@ -11,11 +11,13 @@
 
 use std::ffi::OsString;
 use std::io::Write as _;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use appkit_core::identity::AppIdentity;
 
+use crate::document::{self, Opened, Viewer};
 use crate::env::Env;
 
 /// Something that can show a file in an editor.
@@ -47,6 +49,27 @@ pub trait FileOpener: Send + Sync {
     /// Why no dialog could be shown (no program for it on this system, or one is open already).
     fn pick_folder(&self) -> Result<Option<PathBuf>, String> {
         Err("choosing a folder is not supported here".to_owned())
+    }
+
+    /// Open the PDF `file`, which must lie below one of `roots`, in `viewer` ([`crate::document::open`], whose checks
+    /// hold for every opener); does not wait for it. An opener that cannot says so.
+    ///
+    /// # Errors
+    ///
+    /// Why the file is not opened: no path.
+    fn open_pdf(
+        &self,
+        _file: &Path,
+        _roots: &[PathBuf],
+        _page: Option<NonZeroU32>,
+        _viewer: Viewer,
+    ) -> Result<Opened, String> {
+        Err("opening a PDF is not supported here".to_owned())
+    }
+
+    /// Whether `viewer` is on this machine, so that a page offers it.
+    fn has_viewer(&self, _viewer: Viewer) -> bool {
+        false
     }
 }
 
@@ -285,6 +308,48 @@ impl FileOpener for TerminalOpener {
         let answer = self.ask_for_folder();
         self.picking.store(false, Ordering::SeqCst);
         answer
+    }
+
+    fn open_pdf(
+        &self,
+        file: &Path,
+        roots: &[PathBuf],
+        page: Option<NonZeroU32>,
+        viewer: Viewer,
+    ) -> Result<Opened, String> {
+        if self.env.path(&self.identity.var("EDITOR_LOG")).is_some() {
+            // The seam of the tests: the same checks and the same choice, only the start is written down.
+            let program = match viewer {
+                Viewer::System => None,
+                Viewer::Sumatra => document::sumatra(&self.env),
+            };
+            return document::open_with(file, roots, page, program.as_deref(), &Logged(self));
+        }
+        document::open(file, roots, page, viewer, &self.env)
+    }
+
+    fn has_viewer(&self, viewer: Viewer) -> bool {
+        match viewer {
+            Viewer::System => true,
+            Viewer::Sumatra => document::sumatra(&self.env).is_some(),
+        }
+    }
+}
+
+/// The start of a viewer as a line of the test log: `pdf <file>`, or `sumatra <arguments>`.
+struct Logged<'a>(&'a TerminalOpener);
+
+impl document::Start for Logged<'_> {
+    fn program(&self, _program: &Path, args: &[&str]) -> Result<(), String> {
+        self.0
+            .logged(&format!("sumatra {}", args.join(" ")))
+            .unwrap_or_else(|| Err("no test log".to_owned()))
+    }
+
+    fn system(&self, file: &str) -> Result<(), String> {
+        self.0
+            .logged(&format!("pdf {file}"))
+            .unwrap_or_else(|| Err("no test log".to_owned()))
     }
 }
 
@@ -775,6 +840,53 @@ mod tests {
             "the file manager could not be started"
         );
         assert!(opener.reveal(&dir.join("gone")).is_err());
+    }
+
+    /// The seam keeps the checks: what is refused is not in the log, and the line says which viewer got what.
+    #[test]
+    fn the_log_of_the_tests_names_the_pdf_that_would_open_and_no_refused_one() {
+        let dir = Scratch::new("pdf-log");
+        std::fs::create_dir_all(dir.join("apps/SumatraPDF")).unwrap();
+        std::fs::write(dir.join("apps/SumatraPDF/SumatraPDF.exe"), "x").unwrap();
+        std::fs::create_dir(dir.join("books")).unwrap();
+        std::fs::write(dir.join("books/a.pdf"), "x").unwrap();
+        std::fs::write(dir.join("b.pdf"), "x").unwrap();
+        let log = dir.join("opened.log");
+        let env = Env::from_pairs([
+            (ID.var("EDITOR_LOG"), log.clone().into_os_string()),
+            ("ProgramFiles".to_owned(), dir.join("apps").into_os_string()),
+        ]);
+        let opener = TerminalOpener::new(PathBuf::from("nvim"), env, &ID);
+        let roots = [dir.join("books")];
+        let page = NonZeroU32::new(9);
+        assert!(opener
+            .open_pdf(&dir.join("b.pdf"), &roots, page, Viewer::System)
+            .is_err());
+        assert!(!log.exists());
+
+        let file = dir.join("books/a.pdf");
+        let system = opener
+            .open_pdf(&file, &roots, page, Viewer::System)
+            .unwrap();
+        assert_eq!((system.viewer, system.at_page), (Viewer::System, false));
+        let chosen = opener
+            .open_pdf(&file, &roots, page, Viewer::Sumatra)
+            .unwrap();
+        // SumatraPDF is a program of Windows: elsewhere the viewer of the system stands in.
+        assert_eq!(opener.has_viewer(Viewer::Sumatra), cfg!(windows));
+        assert!(opener.has_viewer(Viewer::System));
+        assert_eq!(chosen.at_page, cfg!(windows));
+        let real = strip_verbatim(file.canonicalize().unwrap());
+        let text = std::fs::read_to_string(&log).unwrap();
+        let second = if cfg!(windows) {
+            format!("sumatra -page 9 {}", real.display())
+        } else {
+            format!("pdf {}", real.display())
+        };
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            [format!("pdf {}", real.display()), second]
+        );
     }
 
     #[test]

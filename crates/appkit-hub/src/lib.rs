@@ -55,6 +55,7 @@ pub mod client;
 pub mod config;
 pub mod devices;
 pub mod discovery;
+pub mod document;
 pub mod editor;
 pub mod engine;
 pub mod env;

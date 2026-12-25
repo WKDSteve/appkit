@@ -162,6 +162,9 @@ of it is refused). The `file:` link is built from that file; `node` only becomes
 `#tab=tree&id=<encoded, at most 128 bytes>`. `browser::index_html_available` asks the same checks
 without opening. Never opened on the work machine (`NVIM_MACHINE_ROLE=workstation`): the app hides
 its button there. See [docs/PROCESSES.md](docs/PROCESSES.md).
+`FileOpener::open_pdf(file, roots, page, viewer)` opens a PDF below a folder the person entered (`..` and links
+resolved, `.pdf` only, nothing without such a folder) in the viewer of the system, or in SumatraPDF at a page where it
+is installed (`has_viewer`); the answer says which viewer it was and whether it was told the page.
 
 ## A hub in the background ends itself
 
