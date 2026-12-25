@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coreTexts, lookup } from './i18n';
+import { ago, coreTexts, lookup } from './i18n';
 import examples from './pool.examples.json';
 import golden from './pool.golden.json';
 import WORDS from './pool.words.json';
@@ -138,7 +138,8 @@ describe('the files for an app that cannot use this one', () => {
   });
 
   it.each(examples.answers)('answer: $name', ({ status, stale, note }) => {
-    const answer = poolFrom(doc([], { status, stale }));
+    const read = poolFrom(doc([], { status, stale }));
+    const answer = status === 'unreachable' && read !== null ? { ...read, status: 'unreachable' as const } : read;
     if (answer === null) throw new Error('no answer');
     for (const lang of ['en', 'de'] as const) expect(poolNote(answer, inWords(lang))).toBe(note[lang]);
   });
@@ -148,6 +149,18 @@ describe('the files for an app that cannot use this one', () => {
     expect(examples.machines.at(-1)?.rows.en.map((r) => r[0])).toEqual(
       WORDS.rows.map((key) => poolTexts.en[`kit.pool.${key}` as keyof typeof poolTexts.en]),
     );
+  });
+
+  it.each(examples.ago)('time: $seconds s', (example) => {
+    for (const lang of ['en', 'de'] as const) expect(ago(inWords(lang), example.seconds * 1000)).toBe(example[lang]);
+  });
+
+  it('has the word of every kind', () => {
+    for (const { kind, en, de } of examples.kinds) {
+      const key = `kit.pool.kind.${kind}` as keyof typeof poolTexts.en;
+      expect([first({ kind }).kind, poolTexts.en[key], poolTexts.de[key]]).toEqual([kind, en, de]);
+    }
+    expect(examples.kinds).toHaveLength(Object.keys(poolTexts.en).filter((key) => key.startsWith('kit.pool.kind.')).length);
   });
 
   it('carries the words of a time as the kit says them', () => {

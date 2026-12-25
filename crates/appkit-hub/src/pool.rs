@@ -12,6 +12,7 @@
 //!   page gets that answer again, marked `stale`, with the time it was read.
 //! * An app without the engine does not look for it over and over: that it is missing or too old is kept for
 //!   [`GONE`]. `refresh=1` looks again at once.
+//! * `refresh=1` is no way around that for a page in a loop: an answer younger than [`SETTLED`] serves it too.
 //! * An open page asks by itself, and every new read starts the engine and connects to each machine. So `again` tells the
 //!   page to come back after [`AGAIN`], which is longer than an answer is kept: [`FRESH`] is for a reload.
 //! * Only the fields of the contract are passed on, with their lengths cut: a field the engine adds (an address, a user
@@ -20,7 +21,8 @@
 //! The answer is `{ "schema": 1, "kind": "hub.pool", "status", "fetched", "stale", "again", "machines": [...] }`.
 //! `status` is `ok`, `empty` (the engine is there and lists no machine: nobody set up a pool), or why there is no new
 //! list: `unavailable` (no engine), `unsupported` (an engine without the command), `timeout` or `failed` (it gave no
-//! document). `fetched` is when the held list was read, in seconds since 1970; `again` is in seconds.
+//! document, or no machine and a complaint: its list is broken). `fetched` is when the held list was read, in seconds
+//! since 1970; `again` is in seconds.
 //!
 //! Several apps at once each ask the engine themselves, so what they show differs by [`AGAIN`] at most. No app holds a
 //! place on a machine: the lock is on the machine, and this module starts nothing there.
@@ -49,6 +51,9 @@ pub const FRESH: Duration = Duration::from_secs(15);
 
 /// When a page that stays open is to ask again, counted from the read.
 pub const AGAIN: Duration = Duration::from_secs(60);
+
+/// How young an answer is that also serves a page that asked to read again: every read connects to each machine.
+pub const SETTLED: Duration = Duration::from_secs(5);
 
 /// How long it is kept that there is no engine, or one without the command.
 pub const GONE: Duration = Duration::from_secs(600);
@@ -115,6 +120,7 @@ impl Problem {
 pub struct PoolTimes {
     pub limit: Duration,
     pub fresh: Duration,
+    pub settled: Duration,
     pub again: Duration,
     pub gone: Duration,
 }
@@ -124,6 +130,7 @@ impl Default for PoolTimes {
         Self {
             limit: LIMIT,
             fresh: FRESH,
+            settled: SETTLED,
             again: AGAIN,
             gone: GONE,
         }
@@ -206,16 +213,17 @@ impl Pool {
         good.then(|| document(known.held.as_ref(), problem, again))
     }
 
-    /// The answer for a page: what is known while it is good, else a new read. `refresh` always starts one, unless
-    /// another page's read ended while this one waited for its turn.
+    /// The answer for a page: what is known while it is good, else a new read. `refresh` starts one unless the last is
+    /// younger than [`SETTLED`], or another page's read ended while this one waited for its turn.
     pub async fn answer(&self, refresh: bool) -> Value {
         if !refresh && let Some(answer) = self.answer_known(None) {
             return answer;
         }
         // One command at a time: a page that comes while it runs waits for the same one.
         let came = Instant::now();
+        let since = came.checked_sub(self.times.settled).unwrap_or(came);
         let _one = self.busy.lock().await;
-        if let Some(answer) = self.answer_known(refresh.then_some(came)) {
+        if let Some(answer) = self.answer_known(refresh.then_some(since)) {
             return answer;
         }
         let read = self.read().await;
@@ -280,15 +288,18 @@ impl Pool {
             }
             ProcError::TooLarge { .. } | ProcError::Io(_) => Problem::Failed,
         })?;
-        let parsed = parse(&out.stdout, out.code);
+        let said = complaint(&out.stderr);
+        let mut parsed = parse(&out.stdout, out.code);
+        // A list the engine cannot read is no machine and exit 0; why stands on stderr. Nobody set up a pool is the
+        // same without a word there.
+        if parsed.as_ref().is_ok_and(Vec::is_empty) && !said.is_empty() {
+            parsed = Err(Problem::Failed);
+        }
         if parsed == Err(Problem::Failed) {
-            // one line for the log of the hub, never for a page
-            let line = String::from_utf8_lossy(&out.stderr);
-            let line = line.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+            // for the log of the hub, never for a page
             eprintln!(
-                "pool: the engine gave no document (exit {:?}): {}",
-                out.code,
-                line.chars().take(200).collect::<String>()
+                "pool: the engine gave no list (exit {:?}): {said}",
+                out.code
             );
         }
         parsed
@@ -348,6 +359,24 @@ fn cut_for_device(answer: &mut Value) {
             row.remove("sha");
         }
     }
+}
+
+/// The first line of what the engine complained about, for the log: short, and without its paths, which name the
+/// account of the person.
+fn complaint(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    // From the first word of a path to the last: a name in it may have spaces.
+    let mut words: Vec<&str> = line.split_whitespace().collect();
+    let of_path = |w: &&str| w.contains(['/', '\\']);
+    if let (Some(from), Some(to)) = (
+        words.iter().position(of_path),
+        words.iter().rposition(of_path),
+    ) {
+        words.splice(from..=to, ["<path>"]);
+    }
+    let line = words.join(" ");
+    line.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
 /// The machines in what the command printed: the whole text is the document, or its last line. `Unsupported` is only
@@ -576,6 +605,20 @@ mod tests {
             doc("a note\n{\"schema\":\"testing-machines/1\",\"machines\":[]}\n"),
             Ok(vec![])
         );
+    }
+
+    #[test]
+    fn the_line_for_the_log_names_no_path() {
+        assert_eq!(
+            complaint(b"\n testing machines: C:\\Users\\tester\\m.lua: C:/Users/tester/m.lua:3: '}' expected\nmore"),
+            "testing machines: <path> '}' expected"
+        );
+        assert_eq!(
+            complaint(b"cannot open C:/Users/Anna Maria Berg/m.lua (denied)"),
+            "cannot open <path> (denied)"
+        );
+        assert_eq!(complaint(b" \n\n"), "");
+        assert_eq!(complaint("x".repeat(900).as_bytes()).len(), 200);
     }
 
     #[test]

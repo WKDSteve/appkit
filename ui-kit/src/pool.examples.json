@@ -102,6 +102,60 @@
       }
     },
     {
+      "name": "asleep, with what it did before",
+      "machine": {"id": "a", "label": "Desk", "state": "asleep", "slots": 1, "last": [{"repo": "example.nvim", "sha": "4567cdef", "verdict": "CLEAN", "at": "2026-12-25T13:00:00Z"}, {"repo": "example.nvim", "sha": "4567cdef", "verdict": "REGRESSION", "at": "2026-12-25T13:00:00Z"}], "stats": {"runs_7d": 31}},
+      "state": "asleep",
+      "rows": {
+        "en": [["Last run", "CLEAN, example.nvim, 4567cde, 3 h ago"], ["Seven days", "31 runs"]],
+        "de": [["Letzter Lauf", "CLEAN, example.nvim, 4567cde, vor 3 Std"], ["Sieben Tage", "31 Läufe"]]
+      }
+    },
+    {
+      "name": "not reachable, with what it did before",
+      "machine": {"id": "a", "label": "Desk", "state": "offline", "last": [{"repo": "example.nvim", "sha": "4567cdef", "verdict": "CLEAN", "at": "2026-12-25T13:00:00Z"}]},
+      "state": "offline",
+      "rows": {
+        "en": [["Last run", "CLEAN, example.nvim, 4567cde, 3 h ago"]],
+        "de": [["Letzter Lauf", "CLEAN, example.nvim, 4567cde, vor 3 Std"]]
+      }
+    },
+    {
+      "name": "free places without how many there are",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "free": 1},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 free"]],
+        "de": [["Plätze", "1 frei"]]
+      }
+    },
+    {
+      "name": "only the CPU is known",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "free": 1, "load": {"cpu_percent": 0}},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 free"], ["Load", "CPU 0 %"]],
+        "de": [["Plätze", "1 frei"], ["Last", "CPU 0 %"]]
+      }
+    },
+    {
+      "name": "only the memory is known, and it is even",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "free": 1, "load": {"mem_free_mb": 6144}},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 free"], ["Load", "6 GB of memory free"]],
+        "de": [["Plätze", "1 frei"], ["Last", "6 GB Speicher frei"]]
+      }
+    },
+    {
+      "name": "a time that is none is left out, one ahead of the clock is 0 s",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "free": 1, "current": {"what": "ci commit", "since": "soon"}, "last": [{"verdict": "CLEAN", "at": "2026-12-25T16:05:00Z"}]},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 free"], ["Running", "ci commit"], ["Last run", "CLEAN, 0 s ago"]],
+        "de": [["Plätze", "1 frei"], ["Läuft", "ci commit"], ["Letzter Lauf", "CLEAN, vor 0 s"]]
+      }
+    },
+    {
       "name": "every line, in its order",
       "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 2, "busy": 0, "free": 2, "waiting": 3, "capabilities": ["windows", "rust"], "load": {"cpu_percent": 3, "mem_free_mb": 12492}, "current": {"what": "ci commit --quick", "repo": "example.nvim", "sha": "0123abcd", "since": "2026-12-25T15:59:20Z"}, "last": [{"repo": "example.nvim", "sha": "4567cdef", "verdict": "CLEAN", "at": "2026-12-25T13:00:00Z", "duration_s": 164}], "stats": {"runs_7d": 31, "busy_s_7d": 8200, "green_7d": 28}},
       "state": "online",
@@ -111,11 +165,26 @@
       }
     }
   ],
+  "ago": [
+    {"seconds": -300, "en": "0 s", "de": "0 s"},
+    {"seconds": 89, "en": "89 s", "de": "89 s"},
+    {"seconds": 90, "en": "2 min", "de": "2 min"},
+    {"seconds": 5340, "en": "89 min", "de": "89 min"},
+    {"seconds": 5400, "en": "2 h", "de": "2 Std"},
+    {"seconds": 169200, "en": "47 h", "de": "47 Std"},
+    {"seconds": 172800, "en": "2 d", "de": "2 Tg."}
+  ],
+  "kinds": [
+    {"kind": "local", "en": "this computer", "de": "dieser Rechner"},
+    {"kind": "wsl", "en": "Linux on this computer", "de": "Linux auf diesem Rechner"},
+    {"kind": "ssh", "en": "over the network", "de": "über das Netz"}
+  ],
   "answers": [
     {"name": "all is well", "status": "ok", "stale": false, "note": {"en": "", "de": ""}},
     {"name": "nobody set up a pool", "status": "empty", "stale": false, "note": {"en": "No machine is set up. The machines of testing.nvim appear here once its list names some.", "de": "Kein Rechner ist eingerichtet. Die Rechner von testing.nvim erscheinen hier, sobald seine Liste welche nennt."}},
     {"name": "no engine on this computer", "status": "unavailable", "stale": false, "note": {"en": "testing.nvim is not on this computer, so there is no list of machines.", "de": "testing.nvim ist nicht auf diesem Rechner, darum gibt es keine Liste der Rechner."}},
     {"name": "too slow, the list of before", "status": "timeout", "stale": true, "note": {"en": "The machines took too long to answer. The list below is the last one that was read.", "de": "Die Rechner haben zu lange nicht geantwortet. Die Liste darunter ist die zuletzt gelesene."}},
+    {"name": "the app itself does not answer (the page's own word, never in a document)", "status": "unreachable", "stale": true, "note": {"en": "The app does not answer. The list below is the last one that was read.", "de": "Die App antwortet nicht. Die Liste darunter ist die zuletzt gelesene."}},
     {"name": "a status this version does not know", "status": "daydream", "stale": false, "note": {"en": "testing.nvim gave no list of machines.", "de": "testing.nvim gab keine Liste der Rechner."}}
   ]
 }

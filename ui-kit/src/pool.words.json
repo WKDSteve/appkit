@@ -1,5 +1,13 @@
 {
   "schema": 1,
+  "rules": [
+    "occupied: a machine that is online with free 0, or without free one with a current other than chat",
+    "a number that is not said is left out; only the places of a machine that is online are then called not known",
+    "the parts of a line are joined with a comma and a space; a part that is missing is left out",
+    "a sha is cut to 7 characters; of last only the first entry is shown",
+    "memory: mem_free_mb / 1024, rounded to one decimal, without a decimal that is 0, in the way of the language",
+    "a time: below 90 s in seconds, below 90 min in minutes, below 48 h in hours, else in days, each rounded; ahead of the clock is 0 s; one that cannot be read is left out"
+  ],
   "states": {
     "online": {
       "mark": "●",

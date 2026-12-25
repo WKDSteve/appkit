@@ -73,6 +73,7 @@ fn times(fresh: Duration, gone: Duration) -> PoolTimes {
     PoolTimes {
         limit: Duration::from_secs(20),
         fresh,
+        settled: Duration::ZERO,
         again: Duration::from_secs(60),
         gone,
     }
@@ -115,6 +116,7 @@ async fn an_open_page_is_told_to_come_back_after_a_minute_and_a_reload_starts_no
     let engine = Engine::new(DOC);
     let usual = PoolTimes {
         limit: Duration::from_secs(20),
+        settled: Duration::ZERO,
         ..PoolTimes::default()
     };
     let pool = engine.pool(usual);
@@ -149,6 +151,32 @@ async fn read_again_starts_one_more_and_two_of_them_at_once_share_it() {
     assert_eq!(engine.asked().len(), 2);
     pool.answer(true).await;
     assert_eq!(engine.asked().len(), 3, "a later one asks anew");
+}
+
+/// A key that hangs or a page in a loop: each read would connect to every machine.
+#[tokio::test]
+async fn read_again_right_after_a_read_starts_nothing_and_later_it_does() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(PoolTimes {
+        settled: LONG,
+        ..times(LONG, LONG)
+    });
+    let first = pool.answer(true).await;
+    for _ in 0..3 {
+        assert_eq!(pool.answer(true).await["fetched"], first["fetched"]);
+    }
+    assert_eq!(engine.asked().len(), 1);
+    assert_eq!(PoolTimes::default().settled, Duration::from_secs(5));
+
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(PoolTimes {
+        settled: Duration::from_millis(300),
+        ..times(LONG, LONG)
+    });
+    pool.answer(true).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    pool.answer(true).await;
+    assert_eq!(engine.asked().len(), 2);
 }
 
 #[tokio::test]
@@ -195,6 +223,7 @@ async fn a_slow_engine_does_not_hold_the_page_and_the_list_of_before_comes_back_
     let pool = engine.pool(PoolTimes {
         limit: Duration::from_secs(5),
         fresh: Duration::ZERO,
+        settled: Duration::ZERO,
         again: Duration::ZERO,
         gone: LONG,
     });
@@ -216,6 +245,27 @@ async fn nobody_set_up_a_pool_is_a_word_of_its_own() {
     let answer = engine.pool(times(LONG, LONG)).answer(false).await;
     assert_eq!(answer["status"], "empty", "{answer}");
     assert_eq!(answer["stale"], false);
+}
+
+/// A list the engine cannot read ends with exit 0 and no machine, and with the reason on stderr.
+#[tokio::test]
+async fn a_broken_list_of_machines_is_not_called_empty() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(Duration::ZERO, LONG));
+    assert_eq!(pool.answer(false).await["status"], "ok");
+    engine.mode("complains");
+    let late = pool.answer(false).await;
+    assert_eq!(late["status"], "ok", "a list and a word besides: {late}");
+    std::fs::write(
+        engine.dir.join("doc.json"),
+        r#"{"schema":"testing-machines/1","machines":[]}"#,
+    )
+    .unwrap();
+    let broken = pool.answer(false).await;
+    assert_eq!(broken["status"], "failed", "{broken}");
+    assert_eq!(broken["stale"], true, "the list of before is still there");
+    assert_eq!(broken["machines"].as_array().map(Vec::len), Some(2));
+    assert!(!broken.to_string().contains("expected"), "{broken}");
 }
 
 async fn body(response: axum::response::Response) -> Value {

@@ -179,7 +179,8 @@ calls a busy computer free) and the `TESTING_*` variables. A number the engine d
 
 Every new read starts the engine and connects to each machine of the list. So an open page comes back after a minute
 (`again`), a reload or a second window within 15 seconds gets the kept answer, and that there is no engine or one too old
-is kept for 10 minutes; `?refresh=1` asks at once. Each app that is open asks for itself, so two of them differ by a
+is kept for 10 minutes; `?refresh=1` asks at once, unless the last read is younger than 5 seconds. A list the engine cannot
+read is `failed`, not `empty`. `id` and `label` go to every page and phone as the person wrote them in that list. Each app that is open asks for itself, so two of them differ by a
 minute at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
 
 ## A hub in the background ends itself

@@ -167,6 +167,7 @@ fn machines_engine(dir: &std::path::Path, words: &[String]) {
             std::process::exit(1);
         }
         "slow" => std::thread::sleep(Duration::from_secs(60)),
+        "complains" => eprintln!("testing machines: /home/x/machines.lua:3: '}}' expected"),
         _ => {}
     }
     let doc = std::fs::read_to_string(dir.join("doc.json")).expect("read doc.json");
