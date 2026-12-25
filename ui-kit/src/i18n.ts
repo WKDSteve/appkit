@@ -68,7 +68,8 @@ export function labelOf(dictionary: Dictionary, prefix: string, value: string | 
 }
 
 /**
- * The words of the kit's own components, under the prefix `kit.`, without those of the storage tab (`repoTexts`):
+ * The words of the kit's own components, under the prefix `kit.`, without those of the storage tab (`repoTexts`) and
+ * of the choice of a repository (`githubTexts`):
  * for an app that shows no `RepoPanel` to spread into its dictionaries (`{ ...coreTexts.en, ...appTexts }`), so that
  * its page does not carry them.
  */
@@ -413,19 +414,104 @@ export const repoTexts = {
   },
 } as const satisfies Record<string, Dictionary>;
 
+/** The words of the choice of a GitHub repository (`GithubPicker.svelte`, the `kit.github.*` keys). */
+export const githubTexts = {
+  en: {
+    'kit.github.title': 'Repository on GitHub',
+    'kit.github.close': 'Close',
+    'kit.github.account': 'Signed in as {login}',
+    'kit.github.loading': 'Asking GitHub ...',
+    'kit.github.search': 'Search repositories',
+    'kit.github.list': 'Repositories',
+    'kit.github.private': 'private',
+    'kit.github.changed': 'changed {date}',
+    'kit.github.count': 'Shown: {n}',
+    'kit.github.more': 'The first {n} of {all}; typing on narrows them down.',
+    'kit.github.none': 'No repository matches.',
+    'kit.github.empty': 'This account has no repository.',
+    'kit.github.list_ends': 'GitHub has more; those open by their address.',
+    'kit.github.address': 'Or an address',
+    'kit.github.address_hint': 'https://github.com/account/repository, or just account/repository',
+    'kit.github.address_wrong': 'Only a repository on github.com works here: https://github.com/account/repository',
+    'kit.github.open': 'Open',
+    'kit.github.retry': 'Try again',
+    'kit.github.working':
+      '{repo} is being fetched. If a window asks for a folder, choose one. A large repository takes a few minutes.',
+    'kit.github.stop': 'Stop',
+    'kit.github.existing': '{repo} is already on this computer: {where}',
+    'kit.github.use_existing': 'Use it',
+    'kit.github.clone_anew': 'Clone again into another folder',
+    'kit.github.back': 'Back',
+    'kit.github.problem.no_gh':
+      'The program gh (GitHub CLI) is not on this computer, so your repositories cannot be listed. An address works without it.',
+    'kit.github.problem.signed_out':
+      'Nobody is signed in to GitHub. Run "gh auth login" in a terminal, then try again. A public repository opens by its address.',
+    'kit.github.problem.offline': 'GitHub cannot be reached. Check the network and try again.',
+    'kit.github.problem.rate_limited': 'GitHub was asked too often. Try again in an hour at most.',
+    'kit.github.problem.no_git': 'The program git is not on this computer; without it nothing can be cloned.',
+    'kit.github.problem.not_found': '{repo} does not exist, or you may not see it.',
+    'kit.github.problem.taken': 'That folder already holds something called {name}. Nothing was changed; choose another folder.',
+    'kit.github.problem.folder': 'That folder cannot be used. Choose another one on this computer.',
+    'kit.github.problem.name': 'This computer cannot have a folder called {name}.',
+    'kit.github.problem.refused': '{repo} was not taken: {reason}',
+    'kit.github.problem.failed': 'That did not work. Try again.',
+  },
+  de: {
+    'kit.github.title': 'Repository auf GitHub',
+    'kit.github.close': 'Schließen',
+    'kit.github.account': 'Angemeldet als {login}',
+    'kit.github.loading': 'GitHub wird gefragt ...',
+    'kit.github.search': 'Repositorys suchen',
+    'kit.github.list': 'Repositorys',
+    'kit.github.private': 'privat',
+    'kit.github.changed': 'geändert {date}',
+    'kit.github.count': 'Angezeigt: {n}',
+    'kit.github.more': 'Die ersten {n} von {all}; weiter tippen grenzt sie ein.',
+    'kit.github.none': 'Kein Repository passt.',
+    'kit.github.empty': 'Dieses Konto hat kein Repository.',
+    'kit.github.list_ends': 'GitHub hat noch mehr; die öffnest du über ihre Adresse.',
+    'kit.github.address': 'Oder eine Adresse',
+    'kit.github.address_hint': 'https://github.com/konto/repository oder nur konto/repository',
+    'kit.github.address_wrong': 'Hier geht nur ein Repository auf github.com: https://github.com/konto/repository',
+    'kit.github.open': 'Öffnen',
+    'kit.github.retry': 'Nochmal versuchen',
+    'kit.github.working':
+      '{repo} wird geholt. Fragt ein Fenster nach einem Ordner, wähle einen. Ein großes Repository braucht ein paar Minuten.',
+    'kit.github.stop': 'Abbrechen',
+    'kit.github.existing': '{repo} liegt schon auf diesem Rechner: {where}',
+    'kit.github.use_existing': 'Dieses nehmen',
+    'kit.github.clone_anew': 'Neu in einen anderen Ordner klonen',
+    'kit.github.back': 'Zurück',
+    'kit.github.problem.no_gh':
+      'Das Programm gh (GitHub CLI) ist nicht auf diesem Rechner, darum lassen sich deine Repositorys nicht auflisten. Eine Adresse geht auch ohne.',
+    'kit.github.problem.signed_out':
+      'Niemand ist bei GitHub angemeldet. Gib "gh auth login" in einem Terminal ein und versuch es dann nochmal. Ein öffentliches Repository öffnest du über seine Adresse.',
+    'kit.github.problem.offline': 'GitHub ist nicht erreichbar. Prüfe das Netz und versuch es nochmal.',
+    'kit.github.problem.rate_limited': 'GitHub wurde zu oft gefragt. Versuch es spätestens in einer Stunde wieder.',
+    'kit.github.problem.no_git': 'Das Programm git ist nicht auf diesem Rechner; ohne git lässt sich nichts klonen.',
+    'kit.github.problem.not_found': '{repo} gibt es nicht, oder du darfst es nicht sehen.',
+    'kit.github.problem.taken':
+      'In diesem Ordner liegt schon etwas namens {name}. Nichts wurde geändert; wähle einen anderen Ordner.',
+    'kit.github.problem.folder': 'Dieser Ordner geht nicht. Wähle einen anderen auf diesem Rechner.',
+    'kit.github.problem.name': 'Ein Ordner kann auf diesem Rechner nicht {name} heißen.',
+    'kit.github.problem.refused': '{repo} wurde nicht genommen: {reason}',
+    'kit.github.problem.failed': 'Das ging nicht. Versuch es nochmal.',
+  },
+} as const satisfies Record<string, Dictionary>;
+
 /**
  * The words of the kit's own components, under the prefix `kit.`, for an app to spread into its dictionaries
- * (`{ ...kitTexts.en, ...appTexts }`): `coreTexts` and `repoTexts` together. An app that words a text differently puts
+ * (`{ ...kitTexts.en, ...appTexts }`): `coreTexts`, `repoTexts` and `githubTexts` together. An app that words a text differently puts
  * its own after.
  */
-export const kitTexts = /* @__PURE__ */ bothTexts();
+export const kitTexts = /* @__PURE__ */ allTexts();
 
-// A call marked pure, not an object with spreads: a bundler keeps a spread (it may run a getter), and with it both
+// A call marked pure, not an object with spreads: a bundler keeps a spread (it may run a getter), and with it all
 // parts in the page of an app that reads `coreTexts` alone.
-function bothTexts() {
+function allTexts() {
   return {
-    en: { ...coreTexts.en, ...repoTexts.en },
-    de: { ...coreTexts.de, ...repoTexts.de },
+    en: { ...coreTexts.en, ...repoTexts.en, ...githubTexts.en },
+    de: { ...coreTexts.de, ...repoTexts.de, ...githubTexts.de },
   } as const satisfies Record<string, Dictionary>;
 }
 

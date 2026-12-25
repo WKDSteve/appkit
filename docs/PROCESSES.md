@@ -292,6 +292,9 @@ installation of the page is `<program> install --open` as a program of its own
 (`setup::start_install`, `launch::spawn` from the program the hub runs from): it stops the hub,
 copies the program, starts the hub again from the copy and opens its page with a new pairing link.
 
+**A repository of GitHub** (`github`) starts `gh api` for the list and `git clone` for the choice, both as children of the
+hub (way (a)); `git` starts `gh auth git-credential` itself when GitHub asks for a login.
+
 **Questions on stdin are the second way.** In the terminal the shell reads the same keys as a
 window program, and without a terminal there is nobody to ask. A console program at a terminal
 (the debug build; every program on macOS and Linux) still asks the questions of a first start

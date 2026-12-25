@@ -56,9 +56,14 @@ libc = "0.2"
 name = "engine_host"
 harness = false
 
+# GitHub asked without GitHub: the test program is also the fake `gh`.
+[[test]]
+name = "github"
+harness = false
+
 [dev-dependencies]
 appkit-scratch = { path = "../appkit-scratch" }
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "test-util"] }
 
 # The test that drives the real folder dialog looks at the windows of its thread and at the process list.
 [target.'cfg(windows)'.dev-dependencies]

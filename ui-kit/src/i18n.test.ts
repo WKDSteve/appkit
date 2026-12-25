@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, coreTexts, fill, formatNumber, hintOf, kitTexts, repoTexts, labelOf, lookup, pickLang, type AgoKey } from './i18n';
+import { ago, coreTexts, fill, formatNumber, githubTexts, hintOf, kitTexts, repoTexts, labelOf, lookup, pickLang, type AgoKey } from './i18n';
 
 describe('fill', () => {
   it('fills the holes it has values for and leaves the others', () => {
@@ -62,16 +62,20 @@ describe('formatNumber', () => {
   });
 });
 
-describe('coreTexts and repoTexts', () => {
-  it('are kitTexts in two parts: the storage tab alone in one, everything else in the other', () => {
+describe('coreTexts, repoTexts and githubTexts', () => {
+  it('are kitTexts in three parts: the storage tab, the choice of a repository, and everything else', () => {
     for (const lang of ['en', 'de'] as const) {
       const core = Object.keys(coreTexts[lang]);
       const repo = Object.keys(repoTexts[lang]);
+      const github = Object.keys(githubTexts[lang]);
       expect(repo.length).toBeGreaterThan(10);
+      expect(github.length).toBeGreaterThan(10);
+      expect(github.every((key) => key.startsWith('kit.github.'))).toBe(true);
+      expect(core.some((key) => key.startsWith('kit.github.'))).toBe(false);
       expect(repo.every((key) => key.startsWith('kit.repo.'))).toBe(true);
       expect(core.some((key) => key.startsWith('kit.repo.'))).toBe(false);
-      expect([...core, ...repo].sort()).toEqual(Object.keys(kitTexts[lang]).sort());
-      expect(kitTexts[lang]).toEqual({ ...coreTexts[lang], ...repoTexts[lang] });
+      expect([...core, ...repo, ...github].sort()).toEqual(Object.keys(kitTexts[lang]).sort());
+      expect(kitTexts[lang]).toEqual({ ...coreTexts[lang], ...repoTexts[lang], ...githubTexts[lang] });
     }
   });
 });

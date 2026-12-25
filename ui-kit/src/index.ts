@@ -37,6 +37,7 @@ export {
   formatNumber,
   hintOf,
   coreTexts,
+  githubTexts,
   kitTexts,
   repoTexts,
   labelOf,
@@ -139,6 +140,21 @@ export {
 export { hasPairing, MAX_VALUE, readRoute, routeHash, routeHref, type Route } from './route';
 export { ASK_MS, askForSession, shareSession, type AskOptions, type ChannelLike, type ShareOptions } from './handoff';
 export { takePairingCode, type HistoryLike, type LocationLike } from './pair';
+export {
+  githubHubSource,
+  githubPickerLabels,
+  githubProblem,
+  parseRepoAddress,
+  searchRepos,
+  type GithubAccount,
+  type GithubHub,
+  type GithubOutcome,
+  type GithubPickerLabels,
+  type GithubProblem,
+  type GithubRepo,
+  type GithubSource,
+  type GithubStep,
+} from './github';
 export {
   problemStep,
   repoPanelLabels,
