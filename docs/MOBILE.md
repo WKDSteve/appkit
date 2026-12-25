@@ -162,6 +162,9 @@ provider.
   the home screen), or, for a Tauri app on Android (whose WebView has no Web Push), a UnifiedPush distributor app on the
   phone (for example Sunup, which uses Mozilla's push service, or ntfy). Both speak this format. Without either, there is
   no push, and the app says so once.
+- `Push::changes()` moves when a device subscribed or was forgotten. An app that tells only what is new (it remembers what
+  it saw at the last look) looks once then: otherwise its first look is the one of the next change, and what that change
+  brings passes for old.
 - An app turns on the sending with the feature `push-net` of `appkit-hub` and `GuardRules::with_push`.
 
 ## On the PC: the command line

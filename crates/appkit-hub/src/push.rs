@@ -324,6 +324,8 @@ pub struct Push {
     key: p256::ecdsa::SigningKey,
     subs_path: PathBuf,
     subs: Mutex<BTreeMap<String, Subscription>>,
+    /// Moves when a device subscribed or was forgotten.
+    changed: tokio::sync::watch::Sender<()>,
     transport: Arc<dyn PushTransport>,
 }
 
@@ -420,6 +422,7 @@ impl Push {
             key,
             subs_path,
             subs: Mutex::new(subs),
+            changed: tokio::sync::watch::Sender::new(()),
             transport,
         })
     }
@@ -462,6 +465,7 @@ impl Push {
         next.insert(device.to_owned(), sub);
         self.persist(&next)?;
         *subs = next;
+        self.changed.send_replace(());
         Ok(())
     }
 
@@ -479,6 +483,7 @@ impl Push {
         next.remove(device);
         self.persist(&next)?;
         *subs = next;
+        self.changed.send_replace(());
         Ok(true)
     }
 
@@ -497,6 +502,14 @@ impl Push {
         lock(&self.subs)
             .values()
             .any(|s| s.kinds.iter().any(|k| k == kind))
+    }
+
+    /// Moves when a device subscribed, subscribed anew or was forgotten; what [`Self::has_subscribers`] says then is the
+    /// new state. An app that remembers what it told has to look at its data now: with a first look only at the next
+    /// change, what that change brings would pass for something from before.
+    #[must_use]
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.changed.subscribe()
     }
 
     /// The text of a notice: the kind, and the id of the entry only when its class is released for devices.
@@ -832,6 +845,43 @@ mod tests {
         assert_eq!(again.notify("ci_red", None, false).await.dropped, 1);
         assert!(again.kinds_of("d1").is_empty());
         assert!(Push::open(&dir, capture).unwrap().kinds_of("d1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn who_follows_the_subscriptions_hears_of_each_change_and_sees_the_new_state() {
+        let dir = Scratch::new("push-changes");
+        let capture = Arc::new(Capture {
+            seen: Mutex::new(Vec::new()),
+            answer: 410,
+        });
+        let push = Push::open(&dir, capture).unwrap();
+        let (_, public, _, auth) = device_keys();
+        let sub = Subscription {
+            endpoint: "https://push.example.org/wpush/abc".to_owned(),
+            p256dh: public,
+            auth,
+            kinds: vec!["ci_red".to_owned()],
+        };
+        let mut changes = push.changes();
+        assert!(!changes.has_changed().unwrap());
+        push.subscribe("d1", sub.clone()).unwrap();
+        changes.changed().await.unwrap();
+        assert!(push.has_subscribers("ci_red"));
+        // Refused, and a device that had none: nothing changed.
+        let mut bad = sub.clone();
+        bad.kinds.clear();
+        assert!(push.subscribe("d2", bad).is_err());
+        assert!(!push.forget("d2").unwrap());
+        assert!(!changes.has_changed().unwrap());
+        assert!(push.forget("d1").unwrap());
+        assert!(changes.has_changed().unwrap());
+        changes.mark_unchanged();
+        // The push service says the subscription is gone.
+        push.subscribe("d1", sub).unwrap();
+        changes.changed().await.unwrap();
+        assert_eq!(push.notify("ci_red", None, false).await.dropped, 1);
+        assert!(changes.has_changed().unwrap());
+        assert!(!push.has_subscribers("ci_red"));
     }
 
     #[test]
