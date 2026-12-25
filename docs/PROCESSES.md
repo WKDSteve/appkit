@@ -352,7 +352,7 @@ A file that may start processes itself is listed in `tools/process-starts.allow`
 `<count>` is the number of lines found in the file. More or fewer lines than the entry says
 fail, and so does an entry for a file without any, so the list can neither hide a new start nor
 keep an exception that is gone. In this repository the list holds the two helpers, the named
-exceptions above and the link handed to the browser.
+exceptions above, the link handed to the browser and two places that only tests use.
 
 The script knows no repository. An app copies it into its own `tools/`, starts with an allow
 file that lists what it has today, and removes the entries as the starts move to the helpers:
