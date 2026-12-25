@@ -92,7 +92,7 @@ describe('PoolPanel', () => {
     await show(load);
     slow = true;
     button().click();
-    await pass(20_000);
+    await pass(70_000);
     setHidden(true);
     setHidden(false);
     await settle();
@@ -101,7 +101,7 @@ describe('PoolPanel', () => {
     await settle();
     expect(status()).toBe('empty');
     // And it goes on asking.
-    await pass(15_000);
+    await pass(60_000);
     expect(load).toHaveBeenCalledTimes(3);
   });
 
@@ -110,7 +110,7 @@ describe('PoolPanel', () => {
     button().click();
     await settle();
     expect(note().textContent).toBe('Machines read again.');
-    await pass(15_000);
+    await pass(60_000);
     expect(note().textContent).toBe('');
   });
 
@@ -150,7 +150,7 @@ describe('PoolPanel', () => {
       return answer();
     });
     fail = true;
-    await pass(15_000);
+    await pass(60_000);
     expect(status()).toBe('unreachable');
     expect(card('attic')).not.toBeNull();
     expect(note().textContent).toContain('last one that was read');

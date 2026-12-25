@@ -167,7 +167,7 @@ its button there. See [docs/PROCESSES.md](docs/PROCESSES.md).
 resolved, `.pdf` only, nothing without such a folder) in the viewer of the system, or in SumatraPDF at a page where it
 is installed (`has_viewer`); the answer says which viewer it was and whether it was told the page.
 
-## A hub in the background ends itself
+## The pool of machines
 
 `pool::Pool` is the pool of machines of testing.nvim, the same for every app: which computers take runs, whether they are
 awake, how many places are free and what runs on them. The app says how the engine is found (`FindEngine` gives the program
@@ -175,9 +175,14 @@ with its whole environment, or none) and puts `Pool::respond(query, caller)` beh
 kit starts `testing machines --json`, passes on the fields of `testing-machines/1` and nothing else, and starts nothing on a
 machine. That environment carries what the engine finds its files by, as the shell of the person has it: `HOME` or
 `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` (the queue of this computer: without it the engine reads another one and
-calls a busy computer free) and the `TESTING_*` variables. A number the engine does not say is missing, never guessed. A good answer is kept for 15 seconds, that there is no
-engine or one too old for 10 minutes; `?refresh=1` asks at once. Each app that is open asks for itself, so two of them
-differ by those 15 seconds at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
+calls a busy computer free) and the `TESTING_*` variables. A number the engine does not say is missing, never guessed.
+
+Every new read starts the engine and connects to each machine of the list. So an open page comes back after a minute
+(`again`), a reload or a second window within 15 seconds gets the kept answer, and that there is no engine or one too old
+is kept for 10 minutes; `?refresh=1` asks at once. Each app that is open asks for itself, so two of them differ by a
+minute at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
+
+## A hub in the background ends itself
 
 `background::start` puts `serve` in the background, without a window. Such a hub must not stay
 behind when nobody uses it (an install that was cancelled, a tab closed days ago), so the kit

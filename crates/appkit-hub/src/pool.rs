@@ -11,7 +11,9 @@
 //!   ([`FRESH`]), and pages that come together wait for the same start. When the engine fails after one good answer, the
 //!   page gets that answer again, marked `stale`, with the time it was read.
 //! * An app without the engine does not look for it over and over: that it is missing or too old is kept for
-//!   [`GONE`]. `refresh=1` looks again at once. `again` tells the page when a new ask is worth it.
+//!   [`GONE`]. `refresh=1` looks again at once.
+//! * An open page asks by itself, and every new read starts the engine and connects to each machine. So `again` tells the
+//!   page to come back after [`AGAIN`], which is longer than an answer is kept: [`FRESH`] is for a reload.
 //! * Only the fields of the contract are passed on, with their lengths cut: a field the engine adds (an address, a user
 //!   name) never reaches a page, whatever the engine writes. A phone gets less: no commit, no capabilities.
 //!
@@ -20,7 +22,7 @@
 //! list: `unavailable` (no engine), `unsupported` (an engine without the command), `timeout` or `failed` (it gave no
 //! document). `fetched` is when the held list was read, in seconds since 1970; `again` is in seconds.
 //!
-//! Several apps at once each ask the engine themselves, so what they show differs by [`FRESH`] at most. No app holds a
+//! Several apps at once each ask the engine themselves, so what they show differs by [`AGAIN`] at most. No app holds a
 //! place on a machine: the lock is on the machine, and this module starts nothing there.
 
 use std::ffi::OsString;
@@ -44,6 +46,9 @@ pub const LIMIT: Duration = Duration::from_secs(12);
 
 /// How long an answer is good for a page that asks again (a reload, a second window, a phone).
 pub const FRESH: Duration = Duration::from_secs(15);
+
+/// When a page that stays open is to ask again, counted from the read.
+pub const AGAIN: Duration = Duration::from_secs(60);
 
 /// How long it is kept that there is no engine, or one without the command.
 pub const GONE: Duration = Duration::from_secs(600);
@@ -110,6 +115,7 @@ impl Problem {
 pub struct PoolTimes {
     pub limit: Duration,
     pub fresh: Duration,
+    pub again: Duration,
     pub gone: Duration,
 }
 
@@ -118,6 +124,7 @@ impl Default for PoolTimes {
         Self {
             limit: LIMIT,
             fresh: FRESH,
+            again: AGAIN,
             gone: GONE,
         }
     }
@@ -174,6 +181,12 @@ impl Pool {
         }
     }
 
+    /// When a page is to ask again after a read that ended so: never before the answer is no longer kept.
+    fn again_after(&self, problem: Option<Problem>) -> Duration {
+        let kept = problem.map_or(self.times.fresh, |p| self.kept_for(p));
+        kept.max(self.times.again)
+    }
+
     /// The document of the last start when it is still good: read at `since` or later where that is said, else for as
     /// long as it is kept.
     fn answer_known(&self, since: Option<Instant>) -> Option<Value> {
@@ -187,9 +200,10 @@ impl Pool {
             (None, Some(held)) => (held.at, self.times.fresh, None),
             (None, None) => return None,
         };
-        let left = kept.saturating_sub(at.elapsed());
-        let good = since.map_or(!left.is_zero(), |since| at >= since);
-        good.then(|| document(known.held.as_ref(), problem, left))
+        let age = at.elapsed();
+        let good = since.map_or(age < kept, |since| at >= since);
+        let again = self.again_after(problem).saturating_sub(age);
+        good.then(|| document(known.held.as_ref(), problem, again))
     }
 
     /// The answer for a page: what is known while it is good, else a new read. `refresh` always starts one, unless
@@ -217,11 +231,15 @@ impl Pool {
                     machines,
                 });
                 known.failed = None;
-                document(known.held.as_ref(), None, self.times.fresh)
+                document(known.held.as_ref(), None, self.again_after(None))
             }
             Err(problem) => {
                 known.failed = Some((now, problem));
-                document(known.held.as_ref(), Some(problem), self.kept_for(problem))
+                document(
+                    known.held.as_ref(),
+                    Some(problem),
+                    self.again_after(Some(problem)),
+                )
             }
         }
     }
@@ -296,8 +314,8 @@ impl Pool {
     }
 }
 
-/// The answer for a page; `left` is how long it is still kept.
-fn document(held: Option<&Held>, problem: Option<Problem>, left: Duration) -> Value {
+/// The answer for a page; `again` is when it is to ask again.
+fn document(held: Option<&Held>, problem: Option<Problem>, again: Duration) -> Value {
     let status = match (problem, held) {
         (Some(problem), _) => problem.word(),
         (None, Some(h)) if h.machines.is_empty() => "empty",
@@ -309,8 +327,8 @@ fn document(held: Option<&Held>, problem: Option<Problem>, left: Duration) -> Va
         "status": status,
         "stale": problem.is_some() && held.is_some(),
         "fetched": held.map(|h| h.unix),
-        // rounded up: a page that asks then finds it no longer kept
-        "again": left.as_millis().div_ceil(1000) as u64,
+        // rounded up: a page that comes then never comes too early
+        "again": again.as_millis().div_ceil(1000) as u64,
         "machines": held.map(|h| h.machines.clone()).unwrap_or_default(),
     })
 }
@@ -505,7 +523,7 @@ mod tests {
             unix: golden["fetched"].as_u64().expect("a time"),
             machines: list,
         };
-        assert_eq!(document(Some(&held), None, FRESH), golden);
+        assert_eq!(document(Some(&held), None, AGAIN), golden);
     }
 
     #[test]

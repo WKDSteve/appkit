@@ -73,6 +73,7 @@ fn times(fresh: Duration, gone: Duration) -> PoolTimes {
     PoolTimes {
         limit: Duration::from_secs(20),
         fresh,
+        again: Duration::from_secs(60),
         gone,
     }
 }
@@ -105,6 +106,37 @@ async fn a_kept_answer_says_how_long_it_is_still_good() {
     let later = pool.answer(false).await["again"].as_u64().expect("seconds");
     assert!(later + 2 <= first, "{first} then {later}");
     assert_eq!(engine.asked().len(), 1);
+}
+
+/// An open page is not to start the engine (and a connection to every machine) every few seconds: it is told to come
+/// back later than an answer is kept, after a good read and after one that failed. What is kept serves a reload.
+#[tokio::test]
+async fn an_open_page_is_told_to_come_back_after_a_minute_and_a_reload_starts_nothing() {
+    let engine = Engine::new(DOC);
+    let usual = PoolTimes {
+        limit: Duration::from_secs(20),
+        ..PoolTimes::default()
+    };
+    let pool = engine.pool(usual);
+    let good = pool.answer(false).await;
+    assert_eq!(
+        (&good["status"], &good["again"]),
+        (&json!("ok"), &json!(60))
+    );
+    let reload = pool.answer(false).await;
+    assert_eq!(reload["fetched"], good["fetched"]);
+    assert_eq!(
+        engine.asked().len(),
+        1,
+        "a reload within the time it is kept"
+    );
+    engine.mode("broken");
+    let failed = pool.answer(true).await;
+    assert_eq!(
+        (&failed["status"], &failed["again"]),
+        (&json!("failed"), &json!(60))
+    );
+    assert_eq!(engine.asked().len(), 2, "read again asks at once");
 }
 
 #[tokio::test]
@@ -163,6 +195,7 @@ async fn a_slow_engine_does_not_hold_the_page_and_the_list_of_before_comes_back_
     let pool = engine.pool(PoolTimes {
         limit: Duration::from_secs(5),
         fresh: Duration::ZERO,
+        again: Duration::ZERO,
         gone: LONG,
     });
     let good = pool.answer(false).await;

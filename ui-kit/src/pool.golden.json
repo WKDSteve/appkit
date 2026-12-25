@@ -4,7 +4,7 @@
   "status": "ok",
   "stale": false,
   "fetched": 1798214400,
-  "again": 15,
+  "again": 60,
   "machines": [
     {
       "id": "local",

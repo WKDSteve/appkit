@@ -27,7 +27,7 @@ const rows = (machine: PoolMachine) => Object.fromEntries(poolRows(machine, t, '
 describe('poolFrom', () => {
   it('reads the example document of the hub', () => {
     const answer = poolFrom(golden);
-    expect(answer).toMatchObject({ status: 'ok', stale: false, fetched: NOW, again: 15 });
+    expect(answer).toMatchObject({ status: 'ok', stale: false, fetched: NOW, again: 60 });
     expect(answer?.machines.map((m) => [m.id, m.state, m.free])).toEqual([
       ['local', 'online', 0],
       ['attic', 'online', 2],
@@ -51,7 +51,7 @@ describe('poolFrom', () => {
 
   it('keeps the time to the next ask within bounds', () => {
     const again = (value: unknown) => poolFrom(doc([], { again: value }))?.again;
-    expect([again(0), again(600), again(1e9), again(undefined), again('5')]).toEqual([5, 600, 3600, 15, 15]);
+    expect([again(0), again(600), again(1e9), again(undefined), again('5')]).toEqual([5, 600, 3600, 60, 60]);
   });
 });
 

@@ -61,8 +61,11 @@ export interface PoolAnswer {
 
 const STATES: readonly PoolState[] = ['online', 'asleep', 'offline', 'unknown'];
 const STATUSES: readonly PoolStatus[] = ['ok', 'empty', 'unavailable', 'unsupported', 'timeout', 'failed'];
-/** The page asks no more often than this (seconds), whatever the answer says, and at least once an hour. */
-const AGAIN = { least: 5, usual: 15, most: 3600 } as const;
+/**
+ * The page asks no more often than `least` (seconds), whatever the answer says, and at least once an hour; `usual` where
+ * the answer does not say it. `unreachable`: the app itself gave no answer, asking it again reaches no machine.
+ */
+const AGAIN = { least: 5, usual: 60, most: 3600, unreachable: 15 } as const;
 
 type Raw = Readonly<Record<string, unknown>>;
 const raw = (value: unknown): Raw => (typeof value === 'object' && value !== null ? (value as Raw) : {});
@@ -142,7 +145,7 @@ export function poolUnreachable(before: PoolAnswer | null): PoolAnswer {
     status: 'unreachable',
     stale: machines.length > 0,
     fetched: before?.fetched ?? null,
-    again: AGAIN.usual,
+    again: AGAIN.unreachable,
     machines,
   };
 }
