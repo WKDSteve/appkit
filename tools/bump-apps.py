@@ -39,8 +39,8 @@ not), and doing it by hand is what makes a small appkit fix cost an afternoon.
                                           in that lock must carry the tag after it. The tag the app holds is the one
                                           its rolling.yml names for the release-kit
 
-A tag that docs/RELEASING.md lists as wrong ("an app never takes it") is refused, also in a --dry-run, and no option takes
-it: that list is the only one, this script reads it there.
+A tag that docs/RELEASING.md lists as wrong ("an app never takes it") is refused, also in a --dry-run, and no option
+takes it: that list is the only one, and this script reads it there (this checkout and origin/main).
 
 The tag must exist in this clone AND on origin, and name the same commit in both: a pin to a commit that GitHub
 does not know turns every build red. An app whose files to edit have uncommitted changes of their own is
@@ -735,36 +735,47 @@ def dirty_files(repo: Path, paths: list[Path]) -> list[str]:
 
 
 NEVER_HEAD = "an app never takes it:"
+NEVER_NAMES = re.compile(r"`v\d+\.\d+\.\d+`(?:(?:, | and |, and )`v\d+\.\d+\.\d+`)*")
 
 
 def never_take(releasing: str) -> dict[str, str]:
     """The tags the list of docs/RELEASING.md names as wrong, each with what the list says of it.
 
-    An entry is `- `vA` and `vB`: why`, over any number of lines; the tags are those before the first colon (the text
-    after it names good ones too). Raises when the list is not there or an entry names no tag: a list this cannot
-    read would let every tag through.
+    An entry is `   - `vA` and `vB`: why`, its other lines five spaces in; the list ends at the next numbered step or
+    heading. Raises on everything else in between, on an entry whose names are not just tags, and when there is no list
+    or no entry: what this cannot read could be a tag that goes through.
     """
     _, head, rest = releasing.partition(NEVER_HEAD)
     if not head:
         raise RuntimeError(f"docs/RELEASING.md has no list '{NEVER_HEAD}'")
     entries: list[str] = []
     for line in rest.splitlines()[1:]:
-        if re.match(r"\s+- ", line):
-            entries.append(line.strip()[2:])
-        elif entries and line.startswith("     "):
+        if re.match(r"\d+\. |#", line):
+            break
+        if not line.strip():
+            continue
+        if line.startswith("   - "):
+            entries.append(line[5:].strip())
+        elif entries and re.match(r" {5}[^\s*+-]", line):
             entries[-1] += " " + line.strip()
         else:
-            break
+            raise RuntimeError(f"docs/RELEASING.md: this line is no part of the list '{NEVER_HEAD}': {line[:60]}")
     found: dict[str, str] = {}
     for entry in entries:
-        names, _, why = entry.partition(":")
-        tags = re.findall(r"`(v\d+\.\d+\.\d+)`", names)
-        if not tags:
-            raise RuntimeError(f"docs/RELEASING.md: this entry of the list names no tag: {entry[:60]}")
-        found.update(dict.fromkeys(tags, why.strip()))
+        names, colon, why = entry.partition(":")
+        if not colon or not NEVER_NAMES.fullmatch(names):
+            raise RuntimeError(f"docs/RELEASING.md: this entry does not start with `vX.Y.Z` and a colon: {entry[:60]}")
+        found.update(dict.fromkeys(re.findall(r"`([^`]+)`", names), why.strip()))
     if not found:
         raise RuntimeError(f"docs/RELEASING.md: the list '{NEVER_HEAD}' has no entry")
     return found
+
+
+def wrong_tags(appkit: Path) -> dict[str, str]:
+    """The list of this checkout and that of origin/main now: a clone that only fetched its tags holds an older one."""
+    git(appkit, "fetch", "--quiet", "origin")
+    there = git(appkit, "show", "origin/main:docs/RELEASING.md")
+    return never_take((appkit / "docs" / "RELEASING.md").read_text(encoding="utf-8")) | never_take(there)
 
 
 def resolve_tag(appkit: Path, tag: str) -> str:
@@ -1157,7 +1168,7 @@ def main(argv: list[str] | None = None) -> int:
     args.appkit_lock = appkit / "Cargo.lock"
     repos = Path(args.repos_dir) if args.repos_dir else appkit.parent
     try:
-        wrong = never_take((appkit / "docs" / "RELEASING.md").read_text(encoding="utf-8")).get(args.tag)
+        wrong = wrong_tags(appkit).get(args.tag)
         if wrong is not None:
             raise RuntimeError(f"no app takes {args.tag} (docs/RELEASING.md): {wrong}")
         sha = resolve_tag(appkit, args.tag)

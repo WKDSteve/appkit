@@ -33,10 +33,13 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    sed -i 's|appkit", tag = "<old>"|appkit", rev = "<sha>"|' Cargo.toml
    sed -i 's|appkit#<old>&path|appkit#<sha>\&path|' ui/package.json
    pnpm --dir ui install --no-frozen-lockfile
+   grep -c <sha> Cargo.toml ui/package.json ui/pnpm-lock.yaml   # none may be 0: then the old kit would be tested
    pnpm --dir ui build && cargo build && pnpm --dir ui e2e
    ```
 
-   The engine is the one of the app's `engine.lock`, as in its CI (testing-desktop: `TESTING_ENGINE_DIR`).
+   The engine is the one of the app's `engine.lock`, as in its CI: checkouts of those commits, named by
+   `TESTING_ENGINE_DIR`, `LIB_NVIM_DIR` and `TASKS_NVIM_DIR` (testing-desktop) or `TASKS_ENGINE_DIR` and
+   `LIB_NVIM_DIR` (tasks-desktop). Without them the tests take what lies under `REPOS_DIR`.
 3. **Tag and push.** `git tag -a vX.Y.Z -m "..."` on the green commit, `git push origin vX.Y.Z`.
 4. **A tag is never moved or deleted.** A mistake is fixed in the next version. Each app checks in its
    CI that the commit its `Cargo.lock` pins is the one its tag names now, so a moved tag is noticed.
@@ -70,7 +73,8 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    needed by the new tag), the lock stays as refreshed and the app is not done. After the checks a page app
    (`ui/`, `web/`) runs its unit tests (`pnpm test`, after `pnpm install --frozen-lockfile` in a folder without
    `node_modules`): red tests name the app as not done, `--no-tests` skips them. It refuses a tag that is not on
-   origin or that step 4 lists as wrong (it reads the list there), and skips an app whose files to edit hold uncommitted work. It never lowers a pin: an app whose
+   origin or that step 4 lists as wrong (it reads the list there), and skips an app whose files
+   to edit hold uncommitted work. It never lowers a pin: an app whose
    clone or upstream (after a fetch) already pins a newer tag is skipped, also in `--dry-run` ("would lower");
    `--allow-downgrade` lowers it on purpose. Then push each app (read `git log origin/main..HEAD` first) and
    watch its CI.

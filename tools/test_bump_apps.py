@@ -1238,9 +1238,41 @@ class NeverTakeTest(unittest.TestCase):
         self.assertEqual(found["v0.1.1"], "held back too much. v0.1.0 left out the popup. Take `v0.1.2` or later.")
 
     def test_a_list_that_cannot_be_read_is_an_error(self) -> None:
-        for text in ("no list", "an app never takes it:\n5. next\n", "an app never takes it:\n   - v0.1.0: bare\n"):
+        head = "an app never takes it:\n   - `v0.1.0`: one\n"
+        for text in (
+            "no list",
+            "an app never takes it:\n5. next\n",
+            "an app never takes it:\n   - v0.1.0: bare\n",
+            "an app never takes it:\n   - `v0.1.0` is bad, take `v0.1.2`\n",
+            "an app never takes it:\n   - `v0.1.0` and v0.1.1: the second is bare\n",
+            "an app never takes it:\n   - `v0.1.0` to `v0.1.4`: a range\n",
+            head + "   * `v0.2.0`: another bullet\n",
+            head + "    of it\n   - `v0.2.0`: a line four spaces in\n",
+            head + "\tof it\n   - `v0.2.0`: a tab\n",
+            head + "     - `v0.1.2` is good\n",
+        ):
             with self.subTest(text=text), self.assertRaises(RuntimeError):
                 bump.never_take(text)
+
+    def test_an_empty_line_does_not_end_the_list(self) -> None:
+        text = "an app never takes it:\n   - `v0.1.0`: one\n\n   - `v0.2.0`: two\n\n5. next\n   - `v0.9.0`: no part of it\n"
+        for ends in (text, text.replace("\n", "\r\n")):
+            self.assertEqual(sorted(bump.never_take(ends)), ["v0.1.0", "v0.2.0"])
+
+    def test_a_tag_only_origin_lists_is_wrong_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp)
+            (kit / "docs").mkdir()
+            (kit / "docs" / "RELEASING.md").write_text("an app never takes it:\n   - `v0.1.0`: old\n", encoding="utf-8")
+            asked: list[tuple[str, ...]] = []
+
+            def git(_repo: Path, *args: str) -> str:
+                asked.append(args)
+                return "an app never takes it:\n   - `v0.2.0`: new\n" if args[0] == "show" else ""
+
+            with mock.patch.object(bump, "git", git):
+                self.assertEqual(bump.wrong_tags(kit), {"v0.1.0": "old", "v0.2.0": "new"})
+            self.assertEqual([a[0] for a in asked], ["fetch", "show"], "asked of origin as it is now")
 
     def test_the_list_of_this_repository_is_read(self) -> None:
         text = (bump.APPKIT / "docs" / "RELEASING.md").read_text(encoding="utf-8")
@@ -1252,6 +1284,7 @@ class NeverTakeTest(unittest.TestCase):
         for extra in ([], ["--dry-run"], ["--allow-downgrade"]):
             err = io.StringIO()
             with self.subTest(extra=extra), mock.patch.object(bump, "resolve_tag", return_value=NEW_SHA), \
+                    mock.patch.object(bump, "wrong_tags", return_value={"v0.113.1": "why"}), \
                     mock.patch.object(bump, "bump_app") as app, contextlib.redirect_stderr(err), \
                     contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(bump.main(["v0.113.1", "--apps", "pult", *extra]), 2)
@@ -1260,6 +1293,7 @@ class NeverTakeTest(unittest.TestCase):
 
     def test_another_tag_goes_on(self) -> None:
         with mock.patch.object(bump, "resolve_tag", return_value=NEW_SHA), \
+                mock.patch.object(bump, "wrong_tags", return_value={"v0.113.1": "why"}), \
                 mock.patch.object(bump, "bump_app", return_value=True) as app, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(bump.main(["v0.113.2", "--apps", "pult"]), 0)
             app.assert_called_once()
@@ -1462,7 +1496,7 @@ class OutputEncodingTest(unittest.TestCase):
         return res.stdout
 
     def commit_all(self, repo: Path) -> None:
-        self.git(repo, "init", "-q")
+        self.git(repo, "init", "-q", "-b", "main")
         self.git(repo, "add", ".")
         self.git(repo, "commit", "-q", "-m", "start")
 
