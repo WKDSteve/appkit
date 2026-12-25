@@ -279,6 +279,32 @@ a file.
   other than the one that stored it reads it). The keyring protects the secret on disk and from other accounts, not
   from a program you run yourself.
 
+### A repository of GitHub
+
+`github` lets a person choose a repository as the folder of an app. The token stays where it is:
+
+- **The hub never holds it.** It asks through `gh api`, and `gh` signs the request with the login the person gave it; a
+  clone of a private repository gets its login from `gh auth git-credential`, which `git` asks itself. No call prints a
+  token, so none can reach an answer, an argument, an address or the log. What `gh` and `git` say on stderr becomes one
+  word (`Problem`) and goes no further.
+- **An address is taken apart and built again.** Only `https://github.com/<account>/<repo>` and `<account>/<repo>` pass,
+  each part from a short set of characters: no other host, no port, no name or password, no option, no `ext::`.
+  `git` may speak `https` only (`GIT_ALLOW_PROTOCOL`), and no shell of the hub is involved. `git` runs the credential
+  helper as a command line; it holds nothing but the path of `gh` and fixed words.
+- **A clone overwrites nothing.** It goes into the folder a person chose in the dialog of the system, into a new folder
+  beside what is there, and gets its name at the end; with something of that name it is refused. What fails, is refused
+  by the app or is given up is removed, and only that. A hub that is ended by force in the middle can leave a folder
+  `.<repo>.cloning-<n>` behind.
+- **Nothing of the repository runs**: no hooks, no template, no submodules, no file watcher. Filters of the person's own
+  settings (Git LFS) do run, as in a clone by hand. What the files are worth is the app's to check.
+- `git` and `gh` ask nobody anything: no prompt, no window to sign in.
+- **A choice is no long request.** A clone and an open folder dialog take longer than the guard lets a request run, and
+  its limit stays. `Choices` runs the choice in the hub under a random name the page asks for (`github_job`, at most
+  15 seconds each). There is one at a time; it ends, and its clone goes, when it is stopped, when another one starts
+  and when nobody has asked for it for a minute.
+
+An app keeps its routes for this from paired devices: they start programs and write on the computer of the hub.
+
 ## What an engine process gets
 
 An engine (a Neovim script the app names) runs with an empty environment plus a short list: `PATH`,

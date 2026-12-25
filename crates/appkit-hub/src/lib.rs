@@ -65,6 +65,7 @@ pub mod family;
 #[cfg(windows)]
 mod folder_dialog;
 pub mod fs_watch;
+pub mod github;
 pub mod guard;
 // Moved to appkit-core so that an app without a hub (docmap-desktop) starts a program of somebody
 // else the same way; the paths of the hub stay.
