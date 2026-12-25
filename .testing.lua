@@ -69,6 +69,7 @@ return {
         "ui-install",
         "ui-check",
         "ui-test",
+        "ui-tools-test",
         "ui-lint-css",
         "ui-lint-legacy",
         "web-test",
@@ -234,6 +235,10 @@ return {
       ["ui-test"] = {
         run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "test" }),
         timeout = "15m",
+      },
+      ["ui-tools-test"] = {
+        run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "test:tools" }),
+        timeout = "10m",
       },
       ["ui-lint-css"] = {
         run = affected("ui-kit", { pnpm, "--dir", "ui-kit", "lint:css" }),
