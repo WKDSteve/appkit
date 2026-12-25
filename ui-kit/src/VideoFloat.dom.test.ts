@@ -295,6 +295,12 @@ describe('the player over the page', () => {
     expect(document.querySelector('[data-video-loading]')).toBeNull();
   });
 
+  it('adds no landmark to the page: its head is no header (a header outside a section is a second banner)', async () => {
+    await show({});
+    expect(dialog().querySelector('[data-float-handle]')).not.toBeNull();
+    expect(dialog().querySelector('header, footer, main, nav, aside')).toBeNull();
+  });
+
   it('draws nothing of the recording while it is shut', async () => {
     await show({ open: false });
     expect(dialog().open).toBe(false);

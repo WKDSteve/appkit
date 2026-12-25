@@ -218,10 +218,11 @@
 >
   <!-- Nothing of the recording is in the page while the window is shut. -->
   {#if open}
-    <header class="float-clear" data-float-handle>
+    <!-- A div, not a header: a header that stands in no section is the banner of the page, and the page has one. -->
+    <div class="head float-clear" data-float-handle>
       <h2 id="{uid}-title">{title}</h2>
       <button type="button" class="close" aria-label={labels.close} data-hint={labels.close} onclick={close}>×</button>
-    </header>
+    </div>
     {#if problem}
       <p class="problem" role="alert" data-video-problem>{problem}</p>
     {:else if src === null}
@@ -305,7 +306,7 @@
     outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
-  header {
+  .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
