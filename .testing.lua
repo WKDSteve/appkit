@@ -13,7 +13,7 @@
 -- only when a changed file is below one of its paths, else it says so and ends green (nothing the step checks can have
 -- changed). Where git cannot say it runs. So a commit that only touches tools/ never builds the Rust workspace.
 --
--- Not here, because they need more than the tree: the MSRV check of appkit-uninstall / appkit-check-start with the
+-- Not here, because they need more than the tree: the check of the crates that say rust-version 1.90 with the
 -- toolchain 1.90.0 (a `rustup toolchain install` first), the hosted jobs rust and release-kit install.sh on Ubuntu and
 -- ci-kit (GitHub's own runners; `testing ci remote` shows them), their macOS legs (workflow ci-macos:
 -- `testing ci remote --workflow=ci-macos`).

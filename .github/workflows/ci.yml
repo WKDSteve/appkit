@@ -80,8 +80,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # appkit-uninstall, appkit-install, appkit-check-start and appkit-cli-entry say rust-version 1.90 (takt holds that
-      # minimum): they build with it, on the one system this job runs on.
-      - run: rustup toolchain install 1.90.0 --profile minimal --no-self-update && cargo +1.90.0 check -p appkit-uninstall -p appkit-install -p appkit-check-start -p appkit-cli-entry --locked
+      # minimum): they build with it, on the one system this job runs on. One call each: one call for all would give each
+      # the features of windows-sys the others ask for, and one that is missing would only fail in takt.
+      - run: |
+          rustup toolchain install 1.90.0 --profile minimal --no-self-update
+          for c in appkit-uninstall appkit-install appkit-check-start appkit-cli-entry; do cargo +1.90.0 check -p "$c" --locked; done
       # No Neovim is needed: the binary fake-engine of appkit-testkit stands in for an engine.
       # The tests get a temp dir of their own, empty at the start, and nothing may be left in it afterwards: a test
       # takes its folder from appkit-scratch's `Scratch`, which removes it also when the test fails.
