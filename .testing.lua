@@ -184,9 +184,10 @@ return {
         ),
         timeout = "10m",
       },
+      -- 15m: a fresh snapshot has no cache of dates, and crates.io wants 1 s between two requests (240 crates: 344 s)
       ["lock-age"] = {
         run = affected(POLICY, { "python", "tools/check-lock-age.py", "--min-days", "7" }),
-        timeout = "5m",
+        timeout = "15m",
       },
       ["mobile-lock-age"] = {
         run = affected(
@@ -200,7 +201,7 @@ return {
             "mobile-plugin/Cargo.lock",
           }
         ),
-        timeout = "5m",
+        timeout = "15m",
       },
       audit = { run = { "cargo", "audit" }, timeout = "10m", volatile = true },
 
