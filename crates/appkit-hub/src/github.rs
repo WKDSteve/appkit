@@ -441,6 +441,9 @@ fn environment() -> Environment {
             "GIT_DIR",
             "GIT_WORK_TREE",
             "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         ]
         .map(Into::into)
         .into(),
@@ -638,6 +641,23 @@ mod tests {
     use appkit_scratch::Scratch;
 
     use super::*;
+
+    #[test]
+    fn a_hub_started_from_a_git_hook_clones_into_no_other_repository() {
+        let Environment::Inherited { remove, .. } = environment() else {
+            panic!("gh and git need the environment of the person");
+        };
+        for name in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        ] {
+            assert!(remove.iter().any(|r| r == name), "{name}");
+        }
+    }
 
     fn address(text: &str) -> RepoAddress {
         RepoAddress::parse(text).unwrap()
