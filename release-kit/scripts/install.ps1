@@ -8,7 +8,9 @@ yourself, -File), checks it against the SHA256SUMS of that release, and installs
 app is built:
 
   hub    a program with its own `install` command (a .zip with the program, or the bare program):
-         runs `<program> install`, which copies it to its fixed place
+         runs `<program> install`, which copies it to its fixed place. A build can have a second
+         file, the companion (a window for the hub): it is put beside the program before
+         `install` runs, and the program decides what becomes of it
   nsis   an NSIS setup: starts it, and its wizard asks as usual
   inno   an Inno Setup: starts it for the current user (/CURRENTUSER), and its wizard asks as usual
 
@@ -49,6 +51,10 @@ Parameters (all optional):
                       what the release workflow stamps into this copy; given here, they win (for a
                       copy that is not stamped). -ReleaseAsset may hold {version} (the tag without
                       its v) and {triple} (x86_64-pc-windows-msvc).
+  -ReleaseCompanion, -RollingCompanion
+                      the companion of a hub (stamped as well; the same words in braces). It is checked
+                      like the program, and nothing runs when one of the two does not match. A release
+                      that does not list it is installed without it.
   -ApiUrl URL         the GitHub API (default https://api.github.com); only https, or a local address
                       (the tests of release-kit run it against a server of their own). A token in
                       GH_TOKEN is sent to this address and nowhere else.
@@ -80,6 +86,8 @@ Parameters (all optional):
         [string] $Program = '',
         [string] $ReleaseAsset = '',
         [string] $RollingAsset = '',
+        [string] $ReleaseCompanion = '',
+        [string] $RollingCompanion = '',
         [string] $ApiUrl = 'https://api.github.com'
     )
     Set-StrictMode -Version Latest
@@ -94,6 +102,8 @@ Parameters (all optional):
     $StampProgram = ''
     $StampReleaseAsset = ''
     $StampRollingAsset = ''
+    $StampReleaseCompanion = ''
+    $StampRollingCompanion = ''
     # release-kit:stamp:end
 
     # A plain word: it goes into a URL, a file name and a command line. `\z`, not `$`: `$` also
@@ -175,12 +185,49 @@ Parameters (all optional):
         Invoke-WebRequest -Uri $location -OutFile $OutFile -UseBasicParsing
     }
 
+    # The name of a build in a channel; '' when the channel has none.
+    function Get-BuildName([string] $Channel, [string] $OfRelease, [string] $OfRolling) {
+        if ($Channel -cin @('latest', 'nightly', 'stable')) {
+            return $OfRolling.Replace('{triple}', 'x86_64-pc-windows-msvc')
+        }
+        return $OfRelease.Replace('{version}', ($Channel -replace '^v', '')).Replace('{triple}', 'x86_64-pc-windows-msvc')
+    }
+
+    # Marked as a browser marks a download (Mark-of-the-Web, zone 3 = internet): SmartScreen and the signature
+    # check of Windows then see the setup as one from the browser, and a signed setup shows its publisher. A
+    # file system without alternate streams (FAT) cannot hold the mark: said, not a stop.
+    function Write-WebMark([string] $Path, [string] $Url) {
+        try {
+            Set-Content -LiteralPath $Path -Stream 'Zone.Identifier' -Encoding Ascii -Value @(
+                '[ZoneTransfer]', 'ZoneId=3', "HostUrl=$Url")
+        }
+        catch { Write-Output "the download could not be marked as coming from the internet: $($_.Exception.Message)" }
+    }
+
+    # The checksum a SHA256SUMS file lists for a file; '' when it does not list it.
+    function Get-ListedSum([string] $List, [string] $Leaf) {
+        foreach ($line in Get-Content -LiteralPath $List) {
+            # Lines are "<hash>  <file>" (or "<hash> *<file>"); the file name must match whole.
+            if ($line -match '^([0-9A-Fa-f]{64})\s+\*?(.+)\z' -and $Matches[2] -ceq $Leaf) { return $Matches[1] }
+        }
+        return ''
+    }
+
+    function Assert-Sum([string] $Path, [string] $Expected) {
+        $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $Expected.ToLowerInvariant()) {
+            Exit-Install "the checksum of $Path does not match (expected $($Expected.ToLowerInvariant()), got $actual): nothing was installed"
+        }
+    }
+
     $repo = Select-Given $Repo $StampRepo
     $app = Select-Given $App $StampApp
     $kind = Select-Given $Kind $StampKind
     $program = Select-Given $Program $StampProgram
     $releaseAsset = Select-Given $ReleaseAsset $StampReleaseAsset
     $rollingAsset = Select-Given $RollingAsset $StampRollingAsset
+    $releaseCompanion = Select-Given $ReleaseCompanion $StampReleaseCompanion
+    $rollingCompanion = Select-Given $RollingCompanion $StampRollingCompanion
 
     if ($app -eq '') { $app = 'app' }
     if ($app -cnotmatch $plain) { Exit-Install "-App must be a plain word: $app" }
@@ -189,6 +236,9 @@ Parameters (all optional):
     }
     if ($kind -eq 'hub' -and $program -cnotmatch $plain) {
         Exit-Install '-Program must be the file name of the program'
+    }
+    if ($kind -ne 'hub' -and ($releaseCompanion -ne '' -or $rollingCompanion -ne '')) {
+        Exit-Install "a companion is for -Kind hub only (a setup brings its files itself)"
     }
 
     # The app belongs to one user: elevated, it would be the administrator account. A build machine says it means
@@ -210,6 +260,7 @@ Parameters (all optional):
     $work = Join-Path ([IO.Path]::GetTempPath()) ("$app-install-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work | Out-Null
     $channel = ''
+    $companion = ''
     try {
         if ($File -eq '') {
             if ($repo -cnotmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z') {
@@ -250,26 +301,14 @@ Parameters (all optional):
             if ($channel -cnotmatch $plain) {
                 Exit-Install "the version has a character that is not allowed: $channel"
             }
-            if ($channel -cin @('latest', 'nightly', 'stable')) {
-                $name = $rollingAsset.Replace('{triple}', 'x86_64-pc-windows-msvc')
-            }
-            else {
-                $name = $releaseAsset.Replace('{version}', ($channel -replace '^v', '')).Replace('{triple}', 'x86_64-pc-windows-msvc')
-            }
+            $name = Get-BuildName -Channel $channel -OfRelease $releaseAsset -OfRolling $rollingAsset
             if ($name -eq '') { Exit-Install "the channel $channel has no build for Windows" }
             if ($name -cnotmatch $plain) { Exit-Install "the file name is not a plain word: $name" }
 
             Write-Output "downloading $name ($channel)"
             $path = Join-Path $work $name
             Get-ReleaseFile -From $repo -Channel $channel -Name $name -OutFile $path
-            # Marked as a browser marks a download (Mark-of-the-Web, zone 3 = internet): SmartScreen and the signature
-            # check of Windows then see the setup as one from the browser, and a signed setup shows its publisher. A
-            # file system without alternate streams (FAT) cannot hold the mark: said, not a stop.
-            try {
-                Set-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Ascii -Value @(
-                    '[ZoneTransfer]', 'ZoneId=3', "HostUrl=https://github.com/$repo/releases/download/$channel/$name")
-            }
-            catch { Write-Output "the download could not be marked as coming from the internet: $($_.Exception.Message)" }
+            Write-WebMark -Path $path -Url "https://github.com/$repo/releases/download/$channel/$name"
             try {
                 Get-ReleaseFile -From $repo -Channel $channel -Name 'SHA256SUMS' -OutFile (Join-Path $work 'SHA256SUMS')
             }
@@ -281,6 +320,22 @@ Parameters (all optional):
                 throw
             }
             $Sums = Join-Path $work 'SHA256SUMS'
+
+            # The companion: only a release that lists it has it (one from before it is installed as it was then).
+            $second = Get-BuildName -Channel $channel -OfRelease $releaseCompanion -OfRolling $rollingCompanion
+            if ($second -ne '') {
+                if ($second -cnotmatch $plain) { Exit-Install "the file name is not a plain word: $second" }
+                if ($second -ieq $name) { Exit-Install "the companion is the program itself: $second" }
+                if ((Get-ListedSum -List $Sums -Leaf $second) -eq '') {
+                    Write-Output "$channel has no ${second}: installing without it"
+                }
+                else {
+                    Write-Output "downloading $second ($channel)"
+                    $companion = Join-Path $work $second
+                    Get-ReleaseFile -From $repo -Channel $channel -Name $second -OutFile $companion
+                    Write-WebMark -Path $companion -Url "https://github.com/$repo/releases/download/$channel/$second"
+                }
+            }
         }
         else {
             if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { Exit-Install "no such file: $File" }
@@ -289,7 +344,6 @@ Parameters (all optional):
         }
 
         # The checksum: never skipped. A file you have already needs one of the three sources.
-        $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
         $expected = $Sha256
         if ($expected -eq '') {
             if ($Sums -eq '') {
@@ -299,17 +353,13 @@ Parameters (all optional):
             if ($Sums -eq '') { Exit-Install "no checksum for ${path}: give -Sums FILE or -Sha256 HEX" }
             if (-not (Test-Path -LiteralPath $Sums -PathType Leaf)) { Exit-Install "no such file: $Sums" }
             $leaf = Split-Path -Leaf $path
-            foreach ($line in Get-Content -LiteralPath $Sums) {
-                # Lines are "<hash>  <file>" (or "<hash> *<file>"); the file name must match whole.
-                if ($line -match '^([0-9A-Fa-f]{64})\s+\*?(.+)\z' -and $Matches[2] -ceq $leaf) {
-                    $expected = $Matches[1]
-                    break
-                }
-            }
+            $expected = Get-ListedSum -List $Sums -Leaf $leaf
             if ($expected -eq '') { Exit-Install "$leaf is not listed in $Sums" }
         }
-        if ($actual -ne $expected.ToLowerInvariant()) {
-            Exit-Install "the checksum of $path does not match (expected $($expected.ToLowerInvariant()), got $actual): nothing was installed"
+        Assert-Sum -Path $path -Expected $expected
+        # Both, before one of them is used. (-Sha256 with a download names the program; the companion is in SHA256SUMS.)
+        if ($companion -ne '') {
+            Assert-Sum -Path $companion -Expected (Get-ListedSum -List $Sums -Leaf (Split-Path -Leaf $companion))
         }
         Write-Output 'checksum ok'
 
@@ -324,41 +374,44 @@ Parameters (all optional):
         $ghName = 'gh'
         if ($env:INSTALL_GH) { $ghName = $env:INSTALL_GH }
         $gh = Get-Command -Name $ghName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        $skip = ''
-        if ($repo -cnotmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z') { $skip = 'no repository is known (-Repo)' }
-        elseif (-not $gh) { $skip = 'the GitHub CLI (gh) is not installed' }
-        else {
-            $verify = @('attestation', 'verify', $path, '-R', $repo)
-            if ($channel -cin @('latest', 'nightly', 'stable')) { $verify += @('--signer-workflow', "$repo/.github/workflows/rolling.yml") }
-            elseif ($channel -ne '') { $verify += @('--signer-workflow', "$repo/.github/workflows/release.yml") }
-            # Windows PowerShell 5.1 turns a line on stderr of a program into an error under 'Stop'; gh writes its
-            # verdict there, so for this one call errors are text.
-            $before = $ErrorActionPreference
-            $ErrorActionPreference = 'Continue'
-            # "$_" per line: Out-String of a stderr line would prefix it with the program's name in 5.1.
-            try { $said = (@(& $gh.Source @verify 2>&1 | ForEach-Object { "$_" }) -join "`n"); $rc = $LASTEXITCODE }
-            finally { $ErrorActionPreference = $before }
-            # gh's status is in $rc now. Left in $LASTEXITCODE it would outlive this script: a caller that reads it
-            # afterwards (the powershell shell of GitHub Actions ends every step with `exit $LASTEXITCODE`) would
-            # see a failure where the check was only noted and the install went on.
-            $global:LASTEXITCODE = 0
-            if ($rc -eq 0) { Write-Output "attestation ok ($repo)" }
-            # Only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a
-            # build from before them), not signed in, no network - means it could not be checked, which is not a "no".
-            elseif ($said -match "(?i)verification failed|mismatch|does not match|doesn't match") {
-                Write-Output $said.TrimEnd()
-                Exit-Install "the attestation of $path does not verify: nothing was installed"
-            }
+        # Every file on its own: a swapped companion beside a good program is caught as well.
+        foreach ($built in @(@($path, $companion) | Where-Object { $_ -ne '' })) {
+            $skip = ''
+            if ($repo -cnotmatch '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\z') { $skip = 'no repository is known (-Repo)' }
+            elseif (-not $gh) { $skip = 'the GitHub CLI (gh) is not installed' }
             else {
-                $first = @($said -split '\r?\n' | Where-Object { $_.Trim() -ne '' })
-                $line = ''
-                if ($first.Count -gt 0) { $line = $first[0].Trim() }
-                $skip = "gh could not check it ($line)"
+                $verify = @('attestation', 'verify', $built, '-R', $repo)
+                if ($channel -cin @('latest', 'nightly', 'stable')) { $verify += @('--signer-workflow', "$repo/.github/workflows/rolling.yml") }
+                elseif ($channel -ne '') { $verify += @('--signer-workflow', "$repo/.github/workflows/release.yml") }
+                # Windows PowerShell 5.1 turns a line on stderr of a program into an error under 'Stop'; gh writes its
+                # verdict there, so for this one call errors are text.
+                $before = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                # "$_" per line: Out-String of a stderr line would prefix it with the program's name in 5.1.
+                try { $said = (@(& $gh.Source @verify 2>&1 | ForEach-Object { "$_" }) -join "`n"); $rc = $LASTEXITCODE }
+                finally { $ErrorActionPreference = $before }
+                # gh's status is in $rc now. Left in $LASTEXITCODE it would outlive this script: a caller that reads it
+                # afterwards (the powershell shell of GitHub Actions ends every step with `exit $LASTEXITCODE`) would
+                # see a failure where the check was only noted and the install went on.
+                $global:LASTEXITCODE = 0
+                if ($rc -eq 0) { Write-Output "attestation ok ($repo)" }
+                # Only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a
+                # build from before them), not signed in, no network - means it could not be checked, which is not a "no".
+                elseif ($said -match "(?i)verification failed|mismatch|does not match|doesn't match") {
+                    Write-Output $said.TrimEnd()
+                    Exit-Install "the attestation of $built does not verify: nothing was installed"
+                }
+                else {
+                    $first = @($said -split '\r?\n' | Where-Object { $_.Trim() -ne '' })
+                    $line = ''
+                    if ($first.Count -gt 0) { $line = $first[0].Trim() }
+                    $skip = "gh could not check it ($line)"
+                }
             }
-        }
-        if ($skip -ne '') {
-            if ($RequireAttestation) { Exit-Install "${skip}, and -RequireAttestation was given: nothing was installed" }
-            Write-Output "attestation not checked: $skip"
+            if ($skip -ne '') {
+                if ($RequireAttestation) { Exit-Install "${skip}, and -RequireAttestation was given: nothing was installed" }
+                Write-Output "attestation not checked: $skip"
+            }
         }
 
         if ($kind -eq 'hub') {
@@ -385,6 +438,15 @@ Parameters (all optional):
                 [IO.Compression.ZipFile]::ExtractToDirectory($path, $unpacked)
                 $exe = Join-Path $unpacked $program
                 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Exit-Install "the archive holds no $program" }
+            }
+            # `install` of the program takes the companion from its own folder: a bare program lies beside it in the
+            # work folder already, an unpacked one gets it there.
+            if ($companion -ne '') {
+                $beside = Join-Path (Split-Path -Parent $exe) (Split-Path -Leaf $companion)
+                if ($beside -ne $companion) {
+                    if (Test-Path -LiteralPath $beside) { Exit-Install "the archive holds $(Split-Path -Leaf $companion) as well: nothing was installed" }
+                    Copy-Item -LiteralPath $companion -Destination $beside
+                }
             }
             # Every call of the program is piped: a hub is a window program (appkit docs/PROCESSES.md), and a
             # shell waits for one only then. `$x = (& $exe ...)` alone closes the pipe while it still runs and

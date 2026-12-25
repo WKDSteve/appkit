@@ -296,7 +296,7 @@ class StampTest(unittest.TestCase):
         self.assertIn("$StampKind = 'hub'", out)
         self.assertIn("$StampReleaseAsset = 'demo-hub-{version}-{triple}.zip'", out)
         changed = [(a, b) for a, b in zip(source.splitlines(), out.splitlines()) if a != b]
-        self.assertEqual(len(changed), 7, changed)
+        self.assertEqual(len(changed), 7, changed)  # a companion is not named: its two lines stay
         self.assertEqual(len(source.splitlines()), len(out.splitlines()))
 
     def test_a_rolling_channel_needs_the_rolling_asset(self) -> None:
@@ -312,6 +312,21 @@ class StampTest(unittest.TestCase):
         self.assertIn('STAMP_REPO="Owner/app-repo"', out)
         self.assertIn('STAMP_CHANNEL="latest"', out)
         self.assertIn('STAMP_KIND="appimage"', out)
+
+    def test_the_companion_of_a_hub_goes_into_install_ps1_only(self) -> None:
+        text = PS1.read_text(encoding="utf-8")
+        out = stamp.stamp(text, ".ps1", values(rolling_companion="demo-app-windows-x86_64.exe",
+                                               release_companion="demo-app-{version}-{triple}.exe"))
+        self.assertIn("$StampRollingCompanion = 'demo-app-windows-x86_64.exe'", out)
+        self.assertIn("$StampReleaseCompanion = 'demo-app-{version}-{triple}.exe'", out)
+        for bad in (values(kind="nsis", rolling_companion="demo-app.exe"),
+                    values(rolling_companion="dir/demo-app.exe"),
+                    values(rolling_companion="demo app.exe"),
+                    values(rolling_companion="Demo-Hub-windows-x86_64.exe")):  # one file on Windows
+            with self.subTest(bad=bad), self.assertRaises(stamp.StampError):
+                stamp.stamp(text, ".ps1", bad)
+        with self.assertRaises(stamp.StampError):
+            stamp.stamp(SH.read_text(encoding="utf-8"), ".sh", values(rolling_companion="demo-app"))
 
     def test_refuses_what_a_field_may_not_hold(self) -> None:
         text = PS1.read_text(encoding="utf-8")
@@ -1410,6 +1425,101 @@ class InstallPs1Test(unittest.TestCase):
             self.assertEqual(self.urls(), [base + "demo-1.2.3-setup.cmd", base + "SHA256SUMS"])
             self.assertEqual(self.out_text(), "/S")
 
+    # A hub that writes down what lies beside it when `install` runs.
+    LOOKING_CMD = (
+        "@echo off\nif \"%~1\"==\"--version\" (echo fake-hub 1.0& exit /b 0)\n"
+        "if exist \"%~dp0demo-app.exe\" (echo %* with the companion> \"%OUT%\") else (echo %* alone> \"%OUT%\")\n"
+    )
+
+    def companion(self, listed: bool = True, zipped: bool = False, in_archive: bool = False) -> Path:
+        folder = self.tmp / "fixtures"
+        folder.mkdir()
+        if zipped:
+            program = folder / "demo-hub-1.2.3.zip"
+            with zipfile.ZipFile(program, "w") as zf:
+                zf.writestr("demo-hub.cmd", self.LOOKING_CMD)
+                if in_archive:
+                    zf.writestr("demo-app.exe", "another one")
+        else:
+            program = folder / "demo-hub.cmd"
+            program.write_bytes(self.LOOKING_CMD.encode())
+        app = folder / "demo-app.exe"
+        app.write_bytes(b"the window")
+        write_sums(folder, *([program, app] if listed else [program]))
+        if zipped:
+            return self.stamped(channel="v1.2.3", program="demo-hub.cmd", release_asset="demo-hub-{version}.zip",
+                                release_companion="demo-app.exe")
+        return self.stamped(program="demo-hub.cmd", rolling_asset="demo-hub.cmd", rolling_companion="demo-app.exe")
+
+    def test_the_companion_lies_beside_the_program_when_install_runs(self) -> None:
+        for zipped in (False, True):
+            script = self.companion(zipped=zipped)
+            for shell in self.each_shell():
+                with self.subTest(zipped=zipped, shell=shell):
+                    res = self.download(shell, script)
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertEqual(self.out_text(), "install with the companion")
+                    self.assertEqual([u.rsplit("/", 1)[1] for u in self.urls()][1:], ["SHA256SUMS", "demo-app.exe"])
+            shutil.rmtree(self.tmp / "fixtures")
+
+    def test_a_release_without_the_companion_is_installed_as_it_was(self) -> None:
+        # The file is there, but SHA256SUMS does not list it: it is not even asked for.
+        script = self.companion(listed=False)
+        for shell in self.each_shell():
+            res = self.download(shell, script)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("latest has no demo-app.exe: installing without it", flat(res.stdout))
+            self.assertEqual(self.out_text(), "install alone")
+            self.assertFalse([u for u in self.urls() if u.endswith("demo-app.exe")], self.urls())
+
+    def test_a_companion_that_is_not_the_listed_one_installs_nothing(self) -> None:
+        script = self.companion()
+        (self.tmp / "fixtures" / "demo-app.exe").write_bytes(b"swapped")
+        for shell in self.each_shell():
+            res = self.download(shell, script)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("does not match", flat(res.stdout + res.stderr))
+            self.assertEqual(self.out_text(), "")
+
+    def test_a_companion_that_does_not_come_installs_nothing(self) -> None:
+        script = self.companion()
+        (self.tmp / "fixtures" / "demo-app.exe").unlink()
+        for shell in self.each_shell():
+            res = self.download(shell, script)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(self.out_text(), "")
+
+    def test_a_companion_the_archive_holds_as_well_installs_nothing(self) -> None:
+        script = self.companion(zipped=True, in_archive=True)
+        for shell in self.each_shell():
+            res = self.download(shell, script)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("the archive holds demo-app.exe as well", flat(res.stdout + res.stderr))
+            self.assertEqual(self.out_text(), "")
+
+    def test_the_attestation_of_the_companion_is_checked_too(self) -> None:
+        # A gh that knows the program and not the companion.
+        script = self.companion()
+        gh = self.tmp / "fake-gh.cmd"
+        gh.write_bytes(b"@echo off\necho %3| findstr /C:demo-app.exe >nul && (echo Error: verification failed 1>&2& exit /b 1)\n"
+                       b"exit /b 0\n")
+        for shell in self.each_shell():
+            res = self.download(shell, script, INSTALL_GH=str(gh))
+            self.assertNotEqual(res.returncode, 0)
+            said = flat(res.stdout + res.stderr)
+            self.assertIn("attestation ok (Owner/app-repo)", said)
+            self.assertIn("demo-app.exe does not verify", said)
+            self.assertEqual(self.out_text(), "")
+
+    def test_a_setup_takes_no_companion(self) -> None:
+        setup = self.fake("demo-setup.cmd")
+        write_sums(self.tmp, setup)
+        for shell in self.each_shell():
+            res = self.run_ps(shell, PS1, f"-File '{setup}' -Kind nsis -RollingCompanion demo-app.exe")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("a companion is for -Kind hub only", flat(res.stdout + res.stderr))
+            self.assertEqual(self.out_text(), "")
+
     def test_a_token_follows_the_redirect_of_the_api_in_every_powershell(self) -> None:
         # A private repository: each asset comes through the API, which answers 302 to the storage
         # host. Windows PowerShell 5.1 throws for `-MaximumRedirection 0` without handing over the
@@ -1949,6 +2059,26 @@ class PublishTest(unittest.TestCase):
         upload = next(c for c in self.calls() if c.startswith("gh release upload v1.2.3"))
         self.assertIn("install.ps1", upload)
         self.assertNotIn("install.sh", upload)
+
+    def test_the_companion_is_stamped_and_must_be_built(self) -> None:
+        keep = self.keep_uploads()
+        for tag, sha, name in (("latest", "a" * 40, "demo-app-windows-x86_64.exe"),
+                               ("v1.2.3", "", "demo-app-1.2.3-x86_64-pc-windows-msvc.exe")):
+            with self.subTest(tag=tag):
+                named = dict(TAG=tag, SHA=sha, WINDOWS_ROLLING_COMPANION="demo-app-windows-x86_64.exe",
+                             WINDOWS_RELEASE_COMPANION="demo-app-{version}-{triple}.exe")
+                before = len(self.calls())
+                res = self.publish(**named)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(f"the companion {name} is not among the files of {tag}", res.stderr)
+                self.assertEqual(len(self.calls()), before, "nothing was sent")
+                (self.dist / name).write_bytes(b"window")
+                res = self.publish(EXPECT="3", GH_NO_RELEASE="1", **named)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("$StampRollingCompanion = 'demo-app-windows-x86_64.exe'",
+                              (keep / "install.ps1").read_text(encoding="utf-8"))
+                self.assertIn(name, (keep / "SHA256SUMS").read_text(encoding="utf-8"))
+                (self.dist / name).unlink()
 
     def test_the_macos_inputs_are_stamped_beside_the_unix_ones(self) -> None:
         keep = self.keep_uploads()

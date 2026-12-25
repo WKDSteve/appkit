@@ -9,6 +9,7 @@ script to, so a script downloaded from a release knows its repository, its app a
 
     stamp.py SOURCE OUT --repo OWNER/NAME --channel latest|nightly|stable|vX.Y.Z --app NAME --kind KIND
              --program NAME [--release-asset NAME] [--rolling-asset NAME]
+             [--release-companion NAME] [--rolling-companion NAME]   # install.ps1 of a hub only
 
 A value may hold letters, digits and `._-/{}` only: it ends up in a URL, a file name and a line of
 a script, and nothing in it may need quoting.
@@ -40,6 +41,12 @@ MACOS_FIELDS = {
 }
 MACOS_KINDS = ("", "app")
 
+# What only install.ps1 stamps: the second file of a hub, which the script puts beside the program before it installs.
+WINDOWS_FIELDS = {
+    "release_companion": "StampReleaseCompanion",
+    "rolling_companion": "StampRollingCompanion",
+}
+
 # Option name -> variable of the script (PowerShell, sh).
 FIELDS = {
     "repo": ("StampRepo", "STAMP_REPO"),
@@ -67,6 +74,13 @@ def check(values: dict[str, str], suffix: str) -> None:
     for name, value in values.items():
         if name.startswith("macos_") and suffix != ".sh" and value:
             raise StampError(f"--{name.replace('_', '-')} is for install.sh only")
+        if name in WINDOWS_FIELDS and value:
+            if suffix != ".ps1" or values["kind"] != "hub":
+                raise StampError(f"--{name.replace('_', '-')} is for install.ps1 of the kind hub only")
+            if "/" in value:
+                raise StampError(f"--{name.replace('_', '-')} is a file name, not a path")
+            if value.lower() == values[name.replace("companion", "asset")].lower():
+                raise StampError(f"--{name.replace('_', '-')} is the program itself")
         if not PLAIN.fullmatch(value):
             raise StampError(f"--{name.replace('_', '-')} has a character that is not allowed: {value!r}")
     if not REPO.fullmatch(values["repo"]):
@@ -128,6 +142,8 @@ def stamp(text: str, suffix: str, values: dict[str, str]) -> str:
     fields = dict(FIELDS)
     if suffix == ".sh":
         fields.update({name: ("", var) for name, var in MACOS_FIELDS.items()})
+    else:
+        fields.update({name: (var, "") for name, var in WINDOWS_FIELDS.items()})
     for i in range(start + 1, end):
         for field, names in fields.items():
             var = names[column]
@@ -160,10 +176,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--program", required=True)
     parser.add_argument("--release-asset", default="")
     parser.add_argument("--rolling-asset", default="")
-    for name in MACOS_FIELDS:
+    for name in (*MACOS_FIELDS, *WINDOWS_FIELDS):
         parser.add_argument("--" + name.replace("_", "-"), default="")
     args = parser.parse_args(argv)
-    values = {field: getattr(args, field) for field in (*FIELDS, *MACOS_FIELDS)}
+    values = {field: getattr(args, field) for field in (*FIELDS, *MACOS_FIELDS, *WINDOWS_FIELDS)}
     try:
         # Bytes in, bytes out: the line endings and the encoding of the script stay as they are.
         text = args.source.read_bytes().decode("utf-8")

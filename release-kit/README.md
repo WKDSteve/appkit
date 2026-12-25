@@ -302,6 +302,15 @@ runners): `unix-*` describes the build of Linux and the other systems, and the `
 is stamped with both and picks by `uname -s`; `--kind` on the command line wins over the pick. `macos-*` alone (no
 `unix-*`) makes an `install.sh` that tells Linux there is no build for it. `unix-kind: app` is a Mac-only app without
 the second set. The asset of a macOS build need not name `{triple}`: it is Apple silicon by definition.
+
+**A second file beside a hub (Windows).** A hub can have a companion, a program its `install` takes from its own folder
+(the window of a hub, for one). `windows-rolling-companion` and `windows-release-companion` name it (it is one of the built
+files, so `expect` counts it; `publish` stops when it is not there). `install.ps1` then downloads both files, checks both
+against `SHA256SUMS` (and the attestation of both) before it runs either, and puts the companion beside the program; it
+keeps its name, and what `<program> install` does with it is up to the program. A release that does not list the companion
+is installed without it, and the script says so. With `-File` nothing is added: a companion that lies beside that file is
+the program's own to check. Without these inputs nothing changes. `install.sh` has none: its archives can hold both files.
+
 `extra` attaches more files of the repository (an `uninstall.ps1`), checked like the rest.
 
 `notices` names the notices file of the code the program embeds (a hub that embeds `appkit-ui` passes

@@ -199,7 +199,19 @@ stamp() {
 }
 if [ -n "${WINDOWS_KIND:-}" ]; then
     stamp install.ps1 install.ps1 "$WINDOWS_KIND" "${WINDOWS_PROGRAM:-}" \
-        "${WINDOWS_RELEASE_ASSET:-}" "${WINDOWS_ROLLING_ASSET:-}"
+        "${WINDOWS_RELEASE_ASSET:-}" "${WINDOWS_ROLLING_ASSET:-}" \
+        --release-companion "${WINDOWS_RELEASE_COMPANION:-}" --rolling-companion "${WINDOWS_ROLLING_COMPANION:-}"
+    # The script installs without a companion that SHA256SUMS does not list (an older release), so one that is named here
+    # and was not built would be missing without a word.
+    case "$TAG" in
+        latest | nightly | stable) companion="${WINDOWS_ROLLING_COMPANION:-}" ;;
+        *) companion="${WINDOWS_RELEASE_COMPANION:-}" ;;
+    esac
+    companion="${companion//'{version}'/${TAG#v}}"
+    companion="${companion//'{triple}'/x86_64-pc-windows-msvc}"
+    if [ -n "$companion" ] && [ ! -f "$stage/$companion" ]; then
+        fail "the companion $companion is not among the files of $TAG"
+    fi
 fi
 # install.sh: the build of the Unix systems (unix-*) and, when a Mac takes another one (an AppImage for Linux, an
 # app bundle for macOS), the macos-* set beside it.

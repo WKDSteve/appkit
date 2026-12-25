@@ -83,6 +83,14 @@ inputs:
     description: The Windows file of the rolling build.
     required: false
     default: ""
+  windows-release-companion:
+    description: A second Windows file of a release that install.ps1 puts beside the program of a hub before it installs; {version} and {triple} are filled in.
+    required: false
+    default: ""
+  windows-rolling-companion:
+    description: The same of the rolling build.
+    required: false
+    default: ""
   unix-kind:
     description: hub, appimage or app (a macOS app bundle); empty for no install.sh (or for none beside the macos-* inputs).
     required: false
@@ -158,6 +166,8 @@ runs:
         WINDOWS_PROGRAM: ${{ inputs.windows-program }}
         WINDOWS_RELEASE_ASSET: ${{ inputs.windows-release-asset }}
         WINDOWS_ROLLING_ASSET: ${{ inputs.windows-rolling-asset }}
+        WINDOWS_RELEASE_COMPANION: ${{ inputs.windows-release-companion }}
+        WINDOWS_ROLLING_COMPANION: ${{ inputs.windows-rolling-companion }}
         UNIX_KIND: ${{ inputs.unix-kind }}
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
@@ -190,6 +200,8 @@ runs:
         WINDOWS_PROGRAM: ${{ inputs.windows-program }}
         WINDOWS_RELEASE_ASSET: ${{ inputs.windows-release-asset }}
         WINDOWS_ROLLING_ASSET: ${{ inputs.windows-rolling-asset }}
+        WINDOWS_RELEASE_COMPANION: ${{ inputs.windows-release-companion }}
+        WINDOWS_ROLLING_COMPANION: ${{ inputs.windows-rolling-companion }}
         UNIX_KIND: ${{ inputs.unix-kind }}
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
@@ -232,6 +244,8 @@ runs:
         WINDOWS_PROGRAM: ${{ inputs.windows-program }}
         WINDOWS_RELEASE_ASSET: ${{ inputs.windows-release-asset }}
         WINDOWS_ROLLING_ASSET: ${{ inputs.windows-rolling-asset }}
+        WINDOWS_RELEASE_COMPANION: ${{ inputs.windows-release-companion }}
+        WINDOWS_ROLLING_COMPANION: ${{ inputs.windows-rolling-companion }}
         UNIX_KIND: ${{ inputs.unix-kind }}
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
@@ -263,6 +277,8 @@ runs:
         WINDOWS_PROGRAM: ${{ inputs.windows-program }}
         WINDOWS_RELEASE_ASSET: ${{ inputs.windows-release-asset }}
         WINDOWS_ROLLING_ASSET: ${{ inputs.windows-rolling-asset }}
+        WINDOWS_RELEASE_COMPANION: ${{ inputs.windows-release-companion }}
+        WINDOWS_ROLLING_COMPANION: ${{ inputs.windows-rolling-companion }}
         UNIX_KIND: ${{ inputs.unix-kind }}
         UNIX_PROGRAM: ${{ inputs.unix-program }}
         UNIX_RELEASE_ASSET: ${{ inputs.unix-release-asset }}
