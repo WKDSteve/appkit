@@ -38,7 +38,7 @@ next. The manifest:
   that did not run) does not count as installed.
 - `env_prefix` names the variable that may move the app's config folder (`<PREFIX>_CONFIG_DIR`), so the
   reader finds its `hub.json` there.
-- `version` may be missing (`appkit-hub install` does not know the app's version; the running app says it).
+- `version` may be missing (`appkit-hub install` writes none; the running app says it).
 
 Who writes it: `appkit-hub`'s `install` command (every hub app: tasks-, rules-, docmap-, testing-,
 hub-desktop) and its `uninstall`; the Inno setup of ai-desktop. The tests of a hub program
