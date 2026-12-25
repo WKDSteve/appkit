@@ -10,6 +10,7 @@
   // `images`: the app's way to the files below `assets/` of a text read with `parseMarkdown(…, { assets: true })`;
   // without it every image stays its description.
   // `onref`: what a plain click on a reference of the app does (`parseMarkdown(…, { refs })`, see `Inlines`).
+  // `onrecording`: what a place in a recording does (`parseMarkdown(…, { recordings: true })`, see `Inlines`).
   // `highlight`: colours the text of a code block by the language of its fence (`highlight` of `appkit-ui/highlight`,
   // which the app loads when it wants it); without it a code block is plain text.
   let {
@@ -17,12 +18,14 @@
     headingBase = 1,
     images,
     onref,
+    onrecording,
     highlight,
   }: {
     blocks: Block[];
     headingBase?: number;
     images?: ImageSource;
     onref?: (ref: RefInline, event: MouseEvent) => void;
+    onrecording?: (file: string, start: number, event: MouseEvent) => void;
     highlight?: (text: string, lang: string) => Run[][];
   } = $props();
 
@@ -38,20 +41,20 @@
 
 {#each blocks as block, i (i)}
   {#if block.t === 'p'}
-    <p><Inlines items={block.children} {images} {onref} /></p>
+    <p><Inlines items={block.children} {images} {onref} {onrecording} /></p>
   {:else if block.t === 'h'}
     {@const level = heading(block.level)}
     <svelte:element this={`h${level}`} class="md-h"
-      ><Inlines items={block.children} {images} {onref} /></svelte:element
+      ><Inlines items={block.children} {images} {onref} {onrecording} /></svelte:element
     >
   {:else if block.t === 'list'}
     <svelte:element this={block.ordered ? 'ol' : 'ul'} start={block.ordered ? block.start : undefined}>
       {#each block.items as item, j (j)}
-        <li><Blocks blocks={item} {headingBase} {images} {onref} {highlight} /></li>
+        <li><Blocks blocks={item} {headingBase} {images} {onref} {onrecording} {highlight} /></li>
       {/each}
     </svelte:element>
   {:else if block.t === 'quote'}
-    <blockquote><Blocks blocks={block.children} {headingBase} {images} {onref} {highlight} /></blockquote>
+    <blockquote><Blocks blocks={block.children} {headingBase} {images} {onref} {onrecording} {highlight} /></blockquote>
   {:else if block.t === 'pre'}
     <!-- A scrolling block is reached with the keyboard. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -76,7 +79,7 @@
           <thead>
             <tr>
               {#each block.head as cell, j (j)}
-                <th><Inlines items={cell} {images} {onref} /></th>
+                <th><Inlines items={cell} {images} {onref} {onrecording} /></th>
               {/each}
             </tr>
           </thead>
@@ -85,7 +88,7 @@
           {#each block.rows as row, j (j)}
             <tr>
               {#each row as cell, k (k)}
-                <td><Inlines items={cell} {images} {onref} /></td>
+                <td><Inlines items={cell} {images} {onref} {onrecording} /></td>
               {/each}
             </tr>
           {/each}

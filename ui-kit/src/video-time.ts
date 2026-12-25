@@ -90,10 +90,18 @@ export function recordingPlace(href: string): RecordingPlace | null {
   return { file, start };
 }
 
-/** The Markdown of a place: `[05:12](<file>#t=312)`. Whole seconds; the file is written as it is given. */
+/**
+ * The Markdown of a place: `[05:12](<file>#t=312)`. Whole seconds. `file` is the path as it is (the decoded one a
+ * reader hands out); it is written encoded, so that a blank or a bracket in a name does not end the address and a `#`
+ * does not begin the fragment.
+ */
 export function stampLink(file: string, seconds: number): string {
   const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  return `[${stampText(s)}](${file}#t=${s})`;
+  const path = file
+    .split('/')
+    .map((part) => encodeURIComponent(part).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29')))
+    .join('/');
+  return `[${stampText(s)}](${path}#t=${s})`;
 }
 
 /** The chapters of a WebVTT file, and what of it could not be taken (each with the line it stands on, from 1). */

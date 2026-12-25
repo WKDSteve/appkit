@@ -17,6 +17,9 @@ export type Inline =
   // `src` is there only when the reader was asked for the images of a container (`assets`) and the address is a
   // file below its `assets/` folder; it is a path, never a URL: the app turns it into the address it draws.
   | { t: 'image'; alt: string; src?: string }
+  // A place in a recording below `assets/` (`ParseOptions.recordings`): the file as a path, never a URL, and the second
+  // to begin at. The page opens its player there; `children` are the words of the link.
+  | { t: 'recording'; file: string; start: number; children: Inline[] }
   // A reference the app knows (`ParseOptions.refs`): a task, a rule, another document. `href` is a route of the app
   // (`#task=…`), never an address elsewhere; `children` is what stood there (a code span stays code).
   | RefInline;
@@ -56,6 +59,11 @@ export interface ParseOptions {
    */
   assets?: boolean;
   /**
+   * Read a link to a recording below `assets/` of the text's own folder (`assets/videos/x.webm#t=312`) as a place in
+   * it. Without this option such a link is what every relative link is: its words.
+   */
+  recordings?: boolean;
+  /**
    * Read a text over `MAX_SOURCE` too, instead of returning it as one preformatted block. The limit keeps the page
    * from hanging while it reads what it draws; a copy to the clipboard is asked for by a person and reads once, so it
    * sets this (`markdownHtml`). The page never does.
@@ -73,8 +81,8 @@ export interface ParseOptions {
 
 // The checks that need no parser live in `markdown-links.ts` (the root of the kit offers them from there); this module
 // keeps offering them for the apps that import them from `appkit-ui/markdown`.
-import { hostOf, MAX_SOURCE, safeAssetPath, safeHref } from './markdown-links';
-export { ASSET_IMAGE_TYPES, hostOf, MAX_SOURCE, safeAssetPath, safeHref } from './markdown-links';
+import { hostOf, MAX_SOURCE, safeAssetPath, safeHref, safeRecordingPlace } from './markdown-links';
+export { ASSET_IMAGE_TYPES, hostOf, MAX_SOURCE, safeAssetPath, safeHref, safeRecordingPlace } from './markdown-links';
 
 export type Block =
   | { t: 'p'; children: Inline[] }
@@ -126,6 +134,7 @@ interface Tok {
 /** What the reader carries down: the options and whether it is inside a link (no reference in a link). */
 interface Ctx {
   assets: boolean;
+  recordings: boolean;
   refs: ParseOptions['refs'];
   inLink: boolean;
 }
@@ -182,7 +191,7 @@ export function parseMarkdown(source: string, options: ParseOptions = {}): Block
   if (source.length > MAX_SOURCE && options.unlimited !== true) return [{ t: 'pre', text: source, lang: '' }];
   const tokens = md.parse(source, {}) as unknown as Tok[];
   const cursor = { i: 0 };
-  const ctx: Ctx = { assets: options.assets === true, refs: options.refs, inLink: false };
+  const ctx: Ctx = { assets: options.assets === true, recordings: options.recordings === true, refs: options.refs, inLink: false };
   return readBlocks(tokens, cursor, 0, null, ctx);
 }
 
@@ -386,6 +395,11 @@ function readInline(tokens: Tok[], c: { i: number }, close: string | null, ctx: 
         const children = readInline(tokens, c, 'link_close', { ...ctx, inLink: true });
         if (target !== null) {
           out.push({ ...target, children });
+          break;
+        }
+        const place = ctx.recordings && !ctx.inLink ? safeRecordingPlace(href) : null;
+        if (place !== null) {
+          out.push({ t: 'recording', ...place, children });
           break;
         }
         const safe = safeHref(href);

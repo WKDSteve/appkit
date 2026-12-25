@@ -18,7 +18,7 @@ const labels = {
   chapterHereHint: 'A chapter from this second',
   loading: 'Reading the recording',
   loadingPercent: 'Reading the recording: {percent} %',
-  position: 'At {time}',
+  position: 'Position',
   nowChapter: 'Chapter: {title}',
 };
 const chapters: Chapter[] = [
@@ -186,6 +186,15 @@ describe('the player over the page', () => {
     await show({ chapters: same });
     await loaded();
     expect([...document.querySelectorAll('[data-video-chapters] .name')].map((n) => n.textContent)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('names the running second without a name on an element that cannot carry one', async () => {
+    await show({ start: 312 });
+    await loaded();
+    const time = document.querySelector('[data-video-time]')!;
+    expect(time.textContent).toBe('05:12');
+    expect(time.parentElement?.textContent).toBe('Position 05:12');
+    for (const span of document.querySelectorAll('[data-video-float] span')) expect(span.hasAttribute('aria-label')).toBe(false);
   });
 
   it('leads to a place again when it is asked a second time, though the second is the same', async () => {

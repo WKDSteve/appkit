@@ -80,7 +80,7 @@ const props = live({
     chapterHereHint: 'A new chapter begins at this second',
     loading: 'Reading the recording',
     loadingPercent: 'Reading the recording: {percent} %',
-    position: 'At {time}',
+    position: 'Position',
     nowChapter: 'Chapter: {title}',
   },
   float: floatingIn('appkit.example.floats'),

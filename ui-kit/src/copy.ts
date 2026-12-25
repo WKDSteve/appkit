@@ -128,6 +128,9 @@ function inlineHtml(item: Inline): string {
     case 'image':
       // A picture of the text cannot go along: its description stands in for it, as in the reader.
       return escapeHtml(item.alt);
+    case 'recording':
+      // A path of the text's folder means nothing elsewhere: the words of the place stay.
+      return inlinesHtml(item.children);
     case 'ref':
       // A route of the app means nothing outside it: its words stay; an address outside the app stays a link.
       return item.external === true ? `<a href="${escapeHtml(item.href)}">${inlinesHtml(item.children)}</a>` : inlinesHtml(item.children);

@@ -8,17 +8,20 @@
   // `images` is the app's way to the files of `assets/`: without it every image stays its description. `inLink`:
   // an image inside a link is not a button of its own (a button inside a link is no valid element). `onref`: what a
   // plain click on a reference of the app does (`ParseOptions.refs`); the link keeps its route, so a click with a
-  // modifier, a middle click and "open in a new tab" are the browser's.
+  // modifier, a middle click and "open in a new tab" are the browser's. `onrecording`: what a place in a recording
+  // does (`ParseOptions.recordings`): the page opens its player at that second. Without it the place is its words.
   let {
     items,
     images,
     inLink = false,
     onref,
+    onrecording,
   }: {
     items: Inline[];
     images?: ImageSource;
     inLink?: boolean;
     onref?: (ref: RefInline, event: MouseEvent) => void;
+    onrecording?: (file: string, start: number, event: MouseEvent) => void;
   } = $props();
 
   const fileName = (src: string) => src.slice(src.lastIndexOf('/') + 1);
@@ -39,11 +42,11 @@
   {:else if item.t === 'br'}
     <br />
   {:else if item.t === 'em'}
-    <em><Inlines items={item.children} {images} {inLink} {onref} /></em>
+    <em><Inlines items={item.children} {images} {inLink} {onref} {onrecording} /></em>
   {:else if item.t === 'strong'}
-    <strong><Inlines items={item.children} {images} {inLink} {onref} /></strong>
+    <strong><Inlines items={item.children} {images} {inLink} {onref} {onrecording} /></strong>
   {:else if item.t === 'del'}
-    <del><Inlines items={item.children} {images} {inLink} {onref} /></del>
+    <del><Inlines items={item.children} {images} {inLink} {onref} {onrecording} /></del>
   {:else if item.t === 'ref'}
     {@const ref = item}
     {#if ref.external}
@@ -55,6 +58,20 @@
       <a href={ref.href} class="ref" data-ref-kind={ref.kind} onclick={(e) => clickRef(ref, e)}
         ><Inlines items={ref.children} {images} inLink={true} /></a
       >
+    {/if}
+  {:else if item.t === 'recording'}
+    {@const place = item}
+    {#if onrecording && !inLink}
+      {@const play = onrecording}
+      <button
+        type="button"
+        class="recording"
+        data-recording={place.file}
+        data-at={place.start}
+        onclick={(e) => play(place.file, place.start, e)}><Inlines items={place.children} {images} inLink={true} /></button
+      >
+    {:else}
+      <Inlines items={place.children} {images} {inLink} />
     {/if}
   {:else if item.t === 'link'}
     {#if item.href}
@@ -111,6 +128,21 @@
     max-height: 24rem;
     height: auto;
     vertical-align: middle;
+  }
+  /* A place in a recording: a button in the line of the text, told from a link by its frame. */
+  .recording {
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 0 0.35em;
+    min-block-size: 24px;
+    cursor: pointer;
+  }
+  .recording:hover {
+    border-color: var(--accent);
   }
   .img-open {
     display: inline-block;

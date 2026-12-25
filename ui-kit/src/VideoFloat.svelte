@@ -248,7 +248,8 @@
         onseeked={() => (now = media?.currentTime ?? 0)}
       ></video>
       <div class="bar">
-        <span class="time" data-video-time aria-label={labels.position.replace('{time}', stampText(now))}>{stampText(now)}</span>
+        <!-- The word for a screen reader stands beside the time: a span cannot carry a name of its own. -->
+        <span class="time"><span class="sr-only">{`${labels.position} `}</span><span data-video-time>{stampText(now)}</span></span>
         {#if oninsertstamp}
           <button type="button" data-video-stamp data-hint={labels.insertStampHint} onclick={() => oninsertstamp(second())}>{labels.insertStamp}</button>
         {/if}

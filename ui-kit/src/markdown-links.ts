@@ -2,6 +2,8 @@
 // apart from `markdown.ts`, which loads markdown-it (about 100 kB), so that the root of the kit can offer them without
 // pulling the parser into every bundle (`rootImport.bundle.test.ts`). `parseMarkdown` itself is `appkit-ui/markdown`.
 
+import { RECORDING_ENDINGS, recordingPlace, type RecordingPlace } from './video-time';
+
 /** Longer than this is not read as Markdown: it is shown as it is. */
 export const MAX_SOURCE = 256 * 1024;
 
@@ -15,6 +17,22 @@ const ASSET_MAX = 512;
  * markdown-it hands the address percent-encoded; it is decoded once and checked as decoded, so `%2e%2e` is `..`.
  */
 export function safeAssetPath(raw: string): string | null {
+  return belowAssets(raw, ASSET_IMAGE_TYPES);
+}
+
+/**
+ * The place in a recording a link names, or null: a file below `assets/` under the rules of `safeAssetPath`, of a kind
+ * a player plays, with the second of its media fragment (`#t=312`; none is the beginning). The file is the decoded
+ * path, never a URL: the app turns it into what it plays.
+ */
+export function safeRecordingPlace(raw: string): RecordingPlace | null {
+  const place = recordingPlace(raw.trim());
+  if (place === null) return null;
+  const file = belowAssets(place.file, RECORDING_ENDINGS);
+  return file === null ? null : { file, start: place.start };
+}
+
+function belowAssets(raw: string, kinds: readonly string[]): string | null {
   let text = raw.trim();
   if (text === '' || text.length > ASSET_MAX) return null;
   try {
@@ -30,7 +48,7 @@ export function safeAssetPath(raw: string): string | null {
   const name = parts[parts.length - 1] ?? '';
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return null;
-  return ASSET_IMAGE_TYPES.includes(name.slice(dot + 1).toLowerCase()) ? text : null;
+  return kinds.includes(name.slice(dot + 1).toLowerCase()) ? text : null;
 }
 
 // Only these ever become a link. markdown-it already refuses `javascript:`
