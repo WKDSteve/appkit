@@ -244,6 +244,23 @@ jobs:
             jq -e --arg job "$job" '.[$job] == "run" or .[$job] == "reuse"' <<<"$RESULTS"
           done
           jq -e '.browser | type == "array"' <<<"$PARTS"
+      # The lean checkout, then a folder it does not take (a repository of no known origin): actions/checkout does it.
+      - uses: ./ci-kit/checkout
+        with:
+          path: .lean/app
+      - uses: ./ci-kit/checkout
+        with:
+          repository: WKDSteve/lib.nvim
+          ref: ci-verified
+          path: .lean/lib
+      - run: |
+          test "$(git -C .lean/app rev-parse HEAD)" = "$GITHUB_SHA"
+          test -d .lean/lib/lua
+          mkdir -p .lean/other && git init -q .lean/other
+      - uses: ./ci-kit/checkout
+        with:
+          path: .lean/other
+      - run: test "$(git -C .lean/other rev-parse HEAD)" = "$GITHUB_SHA"
 
   # The same actions on the self-hosted Windows runner (pwsh, Python as the runner has them), and the Neovim install
   # against a real lock (ci-kit/testdata/nvim.lock): the download, the checksum, the PATH of the later steps.
@@ -268,6 +285,10 @@ jobs:
         with:
           lock: ci-kit/testdata/nvim.lock
       - run: nvim --version | head -n1
+      - uses: ./ci-kit/checkout
+        with:
+          path: .lean/app
+      - run: test "$(git -C .lean/app rev-parse HEAD)" = "$GITHUB_SHA"
 
   # The release kit (release-kit): stamping, install.sh with Git Bash, install.ps1 with pwsh and
   # Windows PowerShell 5.1 against fake builds, publish.sh against a fake gh.
@@ -294,7 +315,7 @@ jobs:
       # The scripts every release of every app carries: no finding of ShellCheck (any level; on the runner via
       # `scoop install shellcheck`) and, below, of PSScriptAnalyzer.
       - name: shellcheck on the shell scripts
-        run: shellcheck release-kit/scripts/install.sh release-kit/publish.sh release-kit/prepare.sh
+        run: shellcheck release-kit/scripts/install.sh release-kit/publish.sh release-kit/prepare.sh ci-kit/checkout/checkout.sh
       # install.ps1 and uninstall-entry.ps1: no finding of PSScriptAnalyzer (errors, warnings and information).
       - name: PSScriptAnalyzer on install.ps1
         run: pwsh -NoProfile -File tools/lint-ps1.ps1 -Install

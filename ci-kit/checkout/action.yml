@@ -1,0 +1,73 @@
+# ci-kit/checkout: the lean checkout of a job on a self-hosted runner, with actions/checkout behind it.
+#
+#   - uses: WKDSteve/appkit/ci-kit/checkout@<sha> # vX.Y.Z
+#
+# actions/checkout makes about 46 git calls and cleans up after the job in a step of its own; on the busy runner of the
+# author that took 1.5 to 4 minutes a job (task appkit/schlanker-checkout-auch-in-den-selbst-gehosteten-workflows).
+# checkout.sh does the same with a handful: the one commit, no history, no tags, no submodules, no LFS, the folder
+# cleaned. It writes no token to the disk, so there is nothing to take back after the job.
+#
+# In every doubt the full actions/checkout runs instead: when a git call fails, the commit is not there, the folder holds
+# another repository. A job that needs history or tags (`git describe`) or pushes takes actions/checkout itself.
+
+name: ci-kit checkout
+description: Check out one commit with few git calls; actions/checkout when that does not work.
+
+inputs:
+  repository:
+    description: owner/name; the repository of the run when it is not given.
+    required: false
+    default: ${{ github.repository }}
+  ref:
+    description: A branch, a tag or a full commit. Without it the commit of the run, or the default branch of another repository.
+    required: false
+    default: ""
+  path:
+    description: A folder in the workspace, relative to it; the workspace itself when it is not given.
+    required: false
+    default: ""
+  keep:
+    description: Folders that stay when the folder is cleaned, one per line, each with a slash at its end (`target/`).
+    required: false
+    default: ""
+  token:
+    description: The token that reads the repository.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - id: unix
+      if: runner.os != 'Windows'
+      continue-on-error: true
+      shell: bash
+      env:
+        CHECKOUT_REPOSITORY: ${{ inputs.repository }}
+        CHECKOUT_REF: ${{ inputs.ref }}
+        CHECKOUT_PATH: ${{ inputs.path }}
+        CHECKOUT_KEEP: ${{ inputs.keep }}
+        CHECKOUT_TOKEN: ${{ inputs.token }}
+        CHECKOUT_SCRIPT: ${{ github.action_path }}/checkout.sh
+      run: bash "$CHECKOUT_SCRIPT"
+    # `bash` on the PATH of a Windows runner may be the one of WSL.
+    - id: windows
+      if: runner.os == 'Windows'
+      continue-on-error: true
+      shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
+      env:
+        CHECKOUT_REPOSITORY: ${{ inputs.repository }}
+        CHECKOUT_REF: ${{ inputs.ref }}
+        CHECKOUT_PATH: ${{ inputs.path }}
+        CHECKOUT_KEEP: ${{ inputs.keep }}
+        CHECKOUT_TOKEN: ${{ inputs.token }}
+        CHECKOUT_SCRIPT: ${{ github.action_path }}/checkout.sh
+      run: '"$BASH" "$CHECKOUT_SCRIPT"'
+    - if: steps.unix.outcome != 'success' && steps.windows.outcome != 'success'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        path: ${{ inputs.path }}
+        token: ${{ inputs.token }}
+        persist-credentials: false

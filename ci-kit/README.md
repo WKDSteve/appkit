@@ -12,6 +12,7 @@ is copied into the app except a one-line `uses:` and the file of paths.
 | `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
 | `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. It also runs the check of the copies below. |
 | `copies/` | A GitHub Action: the app's copies of appkit's tools are the files of the pinned appkit (`check_copies.py`). Only for a repository without `check/`, which runs it anyway. |
+| `checkout/` | A GitHub Action for a job on a self-hosted runner: the one commit with a handful of git calls (`checkout.sh`), no history, no tags, no submodules, no token on the disk; in every doubt `actions/checkout` runs instead. Inputs `repository`, `ref`, `path`, `token` as there, and `keep` (folders that stay, `target/`). A job that needs history or tags, or that pushes, keeps `actions/checkout`. |
 | `pnpm-resolution/` | A GitHub Action: the `resolution:` of every appkit package of the page's `pnpm-lock.yaml` still carries `path: <folder>` (`check_pnpm_resolution.py`). One check for all apps, see below. |
 
 ## The shape every app's CI has
@@ -152,5 +153,6 @@ count), and so is the tool without its test. An app without the tool is not aske
 python -m unittest discover -s ci-kit -p "test_*.py" -v
 ```
 
-The tests run the guard against a workflow and take one rule away at a time (`test_ci_kit.py`); the reference
+The tests run the guard against a workflow and take one rule away at a time (`test_ci_kit.py`), and the lean checkout
+against repositories in a temp folder (`test_checkout.py`); the reference
 workflow of tasks-desktop passes the guard except for the job `plan`, which it still writes inline.
