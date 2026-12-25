@@ -115,6 +115,18 @@ describe('a link to a recording in a text', () => {
     expect(inlines(stampLink(plain, 5) ?? '')[0]).toEqual({ t: 'recording', file: plain, start: 5, children: [{ t: 'text', text: '00:05' }] });
   });
 
+  it('writes a blank that is not ASCII as the bytes of the address, and reads it back', () => {
+    // macOS puts U+202F before AM/PM in the name of a screen recording
+    expect(stampLink('assets/a\u00a0b.webm', 5)).toBe('[00:05](assets/a%C2%A0b.webm#t=5)');
+    expect(stampLink('assets/Recording 9.41\u202fAM.mov', 5)).toBe('[00:05](assets/Recording%209.41%E2%80%AFAM.mov#t=5)');
+    expect(stampLink('assets/a\u3000b.webm', 5)).toBe('[00:05](assets/a%E3%80%80b.webm#t=5)');
+    for (const blank of ['\u00a0', '\u202f', '\u3000', '\u2028', '\ufeff', '\u2003', '\u1680']) {
+      const file = `assets/a${blank}b.webm`;
+      const code = blank.codePointAt(0)?.toString(16);
+      expect(inlines(`x ${stampLink(file, 7) ?? ''} y`)[1], code).toEqual({ t: 'recording', file, start: 7, children: [{ t: 'text', text: '00:07' }] });
+    }
+  });
+
   it('writes no link the reader would refuse: none for a name it does not take', () => {
     const names = [
       'assets/a#1.webm',
@@ -125,11 +137,16 @@ describe('a link to a recording in a text', () => {
       'assets/a\u0001b.webm',
       'assets/a\u007fb.webm',
       'assets/fine name (2).webm',
+      'assets/a\u00a0b.webm',
+      'assets/a\u202fb.webm',
+      'assets/a\u3000b.webm',
+      'assets/a\u2028b.webm',
+      'assets/a\ufeffb.webm',
       'assets/\u00dcbung.webm',
     ];
     for (const file of names) {
       const link = stampLink(file, 7);
-      const encoded = file.replace(/[%]/g, '%25').replace(/#/g, '%23').replace(/[?]/g, '%3F').replace(/ /g, '%20').replace(/[(]/g, '%28').replace(/[)]/g, '%29');
+      const encoded = file.replace(/[^ -~]/g, (c) => encodeURIComponent(c)).replace(/[%](?![0-9A-F]{2})/g, '%25').replace(/#/g, '%23').replace(/[?]/g, '%3F').replace(/ /g, '%20').replace(/[(]/g, '%28').replace(/[)]/g, '%29');
       const taken = safeRecordingPlace(`${encoded}#t=7`) !== null;
       expect(link !== null, file).toBe(taken);
       if (link !== null) expect(inlines(link)[0], file).toEqual({ t: 'recording', file, start: 7, children: [{ t: 'text', text: '00:07' }] });

@@ -105,7 +105,8 @@ const BREAKS = /[\s()<>]/g;
 export function stampLink(file: string, seconds: number): string | null {
   if (UNWRITABLE.test(file)) return null;
   const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  const path = file.replace(BREAKS, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+  // encodeURIComponent writes the bytes of a sign (a blank outside ASCII has several); it leaves the round brackets.
+  const path = file.replace(BREAKS, (c) => (c === '(' ? '%28' : c === ')' ? '%29' : encodeURIComponent(c)));
   return `[${stampText(s)}](${path}#t=${s})`;
 }
 
