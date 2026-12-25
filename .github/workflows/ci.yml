@@ -362,6 +362,8 @@ jobs:
           exit $code
       - run: pnpm check
       - run: pnpm test
+      # What `pnpm test` does with a worker that is not up in time (ui-kit/tools/late-workers.mjs).
+      - run: pnpm test:tools
       # Every CSS feature of the kit (its files and each component's <style>) against the target in .mwgrc: Biome's
       # useBaseline (biome.jsonc, an exact devDependency). A gate: a feature outside Baseline widely available that no
       # @supports guards is red.

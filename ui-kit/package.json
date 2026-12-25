@@ -82,7 +82,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "lint:css": "biome lint && node --test lint/baseline.test.mjs",
     "lint:legacy": "node lint/legacy-gate.mjs && node --test lint/legacy-gate.check.mjs",
-    "test": "vitest run"
+    "test": "node tools/run-tests.mjs",
+    "test:tools": "node --test tools/late-workers.test.mjs"
   },
   "peerDependencies": {
     "svelte": "^5.0.0"

@@ -3,9 +3,11 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 
+import { lateWorkers } from './tools/late-workers.mjs';
+
 // There is no build: the apps bundle the source. This file is for the tests only.
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [svelte(), lateWorkers()],
   // The tests that mount a component in a DOM (`*.dom.test.ts`, jsdom) need the browser build of Svelte.
   resolve: { conditions: ['browser'] },
   test: {
