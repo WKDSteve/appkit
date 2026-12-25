@@ -175,7 +175,8 @@ with its whole environment, or none) and puts `Pool::respond(query, caller)` beh
 kit starts `testing machines --json`, passes on the fields of `testing-machines/1` and nothing else, and starts nothing on a
 machine. That environment carries what the engine finds its files by, as the shell of the person has it: `HOME` or
 `USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` (the queue of this computer: without it the engine reads another one and
-calls a busy computer free) and the `TESTING_*` variables. A number the engine does not say is missing, never guessed.
+calls a busy computer free) and the `TESTING_*` variables. The engine runs in the home folder of the person, without one
+in the folder of its program, never in the temp folder. A number the engine does not say is missing, never guessed.
 
 Every new read starts the engine and connects to each machine of the list. So an open page comes back after a minute
 (`again`), a reload or a second window within 15 seconds gets the kept answer, and that there is no engine or one too old

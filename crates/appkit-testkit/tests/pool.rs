@@ -97,6 +97,20 @@ async fn pages_that_come_together_or_soon_share_one_start_with_fixed_words() {
     assert_eq!(engine.asked(), ["machines --json priority=normal"]);
 }
 
+/// The engine starts git, wsl and ssh: it must not stand where others put files.
+#[tokio::test]
+async fn the_engine_runs_in_the_home_of_the_person() {
+    let home = std::env::home_dir().expect("this test needs a home folder");
+    let engine = Engine::new(DOC);
+    let answer = engine.pool(times(LONG, LONG)).answer(false).await;
+    assert_eq!(answer["status"], "ok", "{answer}");
+    let cwd = std::fs::read_to_string(engine.dir.join("cwd.txt")).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(cwd).unwrap(),
+        std::fs::canonicalize(home).unwrap()
+    );
+}
+
 /// A page that comes late to a kept answer is told what is left of its time, not the whole of it again.
 #[tokio::test]
 async fn a_kept_answer_says_how_long_it_is_still_good() {

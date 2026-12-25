@@ -13,7 +13,7 @@
 //!   nowhere.
 //! - `sleep`: does nothing for a minute.
 //! - `machines-engine <folder> <word>...`: plays the engine for `appkit_hub::pool` (`tests/pool.rs`): appends its words
-//!   and the priority it was told to `asked.txt` and prints `doc.json`. The word in `mode.txt` makes it `old` (usage on
+//!   and the priority it was told to `asked.txt`, its working folder to `cwd.txt`, and prints `doc.json`. The word in `mode.txt` makes it `old` (usage on
 //!   stderr, exit 2), `broken` (an error, exit 1) or `slow` (nothing for a minute).
 //! - `console [<out>]`: prints `window` when its console has a window, else `none` (Windows;
 //!   elsewhere `none`); with `<out>` it writes the answer there instead, a window followed by
@@ -154,6 +154,8 @@ fn machines_engine(dir: &std::path::Path, words: &[String]) {
         .open(dir.join("asked.txt"))
         .expect("open asked.txt");
     writeln!(asked, "{} priority={priority}", words.join(" ")).expect("write asked.txt");
+    let cwd = std::env::current_dir().expect("a working folder");
+    std::fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
     match std::fs::read_to_string(dir.join("mode.txt"))
         .unwrap_or_default()
         .as_str()

@@ -28,7 +28,7 @@
 //! place on a machine: the lock is on the machine, and this module starts nothing there.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -265,12 +265,17 @@ impl Pool {
             .filter(|(n, _)| !n.eq_ignore_ascii_case(name))
             .chain(std::iter::once((name.into(), word.into())))
             .collect();
+        let Some(folder) = work_folder(std::env::home_dir(), &program.program) else {
+            eprintln!(
+                "pool: the engine is not started: no home folder and no folder of the program"
+            );
+            return Err(Problem::Failed);
+        };
         let start = Start::as_given("pool machines", &program.program)
             .args(&program.args)
             .args(["machines", "--json"])
             .env(Environment::Only(env))
-            // not a checkout: the command reads the list of the person and no project
-            .cwd(std::env::temp_dir());
+            .cwd(folder);
         let out = child::run(Run {
             start,
             stdin: Vec::new(),
@@ -323,6 +328,16 @@ impl Pool {
         }
         json_response(StatusCode::OK, answer.to_string(), None)
     }
+}
+
+/// Where the engine runs: the home of the person, else the folder of its program. Never the temp folder: the engine
+/// starts git, wsl and ssh, Windows looks for a program in the working folder too, and in a temp folder lies what others
+/// put there. Not the folder of the hub either, which may be a checkout: the command reads the list of the person and no
+/// project.
+fn work_folder(home: Option<PathBuf>, program: &Path) -> Option<PathBuf> {
+    home.into_iter()
+        .chain(program.parent().map(Path::to_path_buf))
+        .find(|folder| folder.is_absolute() && folder.is_dir())
 }
 
 /// The answer for a page; `again` is when it is to ask again.
@@ -513,6 +528,23 @@ mod tests {
 
     fn doc(text: &str) -> Result<Vec<Value>, Problem> {
         parse(text.as_bytes(), Some(0))
+    }
+
+    #[test]
+    fn the_engine_runs_at_home_or_beside_its_program_and_nowhere_else() {
+        let dir = appkit_scratch::Scratch::new("pool-folder");
+        let (home, bin) = (dir.join("home"), dir.join("bin"));
+        for folder in [&home, &bin] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let program = bin.join("engine");
+        assert_eq!(work_folder(Some(home.clone()), &program), Some(home));
+        for no_home in [None, Some(dir.join("gone")), Some(PathBuf::from("."))] {
+            assert_eq!(work_folder(no_home, &program), Some(bin.clone()));
+        }
+        for program in [Path::new("engine"), &dir.join("gone").join("engine")] {
+            assert_eq!(work_folder(None, program), None, "{}", program.display());
+        }
     }
 
     #[test]
