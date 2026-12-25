@@ -5,10 +5,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
 import unittest
+import unittest.mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -236,3 +240,113 @@ class GhOutput(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", CHILD, here], capture_output=True, env=env, check=False)
         self.assertEqual(done.returncode, 0, done.stderr.decode("utf-8", "replace"))
         self.assertEqual(done.stdout.decode("utf-8"), '{"message": "\u25cfPlan"}')
+
+
+def failed(text: str) -> subprocess.CalledProcessError:
+    return subprocess.CalledProcessError(1, "gh", output="", stderr=text)
+
+
+class GhFailure(unittest.TestCase):
+    """A failed gh call is logged with gh's text and made once more; the second failure makes the run red."""
+
+    def run_gh(self, *answers, call=lambda: pick_target.gh("api", "repos/o/r/commits")):
+        """`call` with subprocess.run answering `answers` in turn (a string: stdout, an exception: a failure)."""
+        log = io.StringIO()
+        with unittest.mock.patch.object(pick_target.subprocess, "run") as run, \
+                unittest.mock.patch.object(pick_target, "RETRY_WAIT", 0, create=True), \
+                contextlib.redirect_stderr(log):
+            run.side_effect = [a if isinstance(a, BaseException) else subprocess.CompletedProcess([], 0, a, "")
+                               for a in answers]
+            try:
+                result = call()
+            except subprocess.CalledProcessError as e:
+                result = e
+        return result, run.call_count, log.getvalue()
+
+    def test_one_failure_is_logged_and_the_call_made_again(self):
+        result, calls, log = self.run_gh(failed("gh: Bad gateway (HTTP 502)"), "answer")
+        self.assertEqual((result, calls), ("answer", 2))
+        self.assertIn("gh: Bad gateway (HTTP 502)", log)
+        self.assertIn("api repos/o/r/commits", log)
+
+    def test_the_second_failure_is_raised_and_there_is_no_third_call(self):
+        result, calls, log = self.run_gh(failed("first words"), failed("second words"), "never")
+        self.assertIsInstance(result, subprocess.CalledProcessError)
+        self.assertEqual(calls, 2)
+        self.assertIn("first words", log)
+        self.assertIn("second words", log)
+
+    def test_a_failure_that_stays_ends_the_program_red_with_the_text(self):
+        here = str(Path(__file__).resolve().parent)
+        child = (
+            "import subprocess, sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import pick_target\n"
+            "pick_target.RETRY_WAIT = 0\n"
+            "real = subprocess.run\n"
+            "fake = [sys.executable, '-c', 'import sys; sys.exit(\"gh: words of gh (HTTP 500)\")']\n"
+            "subprocess.run = lambda args, **kw: real(fake, **kw)\n"
+            "sys.exit(pick_target.main(['--repo', 'o/r']))\n"
+        )
+        done = subprocess.run([sys.executable, "-c", child, here], capture_output=True, text=True, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("failed with exit code 1: gh: words of gh (HTTP 500)", done.stderr)
+        self.assertEqual(done.stdout, "")
+
+    def test_no_release_and_no_version_json_are_answers(self):
+        for text in ("release not found", "no assets match the file pattern", "no assets to download"):
+            with self.subTest(text=text):
+                result, _, _ = self.run_gh(failed(text), failed(text),
+                                           call=lambda: pick_target.release_version("o/r", "latest"))
+                self.assertIsNone(result)
+
+    def test_a_release_that_cannot_be_read_is_not_taken_for_no_build(self):
+        result, calls, _ = self.run_gh(failed("HTTP 502"), failed("HTTP 502"),
+                                       call=lambda: pick_target.release_version("o/r", "latest"))
+        self.assertIsInstance(result, subprocess.CalledProcessError)
+        self.assertEqual(calls, 2)
+
+
+class GhFailureInMain(unittest.TestCase):
+    """What main() makes of a gh call that failed twice: only the answers that are facts let the run go on."""
+
+    def decide(self, channel: str, broken: str, text: str) -> str:
+        """main() for `channel` with every call whose arguments hold `broken` failing with `text`."""
+
+        def gh(*args: str) -> str:
+            line = " ".join(args)
+            if broken in line:
+                raise failed(text)
+            if args[:2] == ("release", "download"):
+                tag = args[2]
+                # The channel of the run is behind the green c(3), so a compare is asked for.
+                commit = c(1) if tag == "stable" else c(3) if channel == "stable" else c(2)
+                return json.dumps({"commit": commit, "channel": tag, "date": "2000-01-01T00:00:00Z"})
+            if "/commits?" in line:
+                return json.dumps([{"sha": s} for s in BRANCH])
+            if "/actions/workflows/" in line:
+                return json.dumps({"workflow_runs": [{"head_sha": c(3), "status": "completed",
+                                                      "conclusion": "success",
+                                                      "created_at": "2000-01-01T00:00:00Z"}]})
+            if "/compare/" in line:
+                return "ahead\n"
+            return ""  # the issues labelled bug: none
+
+        out = io.StringIO()
+        with unittest.mock.patch.object(pick_target, "gh", gh), contextlib.redirect_stdout(out):
+            self.assertEqual(pick_target.main(["--repo", "o/r", "--channel", channel, "--channels", "latest stable"]), 0)
+        return dict(line.split("=", 1) for line in out.getvalue().splitlines())["target"]
+
+    def test_an_unknown_built_commit_is_not_moved_from(self):
+        self.assertEqual(self.decide("latest", "/compare/", "gh: Not Found (HTTP 404)"), "")
+
+    def test_a_compare_that_fails_otherwise_is_red(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decide("latest", "/compare/", "gh: Server Error (HTTP 500)")
+
+    def test_issues_switched_off_let_stable_go_on(self):
+        self.assertEqual(self.decide("stable", "/issues?", "gh: Issues are disabled (HTTP 410)"), c(3))
+
+    def test_issues_that_cannot_be_read_are_red(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decide("stable", "/issues?", "gh: Resource not accessible by integration (HTTP 403)")

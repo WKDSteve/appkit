@@ -23,8 +23,11 @@ Three rolling channels, each only moving forward: a target that is not a descend
 `--channels` is what the app has switched on (default: latest); a channel that is not on builds nothing.
 
 The decision is `pick()`, a pure function (tested in test_pick_target.py); `main()` only gathers its
-input through `gh`. Output, one `key=value` per line (for $GITHUB_OUTPUT): `target=<40 hex>` (empty when
-nothing is to be built) and `reason=<words>`.
+input through `gh`: a call that fails writes gh's own error text to the log (stderr) and is made once more; when
+it fails again the run is red, except for the answers that are facts (no release or no version.json yet, an unknown
+commit to compare with, issues switched off).
+Output, one `key=value` per line (for $GITHUB_OUTPUT): `target=<40 hex>` (empty when nothing is to be built) and
+`reason=<words>`.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable
 
@@ -44,6 +48,8 @@ WINDOW = 30
 CHANNELS = ("latest", "nightly", "stable")
 # How long `latest` has to stay at the top, unchanged, before `stable` takes it.
 STABLE_DAYS = 14
+# Seconds before a failed `gh` call is made again.
+RETRY_WAIT = 5.0
 
 
 def pick(
@@ -168,9 +174,30 @@ def ci_runs_url(repo: str, workflow: str, branch: str) -> str:
 
 
 def gh(*args: str) -> str:
+    """The stdout of `gh`. A failed call is logged with gh's error text and made once more; the second failure is
+    raised (CalledProcessError, the text in `stderr`), and a caller that does not expect it ends the run red."""
+    try:
+        return _gh_once(args)
+    except subprocess.CalledProcessError:
+        time.sleep(RETRY_WAIT)
+        return _gh_once(args)
+
+
+def _gh_once(args: tuple[str, ...]) -> str:
     # gh answers in UTF-8; without `encoding` Python reads it in the code page of the machine (cp1252 on the Windows
     # runner), and a commit message with a sign outside it ("●") stopped the rolling build of every app of the kit.
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    try:
+        return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+    except subprocess.CalledProcessError as e:
+        # On stderr: prepare.sh reads stdout as the answer.
+        print(f"gh {' '.join(args)} failed with exit code {e.returncode}: {(e.stderr or '').strip()}",
+              file=sys.stderr, flush=True)
+        raise
+
+
+def said(error: subprocess.CalledProcessError, *texts: str) -> bool:
+    """Whether gh's error text holds one of `texts`."""
+    return any(t in (error.stderr or "") for t in texts)
 
 
 def open_run_commits(runs: list[dict]) -> list[str]:
@@ -187,8 +214,13 @@ def release_version(repo: str, tag: str) -> dict | None:
     """The `version.json` of the release `tag`, or None (no release yet, or one that predates version.json)."""
     try:
         doc = json.loads(gh("release", "download", tag, "--repo", repo, "--pattern", "version.json", "--output", "-"))
-    except (subprocess.CalledProcessError, ValueError):
+    except ValueError:
         return None
+    except subprocess.CalledProcessError as e:
+        # Anything else must not read as "no build yet": that would let the channel move backwards.
+        if said(e, "release not found", "no assets match the file pattern", "no assets to download"):
+            return None
+        raise
     return doc if isinstance(doc, dict) else None
 
 
@@ -245,8 +277,10 @@ def main(argv: list[str]) -> int:
     def is_descendant(old: str, new: str) -> bool:
         try:
             status = gh("api", f"repos/{repo}/compare/{old}...{new}", "--jq", ".status").strip()
-        except subprocess.CalledProcessError:
-            return False  # the old commit is unknown here (a rewritten history): do not move onto a guess
+        except subprocess.CalledProcessError as e:
+            if said(e, "HTTP 404"):
+                return False  # the old commit is unknown here (a rewritten history): do not move onto a guess
+            raise
         return status in ("ahead", "identical")
 
     built = built_commit(release_version(repo, args.channel))  # None: nothing to compare with
@@ -275,7 +309,9 @@ def main(argv: list[str]) -> int:
                 made = gh("api", f"repos/{repo}/issues?labels=bug&state=all&per_page=100",
                           "--jq", ".[] | select(.pull_request | not) | .created_at").split()
                 bug = any(parse_time(c) and parse_time(c) > since for c in made)
-            except subprocess.CalledProcessError:
+            except subprocess.CalledProcessError as e:
+                if not said(e, "HTTP 410"):
+                    raise  # a check that could not be made must not promote
                 bug = False  # issues are switched off here: the bug tasks of the maintainer are not visible to CI
         target, reason = pick_stable(commits, ci_runs("success", "head_sha"), latest, built, is_descendant,
                                      datetime.now(timezone.utc), red, bug, requested)

@@ -47,11 +47,15 @@ release), and carry their name in `version.json` (`"channel": "nightly"`) and in
   from the date in `version.json` of `latest`), if no CI run of `main` went red since and no issue labelled `bug`
   was filed since. A weekly `schedule` runs the decision; a manual start with `sha` promotes a green commit by hand,
   whatever its age. The bug check sees the GitHub issues of the repository only; bug tasks that live elsewhere do
-  not reach it.
+  not reach it. The job that decides needs `issues: read` for it (a private repository refuses the list without it,
+  and the run is red); a repository with issues switched off skips the check.
 
 An app names the channels it has switched on in one line, the `channels` input of `prepare`
 (`channels: latest nightly stable`, default `latest`); a run for another channel builds nothing and says so.
-The decision of every channel is `pick_target.py` (tests: `test_pick_target.py`).
+The decision of every channel is `pick_target.py` (tests: `test_pick_target.py`). A `gh` call of it that fails
+writes gh's error text to the log and is made once more; when it fails again the run is red. Three answers are facts
+and not failures: no release or no `version.json` yet, an unknown commit to compare with (HTTP 404), issues switched
+off (HTTP 410).
 
 The tag `latest` is moved with the token of the workflow. Should GitHub refuse that (a token may not
 point a ref past a change of `.github/workflows` without the `workflows` right), the run only warns:
