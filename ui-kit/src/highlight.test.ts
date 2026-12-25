@@ -20,18 +20,32 @@ function clsOf(lines: Run[][], line: number, text: string): TokenClass | undefin
   return run === undefined ? 'missing' : run.cls;
 }
 
-/** The runs of every line put together give the lines of the text again. */
+/** The first way in which `lines` are not the lines of `want` cut into runs, or undefined. */
+function deviationOf(lines: Run[][], want: string[]): string | undefined {
+  if (lines.length !== want.length) return `${lines.length} lines instead of ${want.length}`;
+  for (const [i, runs] of lines.entries()) {
+    const at = `line ${i + 1} ${JSON.stringify(want[i])}`;
+    const got = runs.map((r) => r.text).join('');
+    if (got !== want[i]) return `${at}: the runs give ${JSON.stringify(got)}`;
+    for (const r of runs) {
+      if (r.text === '') return `${at}: an empty run`;
+      if (r.cls !== undefined && !TOKEN_CLASSES.includes(r.cls)) {
+        return `${at}: the unknown class ${JSON.stringify(r.cls)} on ${JSON.stringify(r.text)}`;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The runs of every line put together give the lines of the text again. The deviation is searched without `expect` and
+ * checked once: thousands of assertions per test cost far more than the tokenizers.
+ */
 function expectWhole(text: string, lang: string): Run[][] {
   const lines = highlight(text, lang);
-  const want = splitLines(text);
-  expect(lines.length).toBe(want.length);
-  lines.forEach((runs, i) => {
-    expect(runs.map((r) => r.text).join(''), `line ${i + 1} of ${lang}`).toBe(want[i]);
-    for (const r of runs) {
-      expect(r.text).not.toBe('');
-      if (r.cls !== undefined) expect(TOKEN_CLASSES).toContain(r.cls);
-    }
-  });
+  const found = deviationOf(lines, splitLines(text));
+  const message = found === undefined ? undefined : `${lang}, ${found}, in the text ${JSON.stringify(text)}`;
+  expect(message, message).toBeUndefined();
   return lines;
 }
 
