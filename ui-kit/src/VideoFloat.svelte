@@ -6,12 +6,14 @@
   //
   // The app brings everything: the address to play (`src`, null while it is still read), the chapters, the words. The
   // window reads and writes no file; what the person asks for ("a link to this second", "a chapter here") goes to the
-  // app as a call with the second.
+  // app as a call with the second. What the app shows for it (a form for the title of a chapter, why something was
+  // not written) stands in the window, below the chapters (`children`): a key typed in a field there is text.
   //
   // Keys (see `playerAction`): Space plays and pauses, the arrows lead 5 s (with Shift 30 s), Home and End to the
   // start and the end, Page Up and Page Down to the chapter before and after. A key the window takes is taken once:
   // it never reaches the video, whose own controls would seek as well (Chrome by 1 % of the length, whatever
   // `preventDefault` says), and no key typed in the window reaches the shortcuts of the page.
+  import type { Snippet } from 'svelte';
   import type { FloatAction, FloatingParams } from './floating';
   import { chapterAfter, chapterAt, chapterBefore, playerAction, stampText, type Chapter, type VideoFloatLabels } from './video-time';
 
@@ -29,6 +31,7 @@
     onclose,
     oninsertstamp,
     onchapterhere,
+    children,
     labels,
     float = stayPut,
     floatParams = { kind: 'videofloat', moveLabel: '', moveHint: '' },
@@ -52,6 +55,8 @@
     oninsertstamp?: (seconds: number) => void;
     /** With it the window offers a chapter from the running second. */
     onchapterhere?: (seconds: number) => void;
+    /** What the app shows in the window below the chapters, while a recording is there to play. */
+    children?: Snippet;
     /** The words (`videoFloatLabels` makes them from `kitTexts`). */
     labels: VideoFloatLabels;
     /** Makes the window movable and sizable: the action of the app (`floatingIn`), with its words. */
@@ -275,6 +280,7 @@
       <p class="sr-only" aria-live="polite" data-video-now>
         {running >= 0 ? labels.nowChapter.replace('{title}', chapters[running]?.title ?? '') : ''}
       </p>
+      {@render children?.()}
     {/if}
   {/if}
 </dialog>

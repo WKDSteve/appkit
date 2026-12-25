@@ -3,7 +3,7 @@
 // and say which one runs, and closing gives the focus back. jsdom plays nothing and has no layout: the recording is a
 // video element whose time and length the test sets, and how the keys meet the browser's own handling of a focused
 // video is shown in a real browser (the apps' browser tests).
-import { flushSync, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import VideoFloat from './VideoFloat.svelte';
 import type { Chapter } from './video-time';
@@ -242,6 +242,26 @@ describe('the player over the page', () => {
     await show();
     expect(document.querySelector('[data-video-stamp]')).toBeNull();
     expect(document.querySelector('[data-video-chapter-here]')).toBeNull();
+  });
+
+  it('shows what the app puts below the chapters, and a key typed in a field there is text, not a key of the player', async () => {
+    const children = createRawSnippet(() => ({ render: () => '<form data-own><input aria-label="Title"></form>' }));
+    await show({ children });
+    await loaded();
+    const field = document.querySelector<HTMLInputElement>('[data-video-float] [data-own] input')!;
+    expect(field).not.toBeNull();
+    // after the list of the chapters, so the window reads: the recording, its chapters, what the app asks
+    expect(document.querySelector('[data-video-chapters]')!.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    video().currentTime = 100;
+    for (const key of [' ', 'ArrowRight', 'Home', 'End', 'PageDown']) {
+      expect(press(field, key).prevented, key).toBe(false);
+    }
+    expect(video().currentTime).toBe(100);
+    // nothing of the app while there is no recording to play
+    await unmount(app!);
+    app = undefined;
+    await show({ children, src: null });
+    expect(document.querySelector('[data-own]')).toBeNull();
   });
 
   it('says that there are no chapters only where one can be added', async () => {
