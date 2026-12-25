@@ -169,6 +169,7 @@ test('what the browser does not have is refused by its name', async () => {
     ['vim.uv.fs_open("/v/x.md", "r", 438, function() end)', /callbacks are not available/],
     ['vim.uv.fs_fstat(3, function() end)', /callbacks are not available/],
     ['vim.uv.fs_scandir("/v", function() end)', /callbacks are not available/],
+    ['vim.uv.fs_access("/v", "R", function() end)', /callbacks are not available/],
     ['vim.fn.mkdir("/v")', /E739/],
   ]) {
     assert.match(await fails(code.startsWith('vim.fn.mkdir') ? `vim.uv.fs_mkdir("/v") ${code}` : code), says, code);
@@ -225,6 +226,20 @@ test('a file replaced by a rename is gone once the new one is removed', async ()
   assert.equal(text, 'new|nil|nil|0');
 });
 
+// Neovim answers "X" by the system (under Windows every file runs), so this is no case of shim-parity.lua.
+test('a file of the folder may be read and written, not run; a folder may be entered', async () => {
+  const text = await runLua(
+    `local a = vim.uv.fs_access
+     local t = {}
+     for _, c in ipairs({ { "/v/x.md", "RW" }, { "/v/x.md", "X" }, { "/v/x.md", 1 }, { "/v", "RWX" }, { "/v/no", "R" }, { "/v/no", 0 } }) do
+       t[#t + 1] = tostring(a(c[1], c[2]))
+     end
+     return table.concat(t, " ")`,
+    { files: { '/v/x.md': 'x' } },
+  );
+  assert.equal(text, 'true false false true false false');
+});
+
 test('the size of an open file counts what was written to it', async () => {
   assert.equal(await runLua('local fd = vim.uv.fs_open("/x", "w", 420) vim.uv.fs_write(fd, "12345", 0) return tostring(vim.uv.fs_fstat(fd).size)'), '5');
 });
@@ -243,9 +258,9 @@ test('vim.trim stays linear on a long run of whitespace inside the text', async 
 
 test('the sources are text of the kit, and what is not of the kit carries its licence', () => {
   assert.match(vimShim(), /function __web_call\(/);
-  assert.deepEqual(Object.keys(shimModules()), ['vim.inspect']);
+  assert.deepEqual(Object.keys(shimModules()), ['bit', 'vim.inspect']);
   const inspect = shimModules()['vim.inspect'];
-  for (const text of [vimShim(), inspect]) assert.ok(!text.includes('\r'));
+  for (const text of [vimShim(), ...Object.values(shimModules())]) assert.ok(!text.includes('\r'));
   for (const notice of SHIM_NOTICES) {
     assert.ok(inspect.includes(notice.version) && inspect.includes(notice.copyright), notice.name);
   }

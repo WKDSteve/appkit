@@ -3,7 +3,7 @@
 /** The Lua text that makes the global `vim` of the VM (the `shim` of `EngineVm.create`). */
 export function vimShim(): string;
 
-/** The modules the shim needs in the engine's bundle (`vim.inspect`): name -> Lua source. */
+/** What an engine has in Neovim without a file of its own (`vim.inspect`, LuaJIT's `bit`): name -> Lua source. */
 export function shimModules(): Record<string, string>;
 
 export interface ShimNotice {

@@ -11,9 +11,12 @@ export function vimShim() {
   return text('vim-shim.lua');
 }
 
-/** What the shim needs in the bundle of the engine: module name -> Lua source. */
+/**
+ * What an engine has in Neovim without a file of its own: module name -> Lua source. `vim.inspect`, and LuaJIT's `bit`
+ * (src/lua/bit.lua, of this kit).
+ */
 export function shimModules() {
-  return { 'vim.inspect': text('inspect.lua') };
+  return { bit: text('bit.lua'), 'vim.inspect': text('inspect.lua') };
 }
 
 /** The licence of what `shimModules` carries, for the third-party notices of a page. */

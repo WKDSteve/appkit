@@ -14,7 +14,7 @@
 --    this file ("no Lua from a file"). The engine itself is the bundle the app shipped.
 
 -- Making globals and closing standard functions is what this file is for:
--- luacheck: std lua54, globals vim __web_call, read globals __web, ignore 111 113 121 122 142 143
+-- luacheck: std lua54, globals vim bit __web_call, read globals __web, ignore 111 113 121 122 142 143
 
 local web = assert(__web, "vim-shim: __web is missing")
 
@@ -765,6 +765,27 @@ function uv.fs_stat(path, callback)
   return st
 end
 uv.fs_lstat = uv.fs_stat
+
+-- May the file be read, written, run? From the owner's bits of its mode, as the one user of this file system. The page
+-- hands every file in as writable: whether the browser may write it on the disk is known only when it is written back.
+-- `mode` is text ("R", "W", "X", in any mix) or libuv's number (4, 2, 1). A path that is not there answers false.
+local ACCESS = { r = 4, w = 2, x = 1 }
+function uv.fs_access(path, mode, callback)
+  assert(callback == nil, "uv.fs_access: callbacks are not available in the browser")
+  assert(type(path) == "string", "uv.fs_access: the path must be a string")
+  local wanted = 0
+  if type(mode) == "number" then
+    wanted = math.tointeger(mode // 1) & 7
+  else
+    assert(type(mode) == "string", "uv.fs_access: the mode must be a string or a number")
+    for c in mode:gmatch(".") do
+      wanted = wanted
+        | assert(ACCESS[c:lower()], "uv.fs_access: unknown character in the mode: " .. mode)
+    end
+  end
+  local st = stat(path)
+  return st ~= nil and (st.mode >> 6) & wanted == wanted
+end
 
 function uv.fs_scandir(path, callback)
   -- loud, not a callback that never comes
@@ -2494,6 +2515,11 @@ for name in web.module_names():gmatch("[^\n]+") do
     end
     return chunk(...)
   end
+end
+
+-- LuaJIT has its `bit` as a global too.
+if package.preload.bit then
+  bit = require("bit")
 end
 
 -- `os.exit` would end the VM itself (Emscripten's exit), not a script: an engine's command line uses it, the call door

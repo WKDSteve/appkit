@@ -70,6 +70,96 @@ local function case(name, fn)
     .. (ok and (ser(a) .. (b ~= nil and (" | " .. ser(b)) or "")) or "error")
 end
 
+-- bit
+do
+  local bit = require("bit")
+  local NUMBERS = {
+    0,
+    1,
+    -1,
+    0x7f,
+    0xdeadbeef,
+    0x12345678,
+    2 ^ 31,
+    -2 ^ 31,
+    -2 ^ 31 - 1,
+    2 ^ 32,
+    2 ^ 32 + 5,
+    2 ^ 51,
+    -2 ^ 40 - 3,
+    0.5,
+    1.5,
+    2.5,
+    -0.5,
+    -1.5,
+    -2.5,
+    0.4999,
+    math.huge,
+    -math.huge,
+    "7",
+    "0x10",
+  }
+  for _, name in ipairs({ "tobit", "bnot", "bswap", "tohex" }) do
+    case("bit." .. name, function()
+      local r = {}
+      for i, x in ipairs(NUMBERS) do
+        r[i] = tostring(bit[name](x))
+      end
+      return table.concat(r, " ")
+    end)
+  end
+  for _, name in ipairs({
+    "band",
+    "bor",
+    "bxor",
+    "lshift",
+    "rshift",
+    "arshift",
+    "rol",
+    "ror",
+  }) do
+    case("bit." .. name, function()
+      local r = {}
+      for _, x in ipairs(NUMBERS) do
+        for _, y in ipairs(NUMBERS) do
+          r[#r + 1] = tostring(bit[name](x, y))
+        end
+      end
+      for by = -33, 33 do
+        r[#r + 1] = tostring(bit[name](0x92345678, by))
+      end
+      return table.concat(r, " ")
+    end)
+    case("bit." .. name .. ".one", function()
+      return bit[name](5)
+    end)
+    case("bit." .. name .. ".three", function()
+      return bit[name](7, 13, 6)
+    end)
+    for _, bad in ipairs({ { "nil" }, { "text", "x" }, { "table", {} }, { "boolean", true } }) do
+      case("bit." .. name .. "." .. bad[1], function()
+        return bit[name](1, bad[2])
+      end)
+    end
+  end
+  case("bit.none", function()
+    return bit.band()
+  end)
+  for _, n in ipairs({ 0, 1, -1, 4, 8, -8, 9, -9, 20, 1.5, 300, -2147483648 }) do
+    case("bit.tohex." .. n, function()
+      return bit.tohex(0xdeadbeef, n)
+    end)
+  end
+  case("bit.names", function()
+    local names = {}
+    for name in pairs(bit) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    return table.concat(names, " "), rawequal(_G.bit, bit)
+  end)
+end
+
 -- sentinels
 case("nil.type", function()
   return type(vim.NIL), tostring(vim.NIL)
@@ -388,6 +478,21 @@ case("fd.roundtrip", function()
   local size = uv.fs_stat(path).size
   os.remove(path)
   return { wrote, synced, closed, text, size }
+end)
+
+-- "X" is left out: Neovim answers it by the system
+case("fs_access", function()
+  local path = fresh()
+  uv.fs_close(uv.fs_open(path, "w", 420))
+  local r = {}
+  for _, mode in ipairs({ "R", "w", "rW", "", "q", "Rq", 0, 2, 4, 6, 8, 6.5, false, true }) do
+    local ok, may = pcall(uv.fs_access, path, mode or nil)
+    r[#r + 1] = ok and tostring(may) or "error"
+  end
+  os.remove(path)
+  r[#r + 1] = tostring(uv.fs_access(path, "R")) .. select("#", uv.fs_access(path, "R"))
+  r[#r + 1] = tostring(pcall(uv.fs_access, nil, "R"))
+  return table.concat(r, " ")
 end)
 
 case("fd.exclusive", function()
