@@ -42,6 +42,7 @@
     "./nav": "./src/nav.ts",
     "./palette": "./src/palette.ts",
     "./route": "./src/route.ts",
+    "./rovingToolbar": "./src/rovingToolbar.ts",
     "./pair": "./src/pair.ts",
     "./pointerDrag": "./src/pointerDrag.ts",
     "./queue": "./src/queue.ts",
