@@ -60,6 +60,7 @@ return {
         "rule-ids",
         "process-starts",
         "color-literals",
+        "action-pins",
       },
       quick = {
         "fast",
@@ -114,6 +115,8 @@ return {
         },
         timeout = "2m",
       },
+      -- foreign actions on a commit; in CI the job ci-kit runs it (./ci-kit/check)
+      ["action-pins"] = { run = { "python", "ci-kit/check_action_pins.py" }, timeout = "2m" },
       -- PSScriptAnalyzer as in the CI (one script, one version). It takes seconds, so quick runs it only when a .ps1 was
       -- changed. Without the module it skips itself; nothing is installed here.
       ["lint-ps1-changed"] = {

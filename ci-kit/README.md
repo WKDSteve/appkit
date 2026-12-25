@@ -10,7 +10,7 @@ is copied into the app except a one-line `uses:` and the file of paths.
 | `plan/` | A GitHub Action, the body of the job `plan`: asks testing.nvim (`testing ci reuse`) per job whether an earlier run of this workflow had it green for an ancestor with its paths unchanged, and answers `results` and `parts`. Its work is `ci_plan.py`. |
 | `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
 | `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
-| `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. It also runs the check of the copies below. |
+| `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. It also runs the check of the copies and of the action pins below. |
 | `copies/` | A GitHub Action: the app's copies of appkit's tools are the files of the pinned appkit (`check_copies.py`). Only for a repository without `check/`, which runs it anyway. |
 | `pnpm-resolution/` | A GitHub Action: the `resolution:` of every appkit package of the page's `pnpm-lock.yaml` still carries `path: <folder>` (`check_pnpm_resolution.py`). One check for all apps, see below. |
 
@@ -105,6 +105,22 @@ has solved that.
 
 The kit says which runner a job may take; it does not change any. A public repository may use hosted runners (free),
 a private one has none here.
+
+## Foreign actions on a commit (`check_action_pins.py`)
+
+A tag or a branch of an action can be moved by its owner. Part of `check/`, so an app gets it with its next pin. Red is a
+`uses:` of an action outside `WKDSteve/*` and `./` (`actions/*` counts: the apps pin it already) that is not `owner/repo[/path]@<40 hex>` (an image:
+`docker://image@sha256:<64 hex>`): a tag, a branch, a short SHA, no ref. A reusable workflow counts too.
+
+- Read are the tracked files GitHub can run: `*.yml` / `*.yaml` below `.github/workflows/` and every `action.yml` /
+  `action.yaml`. Test data is not: a workflow anywhere else is none, and an action file below `testdata/` or `fixtures/`
+  is read only when a `./` reference names it.
+- A scan of the lines, not a YAML parser (the rule `ACT-01` of testing.nvim): comments and block scalars (`run: |`) are
+  text. A quoted or plain text over several lines is read line by line.
+- The workflow `check_ci.py` holds is stricter (every action on a commit). What it refuses there is not said twice.
+
+Locally (from the app): `python <appkit>/ci-kit/check_action_pins.py`; exit 0 holds, 1 lists file and line, 2 means
+nothing could be checked.
 
 ## The pnpm resolution check (`pnpm-resolution/`)
 
