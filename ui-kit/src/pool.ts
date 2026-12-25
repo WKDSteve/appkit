@@ -2,8 +2,13 @@
 // outside; what a machine shows, in words; when to ask again. `PoolPanel.svelte` draws it.
 //
 // The panel shows and starts nothing. A number the engine does not say is unknown here too: never 0, never worked out.
+//
+// Sign, colour and word of a state, the order of the lines and all texts are data (`pool.words.json`), and
+// `pool.examples.json` holds machines with the text expected of each line: an app that cannot use this file (its page is
+// no Svelte, its hub no Rust) takes both and shows the same.
 
 import { ago, formatNumber, type AgoKey, type Dictionary } from './i18n';
+import WORDS from './pool.words.json';
 
 export type PoolState = 'online' | 'asleep' | 'offline' | 'unknown';
 /** `ok`, `empty` (nobody set up a pool), or why there is no new list. `unreachable` is the page's own: no answer. */
@@ -152,120 +157,47 @@ export function isOccupied(machine: PoolMachine): boolean {
 }
 
 /** The words of the panel, under `kit.pool.`: an app with the panel spreads them into its dictionaries. */
-export const poolTexts = {
-  en: {
-    'kit.pool.title': 'Machines',
-    'kit.pool.list': 'Machines of the pool',
-    'kit.pool.refresh': 'Read again',
-    'kit.pool.loading': 'Reading the machines ...',
-    'kit.pool.read': 'Read {ago} ago',
-    'kit.pool.read_again': 'Machines read again.',
-    'kit.pool.state.online': 'awake',
-    'kit.pool.state.occupied': 'busy',
-    'kit.pool.state.asleep': 'asleep',
-    'kit.pool.state.offline': 'not reachable',
-    'kit.pool.state.unknown': 'state not known',
-    'kit.pool.kind.local': 'this computer',
-    'kit.pool.kind.wsl': 'Linux on this computer',
-    'kit.pool.kind.ssh': 'over the network',
-    'kit.pool.places': 'Places',
-    'kit.pool.places_of': '{free} of {slots} free',
-    'kit.pool.places_free': '{free} free',
-    'kit.pool.places_unknown': 'not known',
-    'kit.pool.waiting': 'Waiting',
-    'kit.pool.running': 'Running',
-    'kit.pool.running_busy': 'something, not known what',
-    'kit.pool.running_chat': 'an open chat (takes no place)',
-    'kit.pool.since': 'for {ago}',
-    'kit.pool.load': 'Load',
-    'kit.pool.cpu': 'CPU {n} %',
-    'kit.pool.memory': '{n} GB of memory free',
-    'kit.pool.last': 'Last run',
-    'kit.pool.ago': '{ago} ago',
-    'kit.pool.week': 'Seven days',
-    'kit.pool.week_runs': '{runs} runs',
-    'kit.pool.week_green': '{runs} runs, {green} green',
-    'kit.pool.can': 'Can',
-    'kit.pool.stale': 'The list below is the last one that was read.',
-    'kit.pool.status.empty': 'No machine is set up. The machines of testing.nvim appear here once its list names some.',
-    'kit.pool.status.unavailable': 'testing.nvim is not on this computer, so there is no list of machines.',
-    'kit.pool.status.unsupported': 'The testing.nvim on this computer is too old to list the machines.',
-    'kit.pool.status.timeout': 'The machines took too long to answer.',
-    'kit.pool.status.failed': 'testing.nvim gave no list of machines.',
-    'kit.pool.status.unreachable': 'The app does not answer.',
-  },
-  de: {
-    'kit.pool.title': 'Rechner',
-    'kit.pool.list': 'Rechner im Pool',
-    'kit.pool.refresh': 'Neu lesen',
-    'kit.pool.loading': 'Lese die Rechner ...',
-    'kit.pool.read': 'Gelesen vor {ago}',
-    'kit.pool.read_again': 'Rechner neu gelesen.',
-    'kit.pool.state.online': 'wach',
-    'kit.pool.state.occupied': 'belegt',
-    'kit.pool.state.asleep': 'schläft',
-    'kit.pool.state.offline': 'nicht erreichbar',
-    'kit.pool.state.unknown': 'Zustand unbekannt',
-    'kit.pool.kind.local': 'dieser Rechner',
-    'kit.pool.kind.wsl': 'Linux auf diesem Rechner',
-    'kit.pool.kind.ssh': 'über das Netz',
-    'kit.pool.places': 'Plätze',
-    'kit.pool.places_of': '{free} von {slots} frei',
-    'kit.pool.places_free': '{free} frei',
-    'kit.pool.places_unknown': 'unbekannt',
-    'kit.pool.waiting': 'Wartend',
-    'kit.pool.running': 'Läuft',
-    'kit.pool.running_busy': 'etwas, unbekannt was',
-    'kit.pool.running_chat': 'ein offener Chat (belegt keinen Platz)',
-    'kit.pool.since': 'seit {ago}',
-    'kit.pool.load': 'Last',
-    'kit.pool.cpu': 'CPU {n} %',
-    'kit.pool.memory': '{n} GB Speicher frei',
-    'kit.pool.last': 'Letzter Lauf',
-    'kit.pool.ago': 'vor {ago}',
-    'kit.pool.week': 'Sieben Tage',
-    'kit.pool.week_runs': '{runs} Läufe',
-    'kit.pool.week_green': '{runs} Läufe, {green} grün',
-    'kit.pool.can': 'Kann',
-    'kit.pool.stale': 'Die Liste darunter ist die zuletzt gelesene.',
-    'kit.pool.status.empty': 'Kein Rechner ist eingerichtet. Die Rechner von testing.nvim erscheinen hier, sobald seine Liste welche nennt.',
-    'kit.pool.status.unavailable': 'testing.nvim ist nicht auf diesem Rechner, darum gibt es keine Liste der Rechner.',
-    'kit.pool.status.unsupported': 'Das testing.nvim auf diesem Rechner ist zu alt, um die Rechner aufzulisten.',
-    'kit.pool.status.timeout': 'Die Rechner haben zu lange nicht geantwortet.',
-    'kit.pool.status.failed': 'testing.nvim gab keine Liste der Rechner.',
-    'kit.pool.status.unreachable': 'Die App antwortet nicht.',
-  },
-} as const satisfies Record<string, Dictionary>;
+export const poolTexts = WORDS.texts satisfies Record<string, Dictionary>;
 
 export type PoolKey = keyof (typeof poolTexts)['en'];
 /** Looks a text up in the app's dictionary and fills its holes (`lookup`). */
 export type PoolText = (key: PoolKey | AgoKey, params?: Record<string, string | number>) => string;
 
+type RowKey = 'places' | 'waiting' | 'running' | 'load' | 'last' | 'week' | 'can';
+
 /** One line of a machine: what it is about, and what is so. */
 export interface PoolRow {
-  key: 'places' | 'waiting' | 'running' | 'load' | 'last' | 'week' | 'can';
+  key: RowKey;
   label: string;
   value: string;
 }
 
+/** What a machine is shown as: its state, and `occupied` for one that is awake and has no place left. */
+const shown = (machine: PoolMachine): keyof typeof WORDS.states =>
+  machine.state === 'online' && isOccupied(machine) ? 'occupied' : machine.state;
+
 /** The mark of a state, beside its word: the colour is never the only sign. */
 export function poolMark(machine: PoolMachine): string {
-  if (machine.state === 'online') return isOccupied(machine) ? '◼' : '●';
-  return { asleep: '◐', offline: '✕', unknown: '?' }[machine.state];
+  return WORDS.states[shown(machine)].mark;
 }
 
-/** The word of a state: a machine that is awake and has no place left is busy. */
+/** The colour of the mark, the name of a token of `tokens.css` without its dashes (`ok`, `warn`, `bad`, `muted`). */
+export function poolColor(machine: PoolMachine): string {
+  return WORDS.states[shown(machine)].color;
+}
+
+/** The word of a state. */
 export function poolStateWord(machine: PoolMachine, t: PoolText): string {
-  return t(`kit.pool.state.${machine.state === 'online' && isOccupied(machine) ? 'occupied' : machine.state}`);
+  return t(`kit.pool.state.${shown(machine)}`);
 }
 
 const joined = (parts: readonly (string | undefined)[]): string => parts.filter((p) => p !== undefined).join(', ');
 
-/** The lines of a machine, only those there is something to say in; `now` in ms since 1970. */
+/** The lines of a machine, only those there is something to say in, in the order of `rows`; `now` in ms since 1970. */
 export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: number): PoolRow[] {
-  const rows: PoolRow[] = [];
+  const said = new Map<string, PoolRow>();
   const add = (key: PoolRow['key'], value: string): void => {
-    if (value !== '') rows.push({ key, label: t(`kit.pool.${key}`), value });
+    if (value !== '') said.set(key, { key, label: t(`kit.pool.${key}`), value });
   };
   /** The time since `at`, in a sentence; nothing for a time that is none. */
   const past = (key: 'kit.pool.since' | 'kit.pool.ago', at: string | undefined): string | undefined => {
@@ -303,7 +235,7 @@ export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: n
     add('week', green === undefined ? t('kit.pool.week_runs', { runs }) : t('kit.pool.week_green', { runs, green }));
   }
   add('can', machine.capabilities.join(', '));
-  return rows;
+  return WORDS.rows.flatMap((key) => said.get(key) ?? []);
 }
 
 /** What is said above the list; '' when all is well. */

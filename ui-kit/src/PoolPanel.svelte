@@ -6,6 +6,7 @@
   import { onMount, type Snippet } from 'svelte';
   import { ago } from './i18n';
   import {
+    poolColor,
     poolFrom,
     poolMark,
     poolNote,
@@ -138,7 +139,7 @@
           >
             <svelte:element this={`h${level + 1}`} class="kit-pool-name">{machine.label}</svelte:element>
             <p class="kit-pool-state">
-              <span class="kit-pool-mark" aria-hidden="true">{poolMark(machine)}</span>
+              <span class="kit-pool-mark" data-color={poolColor(machine)} aria-hidden="true">{poolMark(machine)}</span>
               {poolStateWord(machine, t)}{#if machine.kind}<span class="kit-pool-muted">, {t(`kit.pool.kind.${machine.kind}`)}</span>{/if}
             </p>
             <dl>
@@ -257,13 +258,13 @@
     inline-size: 1.1em;
     color: var(--muted);
   }
-  article[data-state='online'] .kit-pool-mark {
+  .kit-pool-mark[data-color='ok'] {
     color: var(--ok);
   }
-  article[data-occupied] .kit-pool-mark {
+  .kit-pool-mark[data-color='warn'] {
     color: var(--warn);
   }
-  article[data-state='offline'] .kit-pool-mark {
+  .kit-pool-mark[data-color='bad'] {
     color: var(--bad);
   }
   dl {

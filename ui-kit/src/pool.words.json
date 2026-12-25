@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "states": {
+    "online": {
+      "mark": "●",
+      "color": "ok"
+    },
+    "occupied": {
+      "mark": "◼",
+      "color": "warn"
+    },
+    "asleep": {
+      "mark": "◐",
+      "color": "muted"
+    },
+    "offline": {
+      "mark": "✕",
+      "color": "bad"
+    },
+    "unknown": {
+      "mark": "?",
+      "color": "muted"
+    }
+  },
+  "rows": [
+    "places",
+    "waiting",
+    "running",
+    "load",
+    "last",
+    "week",
+    "can"
+  ],
+  "texts": {
+    "en": {
+      "kit.pool.title": "Machines",
+      "kit.pool.list": "Machines of the pool",
+      "kit.pool.refresh": "Read again",
+      "kit.pool.loading": "Reading the machines ...",
+      "kit.pool.read": "Read {ago} ago",
+      "kit.pool.read_again": "Machines read again.",
+      "kit.pool.state.online": "awake",
+      "kit.pool.state.occupied": "busy",
+      "kit.pool.state.asleep": "asleep",
+      "kit.pool.state.offline": "not reachable",
+      "kit.pool.state.unknown": "state not known",
+      "kit.pool.kind.local": "this computer",
+      "kit.pool.kind.wsl": "Linux on this computer",
+      "kit.pool.kind.ssh": "over the network",
+      "kit.pool.places": "Places",
+      "kit.pool.places_of": "{free} of {slots} free",
+      "kit.pool.places_free": "{free} free",
+      "kit.pool.places_unknown": "not known",
+      "kit.pool.waiting": "Waiting",
+      "kit.pool.running": "Running",
+      "kit.pool.running_busy": "something, not known what",
+      "kit.pool.running_chat": "an open chat (takes no place)",
+      "kit.pool.since": "for {ago}",
+      "kit.pool.load": "Load",
+      "kit.pool.cpu": "CPU {n} %",
+      "kit.pool.memory": "{n} GB of memory free",
+      "kit.pool.last": "Last run",
+      "kit.pool.ago": "{ago} ago",
+      "kit.pool.week": "Seven days",
+      "kit.pool.week_runs": "{runs} runs",
+      "kit.pool.week_green": "{runs} runs, {green} green",
+      "kit.pool.can": "Can",
+      "kit.pool.stale": "The list below is the last one that was read.",
+      "kit.pool.status.empty": "No machine is set up. The machines of testing.nvim appear here once its list names some.",
+      "kit.pool.status.unavailable": "testing.nvim is not on this computer, so there is no list of machines.",
+      "kit.pool.status.unsupported": "The testing.nvim on this computer is too old to list the machines.",
+      "kit.pool.status.timeout": "The machines took too long to answer.",
+      "kit.pool.status.failed": "testing.nvim gave no list of machines.",
+      "kit.pool.status.unreachable": "The app does not answer."
+    },
+    "de": {
+      "kit.pool.title": "Rechner",
+      "kit.pool.list": "Rechner im Pool",
+      "kit.pool.refresh": "Neu lesen",
+      "kit.pool.loading": "Lese die Rechner ...",
+      "kit.pool.read": "Gelesen vor {ago}",
+      "kit.pool.read_again": "Rechner neu gelesen.",
+      "kit.pool.state.online": "wach",
+      "kit.pool.state.occupied": "belegt",
+      "kit.pool.state.asleep": "schläft",
+      "kit.pool.state.offline": "nicht erreichbar",
+      "kit.pool.state.unknown": "Zustand unbekannt",
+      "kit.pool.kind.local": "dieser Rechner",
+      "kit.pool.kind.wsl": "Linux auf diesem Rechner",
+      "kit.pool.kind.ssh": "über das Netz",
+      "kit.pool.places": "Plätze",
+      "kit.pool.places_of": "{free} von {slots} frei",
+      "kit.pool.places_free": "{free} frei",
+      "kit.pool.places_unknown": "unbekannt",
+      "kit.pool.waiting": "Wartend",
+      "kit.pool.running": "Läuft",
+      "kit.pool.running_busy": "etwas, unbekannt was",
+      "kit.pool.running_chat": "ein offener Chat (belegt keinen Platz)",
+      "kit.pool.since": "seit {ago}",
+      "kit.pool.load": "Last",
+      "kit.pool.cpu": "CPU {n} %",
+      "kit.pool.memory": "{n} GB Speicher frei",
+      "kit.pool.last": "Letzter Lauf",
+      "kit.pool.ago": "vor {ago}",
+      "kit.pool.week": "Sieben Tage",
+      "kit.pool.week_runs": "{runs} Läufe",
+      "kit.pool.week_green": "{runs} Läufe, {green} grün",
+      "kit.pool.can": "Kann",
+      "kit.pool.stale": "Die Liste darunter ist die zuletzt gelesene.",
+      "kit.pool.status.empty": "Kein Rechner ist eingerichtet. Die Rechner von testing.nvim erscheinen hier, sobald seine Liste welche nennt.",
+      "kit.pool.status.unavailable": "testing.nvim ist nicht auf diesem Rechner, darum gibt es keine Liste der Rechner.",
+      "kit.pool.status.unsupported": "Das testing.nvim auf diesem Rechner ist zu alt, um die Rechner aufzulisten.",
+      "kit.pool.status.timeout": "Die Rechner haben zu lange nicht geantwortet.",
+      "kit.pool.status.failed": "testing.nvim gab keine Liste der Rechner.",
+      "kit.pool.status.unreachable": "Die App antwortet nicht."
+    }
+  },
+  "ago": {
+    "en": {
+      "kit.ago.seconds": "{n} s",
+      "kit.ago.minutes": "{n} min",
+      "kit.ago.hours": "{n} h",
+      "kit.ago.days": "{n} d"
+    },
+    "de": {
+      "kit.ago.seconds": "{n} s",
+      "kit.ago.minutes": "{n} min",
+      "kit.ago.hours": "{n} Std",
+      "kit.ago.days": "{n} Tg."
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "now": "2026-12-25T16:00:00Z",
+  "machines": [
+    {
+      "name": "free",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "busy": 0, "free": 1, "waiting": 0},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 of 1 free"]],
+        "de": [["Plätze", "1 von 1 frei"]]
+      }
+    },
+    {
+      "name": "busy, one waits",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "busy": 1, "free": 0, "waiting": 1, "current": {"what": "ci commit", "repo": "example.nvim", "sha": "0123abcd", "since": "2026-12-25T15:50:00Z"}},
+      "state": "occupied",
+      "rows": {
+        "en": [["Places", "0 of 1 free"], ["Waiting", "1"], ["Running", "ci commit, example.nvim, 0123abc, for 10 min"]],
+        "de": [["Plätze", "0 von 1 frei"], ["Wartend", "1"], ["Läuft", "ci commit, example.nvim, 0123abc, seit 10 min"]]
+      }
+    },
+    {
+      "name": "busy, not known with what",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "busy": 1, "free": 0, "current": {"what": "busy"}},
+      "state": "occupied",
+      "rows": {
+        "en": [["Places", "0 of 1 free"], ["Running", "something, not known what"]],
+        "de": [["Plätze", "0 von 1 frei"], ["Läuft", "etwas, unbekannt was"]]
+      }
+    },
+    {
+      "name": "an open chat takes no place",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "busy": 0, "free": 1, "current": {"what": "chat", "since": "2026-12-25T15:50:00Z"}},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 of 1 free"], ["Running", "an open chat (takes no place), for 10 min"]],
+        "de": [["Plätze", "1 von 1 frei"], ["Läuft", "ein offener Chat (belegt keinen Platz), seit 10 min"]]
+      }
+    },
+    {
+      "name": "two places, one taken",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 2, "busy": 1, "free": 1, "current": {"what": "ci commit", "repo": "example.nvim"}},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "1 of 2 free"], ["Running", "ci commit, example.nvim"]],
+        "de": [["Plätze", "1 von 2 frei"], ["Läuft", "ci commit, example.nvim"]]
+      }
+    },
+    {
+      "name": "awake, the places are not known",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "not known"]],
+        "de": [["Plätze", "unbekannt"]]
+      }
+    },
+    {
+      "name": "the places are not known, but something runs",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 1, "current": {"what": "ci commit"}},
+      "state": "occupied",
+      "rows": {
+        "en": [["Places", "not known"], ["Running", "ci commit"]],
+        "de": [["Plätze", "unbekannt"], ["Läuft", "ci commit"]]
+      }
+    },
+    {
+      "name": "asleep",
+      "machine": {"id": "a", "label": "Desk", "state": "asleep", "slots": 1, "wake": true},
+      "state": "asleep",
+      "rows": {
+        "en": [],
+        "de": []
+      }
+    },
+    {
+      "name": "not reachable",
+      "machine": {"id": "a", "label": "Desk", "state": "offline", "slots": 1},
+      "state": "offline",
+      "rows": {
+        "en": [],
+        "de": []
+      }
+    },
+    {
+      "name": "nobody asked it",
+      "machine": {"id": "a", "label": "Desk", "state": "unknown", "slots": 1},
+      "state": "unknown",
+      "rows": {
+        "en": [],
+        "de": []
+      }
+    },
+    {
+      "name": "a state this version does not know",
+      "machine": {"id": "a", "label": "Desk", "state": "dreaming", "slots": 1},
+      "state": "unknown",
+      "rows": {
+        "en": [],
+        "de": []
+      }
+    },
+    {
+      "name": "every line, in its order",
+      "machine": {"id": "a", "label": "Desk", "state": "online", "slots": 2, "busy": 0, "free": 2, "waiting": 3, "capabilities": ["windows", "rust"], "load": {"cpu_percent": 3, "mem_free_mb": 12492}, "current": {"what": "ci commit --quick", "repo": "example.nvim", "sha": "0123abcd", "since": "2026-12-25T15:59:20Z"}, "last": [{"repo": "example.nvim", "sha": "4567cdef", "verdict": "CLEAN", "at": "2026-12-25T13:00:00Z", "duration_s": 164}], "stats": {"runs_7d": 31, "busy_s_7d": 8200, "green_7d": 28}},
+      "state": "online",
+      "rows": {
+        "en": [["Places", "2 of 2 free"], ["Waiting", "3"], ["Running", "ci commit --quick, example.nvim, 0123abc, for 40 s"], ["Load", "CPU 3 %, 12.2 GB of memory free"], ["Last run", "CLEAN, example.nvim, 4567cde, 3 h ago"], ["Seven days", "31 runs, 28 green"], ["Can", "windows, rust"]],
+        "de": [["Plätze", "2 von 2 frei"], ["Wartend", "3"], ["Läuft", "ci commit --quick, example.nvim, 0123abc, seit 40 s"], ["Last", "CPU 3 %, 12,2 GB Speicher frei"], ["Letzter Lauf", "CLEAN, example.nvim, 4567cde, vor 3 Std"], ["Sieben Tage", "31 Läufe, 28 grün"], ["Kann", "windows, rust"]]
+      }
+    }
+  ],
+  "answers": [
+    {"name": "all is well", "status": "ok", "stale": false, "note": {"en": "", "de": ""}},
+    {"name": "nobody set up a pool", "status": "empty", "stale": false, "note": {"en": "No machine is set up. The machines of testing.nvim appear here once its list names some.", "de": "Kein Rechner ist eingerichtet. Die Rechner von testing.nvim erscheinen hier, sobald seine Liste welche nennt."}},
+    {"name": "no engine on this computer", "status": "unavailable", "stale": false, "note": {"en": "testing.nvim is not on this computer, so there is no list of machines.", "de": "testing.nvim ist nicht auf diesem Rechner, darum gibt es keine Liste der Rechner."}},
+    {"name": "too slow, the list of before", "status": "timeout", "stale": true, "note": {"en": "The machines took too long to answer. The list below is the last one that was read.", "de": "Die Rechner haben zu lange nicht geantwortet. Die Liste darunter ist die zuletzt gelesene."}},
+    {"name": "a status this version does not know", "status": "daydream", "stale": false, "note": {"en": "testing.nvim gave no list of machines.", "de": "testing.nvim gab keine Liste der Rechner."}}
+  ]
+}

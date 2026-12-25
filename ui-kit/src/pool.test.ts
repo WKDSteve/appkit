@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { coreTexts, lookup } from './i18n';
+import examples from './pool.examples.json';
 import golden from './pool.golden.json';
+import WORDS from './pool.words.json';
 import {
   isOccupied,
+  poolColor,
   poolFrom,
   poolMark,
   poolNote,
@@ -113,6 +116,43 @@ describe('poolNote', () => {
     );
     expect(poolNote(poolUnreachable(null), t)).toBe('The app does not answer.');
     expect(poolUnreachable(good)).toMatchObject({ stale: true, fetched: good.fetched, machines: good.machines });
+  });
+});
+
+describe('the files for an app that cannot use this one', () => {
+  const at = Date.parse(examples.now);
+  const inWords =
+    (lang: 'en' | 'de'): PoolText =>
+    (key, params) =>
+      lookup({ ...coreTexts[lang], ...poolTexts[lang] }, key, params);
+
+  it.each(examples.machines)('machine: $name', ({ machine, state, rows: expected }) => {
+    const read = poolFrom(doc([machine]))?.machines[0] as PoolMachine;
+    const look = WORDS.states[state as keyof typeof WORDS.states];
+    expect([poolMark(read), poolColor(read)]).toEqual([look.mark, look.color]);
+    for (const lang of ['en', 'de'] as const) {
+      const say = inWords(lang);
+      expect(poolStateWord(read, say)).toBe(poolTexts[lang][`kit.pool.state.${state}` as keyof typeof poolTexts.en]);
+      expect(poolRows(read, say, lang, at).map((r) => [r.label, r.value])).toEqual(expected[lang]);
+    }
+  });
+
+  it.each(examples.answers)('answer: $name', ({ status, stale, note }) => {
+    const answer = poolFrom(doc([], { status, stale }));
+    if (answer === null) throw new Error('no answer');
+    for (const lang of ['en', 'de'] as const) expect(poolNote(answer, inWords(lang))).toBe(note[lang]);
+  });
+
+  it('has an example of every state and every line', () => {
+    expect(new Set(examples.machines.map((e) => e.state))).toEqual(new Set(Object.keys(WORDS.states)));
+    expect(examples.machines.at(-1)?.rows.en.map((r) => r[0])).toEqual(
+      WORDS.rows.map((key) => poolTexts.en[`kit.pool.${key}` as keyof typeof poolTexts.en]),
+    );
+  });
+
+  it('carries the words of a time as the kit says them', () => {
+    expect(coreTexts.en).toMatchObject(WORDS.ago.en);
+    expect(coreTexts.de).toMatchObject(WORDS.ago.de);
   });
 });
 

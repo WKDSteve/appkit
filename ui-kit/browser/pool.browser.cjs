@@ -163,6 +163,7 @@ async function round(browser, name, base, { scheme, width, lang, say = 'ok', tou
           await round(browser, name, base, { scheme, width: 1000, lang: 'de', say: 'stale' });
         }
         await round(browser, name, base, { scheme: 'light', width: 360, lang: 'de', say: 'empty' });
+        await round(browser, name, base, { scheme: 'light', width: 1000, lang: 'de', say: 'strange' });
         // Firefox has no `isMobile` in Playwright.
         if (name !== 'firefox') await round(browser, name, base, { scheme: 'dark', width: 360, lang: 'de', touch: true, say: 'stale' });
         ran += 1;

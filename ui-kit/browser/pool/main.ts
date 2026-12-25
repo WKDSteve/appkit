@@ -1,5 +1,5 @@
 // The example page of the panel "Machines", built and checked by `../pool.browser.cjs`. The address says the language
-// (`?lang=de`) and what the route answers (`?say=stale|empty`), else the example document of the kit.
+// (`?lang=de`) and what the route answers (`?say=stale|empty|strange`, the last with words nobody knows), else the example document of the kit.
 
 import '../../src/tokens.css';
 import '../../src/base.css';
@@ -22,6 +22,10 @@ const say = params.get('say');
 const load = async (refresh: boolean): Promise<unknown> => {
   asked.push(refresh);
   if (say === 'empty') return { ...golden, status: 'empty', machines: [] };
+  if (say === 'strange') {
+    const [one, ...others] = golden.machines;
+    return { ...golden, status: 'daydream', machines: [{ ...one, state: 'dreaming' }, ...others] };
+  }
   return say === 'stale' ? { ...golden, status: 'timeout', stale: true } : golden;
 };
 

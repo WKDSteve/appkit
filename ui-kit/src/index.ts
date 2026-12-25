@@ -158,6 +158,7 @@ export {
 } from './repo';
 export {
   isOccupied,
+  poolColor,
   poolFrom,
   poolMark,
   poolNote,
