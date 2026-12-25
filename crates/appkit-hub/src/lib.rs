@@ -89,6 +89,7 @@ pub mod shell_link;
 pub mod store;
 pub mod streams;
 pub mod strict_head;
+pub mod takt;
 pub mod usage;
 pub mod vaults;
 #[cfg(windows)]
