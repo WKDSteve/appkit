@@ -88,11 +88,14 @@ const props = live({
 });
 
 const target = document.querySelector('#player');
-if (target) mount(VideoFloat, { target, props });
+const player = target ? (mount(VideoFloat, { target, props }) as { leadTo(seconds: number): void }) : null;
 
 async function openAt(seconds: number): Promise<void> {
+  // The same place asked again while the player is open: the second it names has not changed, so the player is led.
+  const again = props.open && props.src !== null && props.start === seconds;
   props.start = seconds;
   props.open = true;
+  if (again) player?.leadTo(seconds);
   if (props.src !== null) return;
   const answer = await holder.open(async () => recording());
   if (typeof answer === 'object' && 'url' in answer) props.src = answer.url;

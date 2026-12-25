@@ -200,6 +200,15 @@ async function round(browser, name, base, scheme, width) {
   await page.locator('#late').click();
   await page.waitForFunction(() => document.querySelector('[data-video]').currentTime >= 420);
   assert.notEqual(await page.evaluate(() => window.holder.url), null);
+  // The same place once more, after somebody listened on: it leads there again.
+  await page.evaluate(() => {
+    document.querySelector('[data-video]').currentTime = 500;
+  });
+  await page.locator('#late').click();
+  await page.waitForFunction(() => {
+    const at = document.querySelector('[data-video]').currentTime;
+    return at >= 420 && at < 440;
+  });
   await float.locator('[data-video]').focus();
   await page.keyboard.press('Escape');
   await float.waitFor({ state: 'hidden' });

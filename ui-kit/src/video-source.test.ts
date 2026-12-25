@@ -96,6 +96,40 @@ describe('the recording a player holds', () => {
     expect(u.log).toEqual(['create blob:1']);
   });
 
+  it('ends a read as soon as it is known to be too large: by the size it names, or by what has come', async () => {
+    const u = urls();
+    const holder = sourceHolder(u, 10);
+    // the size is named before anything is read: the answer does not wait for the read
+    let signal: AbortSignal | undefined;
+    const named = await holder.open((s, progress) => {
+      signal = s;
+      progress(0, 11);
+      return new Promise<Blob>(() => {});
+    });
+    expect(named).toBe('too_large');
+    expect(signal?.aborted).toBe(true);
+    // no size named: what has come goes over the limit
+    const seen: number[] = [];
+    const grown = await holder.open(
+      (s, progress) => {
+        signal = s;
+        progress(10, null);
+        progress(11, null);
+        return new Promise<Blob>(() => {});
+      },
+      (done) => seen.push(done),
+    );
+    expect(grown).toBe('too_large');
+    expect(signal?.aborted).toBe(true);
+    expect(seen).toEqual([10]);
+    // exactly the limit is taken
+    expect(await holder.open(async (_s, progress) => {
+      progress(10, 10);
+      return blob(10);
+    })).toEqual({ url: 'blob:1' });
+    expect(u.log).toEqual(['create blob:1']);
+  });
+
   it('hands on how far a read has come, but not that of a read it turned away from', async () => {
     const holder = sourceHolder(urls());
     const seen: string[] = [];

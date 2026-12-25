@@ -53,16 +53,36 @@ export function sourceHolder(urls: ObjectUrls = URL, max: number = MAX_PLAY_BYTE
     const mine = new AbortController();
     reading = mine;
     const still = (): boolean => reading === mine;
-    let blob: Blob;
+    // Too large is known before the end: by the size the read names, or by what has come. The read ends there, so
+    // that the recording is not taken into the memory first and refused afterwards.
+    let refused = false;
+    let tooLarge: () => void = () => {};
+    const over = new Promise<'too_large'>((resolve) => {
+      tooLarge = () => resolve('too_large');
+    });
+    let blob: Blob | 'too_large';
     try {
-      blob = await load(mine.signal, (done, total) => {
-        if (still()) progress(done, total);
-      });
+      blob = await Promise.race([
+        load(mine.signal, (done, total) => {
+          if (refused || !still()) return;
+          if ((total !== null && total > max) || done > max) {
+            refused = true;
+            reading = null;
+            mine.abort();
+            tooLarge();
+            return;
+          }
+          progress(done, total);
+        }),
+        over,
+      ]);
     } catch (error) {
+      if (refused) return 'too_large';
       if (!still()) return 'gone';
       reading = null;
       return { failed: error };
     }
+    if (blob === 'too_large') return 'too_large';
     if (!still()) return 'gone';
     reading = null;
     if (blob.size > max) return 'too_large';

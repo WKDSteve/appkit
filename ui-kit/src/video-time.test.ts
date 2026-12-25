@@ -66,6 +66,15 @@ describe('a link as a place in a recording', () => {
     expect(recordingPlace('a.webm#t=soon')).toBeNull();
     expect(recordingPlace('a.webm#t=-3')).toBeNull();
   });
+  it('is none, and throws nothing, for a fragment that is not encoded as an address is', () => {
+    for (const href of ['a.webm#t=%', 'a.webm#t=%E0%A4%A', 'a.webm#t=5%3', 'a.webm#x=%&t=%zz']) {
+      expect(() => recordingPlace(href), href).not.toThrow();
+      expect(recordingPlace(href), href).toBeNull();
+    }
+    // a broken part that is not the time does not take the time away
+    expect(recordingPlace('a.webm#x=%&t=7')).toEqual({ file: 'a.webm', start: 7 });
+    expect(recordingPlace('a.webm#t=5%3A12')).toEqual({ file: 'a.webm', start: 312 });
+  });
   it('is written as a Markdown link with whole seconds', () => {
     expect(stampLink('assets/videos/meeting.webm', 312.7)).toBe('[05:12](assets/videos/meeting.webm#t=312)');
     expect(stampLink('a.webm', 3723)).toBe('[1:02:03](a.webm#t=3723)');
@@ -142,6 +151,16 @@ describe('the chapters of a WebVTT file', () => {
         { line: 12, what: 'no_title' },
         { line: 14, what: 'bad_time' },
         { line: 6, what: 'overlap' },
+      ],
+    });
+  });
+  it('take one chapter per start: a second one that begins at the same second is named and left out', () => {
+    const vtt = 'WEBVTT\n\n00:10.000 --> 00:10.000\nA\n\n00:10.000 --> 00:10.000\nB\n\n00:10.000 --> 00:20.000\nC\n';
+    expect(readChapters(vtt)).toEqual({
+      chapters: [{ start: 10, end: 10, title: 'A' }],
+      problems: [
+        { line: 6, what: 'same_start' },
+        { line: 9, what: 'same_start' },
       ],
     });
   });

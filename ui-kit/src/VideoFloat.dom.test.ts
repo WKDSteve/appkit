@@ -177,6 +177,32 @@ describe('the player over the page', () => {
     expect(items.map((b) => b.getAttribute('aria-current'))).toEqual([null, null, 'true']);
   });
 
+  it('draws chapters an app hands in with the same start (a list it did not read itself)', async () => {
+    const same = [
+      { start: 10, end: 10, title: 'A' },
+      { start: 10, end: 10, title: 'B' },
+      { start: 10, end: 20, title: 'C' },
+    ];
+    await show({ chapters: same });
+    await loaded();
+    expect([...document.querySelectorAll('[data-video-chapters] .name')].map((n) => n.textContent)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('leads to a place again when it is asked a second time, though the second is the same', async () => {
+    await show({ start: 312 });
+    await loaded();
+    expect(video().currentTime).toBe(312);
+    // the person listened on
+    video().currentTime = 400;
+    video().pause();
+    const before = plays;
+    (app as unknown as { leadTo: (seconds: number) => void }).leadTo(312);
+    flushSync();
+    expect(video().currentTime).toBe(312);
+    expect(plays).toBe(before + 1);
+    expect(document.querySelector('[data-video-time]')!.textContent).toBe('05:12');
+  });
+
   it('goes to the chapter before and after with Page Up and Page Down', async () => {
     await show();
     await loaded();

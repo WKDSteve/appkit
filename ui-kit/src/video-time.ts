@@ -75,7 +75,15 @@ export function recordingPlace(href: string): RecordingPlace | null {
   for (const part of href.slice(hash + 1).split('&')) {
     if (!part.startsWith('t=')) continue;
     const from = part.slice(2).split(',')[0] ?? '';
-    const seconds = from === '' ? 0 : nptSeconds(decodeURIComponent(from));
+    let seconds: number | null = 0;
+    if (from !== '') {
+      // A link somebody typed need not be encoded as an address is: that is no place, and nothing to throw over.
+      try {
+        seconds = nptSeconds(decodeURIComponent(from));
+      } catch {
+        return null;
+      }
+    }
     if (seconds === null) return null;
     start = seconds;
   }
@@ -91,7 +99,7 @@ export function stampLink(file: string, seconds: number): string {
 /** The chapters of a WebVTT file, and what of it could not be taken (each with the line it stands on, from 1). */
 export interface ChaptersRead {
   chapters: Chapter[];
-  problems: { line: number; what: 'no_header' | 'bad_time' | 'no_title' | 'overlap' }[];
+  problems: { line: number; what: 'no_header' | 'bad_time' | 'no_title' | 'overlap' | 'same_start' }[];
 }
 
 /** A WebVTT time (`mm:ss.ttt` or `hh:mm:ss.ttt`) in seconds. */
@@ -143,6 +151,11 @@ export function readChapters(vtt: string): ChaptersRead {
   const chapters: Chapter[] = [];
   for (const { line, ...chapter } of found) {
     const before = chapters.at(-1);
+    // One chapter per start: chapters without a length would otherwise pass the check below side by side.
+    if (before && chapter.start === before.start) {
+      problems.push({ line, what: 'same_start' });
+      continue;
+    }
     if (before && chapter.start < before.end) {
       problems.push({ line, what: 'overlap' });
       continue;

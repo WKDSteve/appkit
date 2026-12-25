@@ -100,6 +100,17 @@
     now = media.currentTime;
   }
 
+  /**
+   * Leads to a second and plays from there, whatever was led to before: for a place that is asked a second time while
+   * the player is open (the `start` it names is the same, so the effect below has nothing to do).
+   */
+  export function leadTo(seconds: number): void {
+    if (!media || src === null) return;
+    led = { src, start: seconds };
+    lead(seconds);
+    void media.play()?.catch(() => undefined);
+  }
+
   // The start: once the recording knows its length, and again when the app names another second.
   $effect(() => {
     const at = start;
@@ -247,7 +258,7 @@
       </div>
       {#if chapters.length > 0}
         <ol class="chapters" aria-label={labels.chapters} data-video-chapters>
-          {#each chapters as chapter, i (chapter.start)}
+          {#each chapters as chapter, i (i)}
             <li>
               <button type="button" class:running={i === running} aria-current={i === running ? 'true' : undefined} onclick={() => lead(chapter.start)}>
                 <span class="at">{stampText(chapter.start)}</span>
