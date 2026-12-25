@@ -289,8 +289,9 @@ a file.
   word (`Problem`) and goes no further.
 - **An address is taken apart and built again.** Only `https://github.com/<account>/<repo>` and `<account>/<repo>` pass,
   each part from a short set of characters: no other host, no port, no name or password, no option, no `ext::`.
-  `git` may speak `https` only (`GIT_ALLOW_PROTOCOL`), and no shell of the hub is involved. `git` runs the credential
-  helper as a command line; it holds nothing but the path of `gh` and fixed words.
+  `git` may speak `https` only (`GIT_ALLOW_PROTOCOL`), so a person whose settings turn `https` addresses into `ssh`
+  (`url.<base>.insteadOf`) is told only that the clone did not work. No shell of the hub is involved. `git` runs the
+  credential helper as a command line; it holds nothing but the path of `gh` and fixed words.
 - **A clone overwrites nothing.** It goes into the folder a person chose in the dialog of the system, into a new folder
   beside what is there, and gets its name at the end; with something of that name it is refused. What fails, is refused
   by the app or is given up is removed, and only that. A hub that is ended by force in the middle can leave a folder
