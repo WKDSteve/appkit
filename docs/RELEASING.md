@@ -22,6 +22,21 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    backward compatible where you can: an addition (`signOut`, the `lang` option of `assemble`) is a minor, and a name that
    goes away stays as a forward to the new one until `rg` finds no app that uses it (the apps sit beside this checkout
    under `E:\repos\<app>`); an app drops its own copy only after it took the tag.
+   **A change of what `ui-kit` or `web-kit` does is tried in an app before the tag.** The tests here did not see
+   v0.113.0 and v0.113.1 (step 4), nor did the unit tests of the apps: only the browser tests of an app did. So before
+   the tag of a commit that changes the behaviour of a kit (not only its types or docs), the browser tests of at least
+   one hub app run against that commit, and a red one that the pinned tag does not have stops the tag. testing-desktop
+   is the small suite, tasks-desktop the wide one. In a throw-away worktree of the app, nothing of it committed:
+
+   ```sh
+   # <sha>: the full commit, pushed to appkit; <old>: the tag the app pins
+   sed -i 's|appkit", tag = "<old>"|appkit", rev = "<sha>"|' Cargo.toml
+   sed -i 's|appkit#<old>&path|appkit#<sha>\&path|' ui/package.json
+   pnpm --dir ui install --no-frozen-lockfile
+   pnpm --dir ui build && cargo build && pnpm --dir ui e2e
+   ```
+
+   The engine is the one of the app's `engine.lock`, as in its CI (testing-desktop: `TESTING_ENGINE_DIR`).
 3. **Tag and push.** `git tag -a vX.Y.Z -m "..."` on the green commit, `git push origin vX.Y.Z`.
 4. **A tag is never moved or deleted.** A mistake is fixed in the next version. Each app checks in its
    CI that the commit its `Cargo.lock` pins is the one its tag names now, so a moved tag is noticed.
@@ -55,7 +70,7 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    needed by the new tag), the lock stays as refreshed and the app is not done. After the checks a page app
    (`ui/`, `web/`) runs its unit tests (`pnpm test`, after `pnpm install --frozen-lockfile` in a folder without
    `node_modules`): red tests name the app as not done, `--no-tests` skips them. It refuses a tag that is not on
-   origin, and skips an app whose files to edit hold uncommitted work. It never lowers a pin: an app whose
+   origin or that step 4 lists as wrong (it reads the list there), and skips an app whose files to edit hold uncommitted work. It never lowers a pin: an app whose
    clone or upstream (after a fetch) already pins a newer tag is skipped, also in `--dry-run` ("would lower");
    `--allow-downgrade` lowers it on purpose. Then push each app (read `git log origin/main..HEAD` first) and
    watch its CI.

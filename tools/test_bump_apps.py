@@ -1221,6 +1221,50 @@ def drift_lock(windows_sys: str, tag: str = "v0.23.1", sha: str = OLD_SHA, secon
     return text
 
 
+class NeverTakeTest(unittest.TestCase):
+    """A tag docs/RELEASING.md lists as wrong is refused; the list there is the only one."""
+
+    LIST = (
+        "4. **A tag is never moved.**\n   It stays, and is listed here; an app never takes it:\n"
+        "   - `v0.1.0` and `v0.1.1`: held back too much. v0.1.0 left out\n"
+        "     the popup. Take `v0.1.2` or later.\n"
+        "   - `v0.3.0`: another one.\n"
+        "5. **Every app** takes `v0.9.0`:\n"
+    )
+
+    def test_the_tags_before_the_colon_are_the_wrong_ones(self) -> None:
+        found = bump.never_take(self.LIST)
+        self.assertEqual(sorted(found), ["v0.1.0", "v0.1.1", "v0.3.0"])
+        self.assertEqual(found["v0.1.1"], "held back too much. v0.1.0 left out the popup. Take `v0.1.2` or later.")
+
+    def test_a_list_that_cannot_be_read_is_an_error(self) -> None:
+        for text in ("no list", "an app never takes it:\n5. next\n", "an app never takes it:\n   - v0.1.0: bare\n"):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                bump.never_take(text)
+
+    def test_the_list_of_this_repository_is_read(self) -> None:
+        text = (bump.APPKIT / "docs" / "RELEASING.md").read_text(encoding="utf-8")
+        found = bump.never_take(text)
+        self.assertLessEqual({"v0.113.0", "v0.113.1"}, set(found))
+        self.assertNotIn("v0.113.2", found)
+
+    def test_a_wrong_tag_is_refused_before_any_app_is_touched(self) -> None:
+        for extra in ([], ["--dry-run"], ["--allow-downgrade"]):
+            err = io.StringIO()
+            with self.subTest(extra=extra), mock.patch.object(bump, "resolve_tag", return_value=NEW_SHA), \
+                    mock.patch.object(bump, "bump_app") as app, contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bump.main(["v0.113.1", "--apps", "pult", *extra]), 2)
+                app.assert_not_called()
+            self.assertIn("no app takes v0.113.1", err.getvalue())
+
+    def test_another_tag_goes_on(self) -> None:
+        with mock.patch.object(bump, "resolve_tag", return_value=NEW_SHA), \
+                mock.patch.object(bump, "bump_app", return_value=True) as app, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(bump.main(["v0.113.2", "--apps", "pult"]), 0)
+            app.assert_called_once()
+
+
 class LockDriftTest(unittest.TestCase):
     """A bump of the kit moves the kit only: an edge of another crate that the lock refresh moved (takt, v0.99.0:
     windows-sys 0.61.2 -> 0.52.0 under tempfile and others) is named, and stops the bump unless it is allowed."""
@@ -1427,6 +1471,8 @@ class OutputEncodingTest(unittest.TestCase):
         (kit / "tools").mkdir(parents=True)
         script = kit / "tools" / "bump-apps.py"
         shutil.copyfile(Path(__file__).with_name("bump-apps.py"), script)
+        (kit / "docs").mkdir()
+        shutil.copyfile(bump.APPKIT / "docs" / "RELEASING.md", kit / "docs" / "RELEASING.md")
         self.commit_all(kit)
         self.git(kit, "tag", "--no-sign", "v0.23.2")
         self.git(self.tmp, "clone", "-q", "--bare", str(kit), str(self.tmp / "origin.git"))
