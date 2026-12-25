@@ -47,8 +47,9 @@ hub-desktop) and its `uninstall`; the Inno setup of ai-desktop. The tests of a h
 ## The command in the terminal: the starters in `<family>/bin`
 
 Every install makes the app a command named after the app, in any new terminal: `tasks-desktop status`,
-`hub-desktop`, not the whole path of `tasks-hub.exe`. `appkit_hub::cli_entry` does it for the hub apps
-(`install` and `uninstall`); an installer of its own (NSIS, Inno) writes the same files.
+`hub-desktop`, not the whole path of `tasks-hub.exe`. `appkit_core::cli_entry` does it: the hub apps call it through
+`install` and `uninstall` of `appkit-hub`, an app without a hub calls it itself; an installer of its own (NSIS, Inno)
+writes the same files.
 
 | System | Folder | Files per app | On `PATH` |
 |---|---|---|---|

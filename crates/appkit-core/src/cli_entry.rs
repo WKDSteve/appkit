@@ -18,10 +18,9 @@
 
 use std::path::{Path, PathBuf};
 
-use appkit_core::family;
-use appkit_core::fs::{is_temp, replace_with, Rights};
-
 use crate::env::Env;
+use crate::family;
+use crate::fs::{is_temp, replace_with, Rights};
 
 /// The line every starter carries; a file without it is not one of ours.
 pub const MARK: &str = "appkit starter";
@@ -219,7 +218,7 @@ fn is_starter(path: &Path) -> bool {
 /// The ending of the file an older version wrote a starter to before it moved it over the old one.
 const OLD_PART: &str = ".appkit-new";
 
-/// Remove what a write that was cut off left in `dir` (files of [`appkit_core::fs::replace`], and those ending in
+/// Remove what a write that was cut off left in `dir` (files of [`crate::fs::replace`], and those ending in
 /// [`OLD_PART`]), so that they do not keep the folder from being empty.
 fn sweep_parts(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {

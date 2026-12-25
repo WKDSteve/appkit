@@ -13,8 +13,10 @@ pub mod authn;
 pub mod check_start;
 pub mod child;
 pub mod classes;
+pub mod cli_entry;
 pub mod code_ref;
 pub mod console;
+pub mod env;
 pub mod family;
 pub mod fs;
 #[cfg(windows)]
@@ -24,3 +26,5 @@ pub mod job;
 pub mod launch;
 pub mod proc;
 pub mod registry;
+#[cfg(windows)]
+pub mod winreg;

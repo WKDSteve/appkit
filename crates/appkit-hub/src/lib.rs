@@ -50,7 +50,9 @@ pub mod background;
 mod blocking;
 pub mod browser;
 pub mod cli;
-pub mod cli_entry;
+// Moved to appkit-core so that an app without a hub (docmap-desktop) writes the same starters; the paths of the hub
+// stay, for these three.
+pub use appkit_core::cli_entry;
 pub mod client;
 pub mod config;
 pub mod devices;
@@ -58,7 +60,7 @@ pub mod discovery;
 pub mod document;
 pub mod editor;
 pub mod engine;
-pub mod env;
+pub use appkit_core::env;
 pub mod family;
 #[cfg(windows)]
 mod folder_dialog;
@@ -90,7 +92,7 @@ pub mod strict_head;
 pub mod usage;
 pub mod vaults;
 #[cfg(windows)]
-pub mod winreg;
+pub use appkit_core::winreg;
 
 pub use self::devices::Level;
 pub use self::guard::{bearer, error_body, single, too_many, GuardRules};

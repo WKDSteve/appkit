@@ -223,7 +223,7 @@ made not inheritable first, a process group of its own, and never `CREATE_NO_WIN
 The environment of the child is the hub's own with `spawn` and `spawn_with` (which adds upper case
 names). `spawn_env` takes the whole of it from the caller (`Environment::Only`, or `Inherited` with names
 to set and to remove): a hub that runs for days builds it anew before each start from
-the variables of the user and the machine in the registry (`appkit_hub::winreg::values`), as Explorer does, so
+the variables of the user and the machine in the registry (`appkit_core::winreg::values`), as Explorer does, so
 that a `setx` since the hub started reaches the app, and a removed variable is gone for it.
 
 ## A hub is a window program
@@ -307,7 +307,7 @@ the person, so it is for the end of a command; the hub in the background writes 
 **Console programs the hub starts.** A window program has no console that a console program it
 starts could share, so such a child gets one of its own, with a window. Every child goes through
 `appkit_core::child`, which starts it with `CREATE_NO_WINDOW`. The kit starts no system tool any
-more: the registry (`appkit-hub/src/winreg.rs`) and the rights of the control secret
+more: the registry (`appkit-core/src/winreg.rs`) and the rights of the control secret
 (`appkit-core/src/acl.rs`) go through the API of the system. Programs of somebody else (`launch`) and Neovim in its console are visible on purpose.
 
 The link keeps its `SW_SHOWMINNOACTIVE` (7) for apps that are still console programs; a window
