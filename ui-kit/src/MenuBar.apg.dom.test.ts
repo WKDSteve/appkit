@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // APG menubar pattern (WCAG 2.1.1, 2.4.3, 4.1.2) for the menu bar: the key sequence of the pattern.
 import { flushSync, mount, tick, unmount } from 'svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MenuBar from './MenuBar.svelte';
 import type { Menu } from './menu';
 
@@ -167,6 +167,22 @@ describe('APG menubar pattern', () => {
     await settle();
     key('p');
     expect(here()).toBe('Paste');
+  });
+
+  it('stays open when the window loses the focus, and closes when the focus leaves it in the page', async () => {
+    trigger('file').focus();
+    trigger('file').click();
+    await settle();
+    const out = (): boolean => trigger('file').dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    const has = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    out();
+    flushSync();
+    expect(popup('file')).not.toBeNull();
+    has.mockReturnValue(true);
+    out();
+    flushSync();
+    expect(popup('file')).toBeNull();
+    has.mockRestore();
   });
 
   it('Tab closes the open menu and is not taken', async () => {

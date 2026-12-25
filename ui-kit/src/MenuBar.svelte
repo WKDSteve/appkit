@@ -741,6 +741,10 @@
   bind:this={root}
   onfocusout={(e) => {
     const to = e.relatedTarget;
+    // The window lost the focus (another window, Alt+Tab): the menu stays where the person left it. An action of
+    // assistive technology (UI Automation's Invoke) takes the focus from a WebView2 window for a few milliseconds
+    // before its click: a menu that closed on that took the item away from under it.
+    if (to === null && !document.hasFocus()) return;
     // An entry that is taken out or moved while the list is drawn again is no way out of the menu.
     if (held === null && openId !== null && root && !(to instanceof Node && root.contains(to))) close(false);
   }}
