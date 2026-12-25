@@ -248,22 +248,28 @@ jobs:
           done
           jq -e '.browser | type == "array"' <<<"$PARTS"
       # The lean checkout, then a folder it does not take (a repository of no known origin): actions/checkout does it.
-      - uses: ./ci-kit/checkout
+      - id: app
+        uses: ./ci-kit/checkout
         with:
           path: .lean/app
-      - uses: ./ci-kit/checkout
+      - id: lib
+        uses: ./ci-kit/checkout
         with:
           repository: WKDSteve/lib.nvim
           ref: ci-verified
           path: .lean/lib
-      - run: |
+      - env:
+          LEAN: ${{ steps.app.outputs.lean }} ${{ steps.lib.outputs.lean }}
+        run: |
+          test "$LEAN" = "true true"
           test "$(git -C .lean/app rev-parse HEAD)" = "$GITHUB_SHA"
           test -d .lean/lib/lua
           mkdir -p .lean/other && git init -q .lean/other
-      - uses: ./ci-kit/checkout
+      - id: other
+        uses: ./ci-kit/checkout
         with:
           path: .lean/other
-      - run: test "$(git -C .lean/other rev-parse HEAD)" = "$GITHUB_SHA"
+      - run: test "$(git -C .lean/other rev-parse HEAD) ${{ steps.other.outputs.lean }}" = "$GITHUB_SHA false"
 
   # The same actions on the self-hosted Windows runner (pwsh, Python as the runner has them), and the Neovim install
   # against a real lock (ci-kit/testdata/nvim.lock): the download, the checksum, the PATH of the later steps.
@@ -288,10 +294,11 @@ jobs:
         with:
           lock: ci-kit/testdata/nvim.lock
       - run: nvim --version | head -n1
-      - uses: ./ci-kit/checkout
+      - id: app
+        uses: ./ci-kit/checkout
         with:
           path: .lean/app
-      - run: test "$(git -C .lean/app rev-parse HEAD)" = "$GITHUB_SHA"
+      - run: test "$(git -C .lean/app rev-parse HEAD) ${{ steps.app.outputs.lean }}" = "$GITHUB_SHA true"
 
   # The release kit (release-kit): stamping, install.sh with Git Bash, install.ps1 with pwsh and
   # Windows PowerShell 5.1 against fake builds, publish.sh against a fake gh.
