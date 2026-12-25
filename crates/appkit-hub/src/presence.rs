@@ -314,17 +314,18 @@ mod tests {
         let revoked = std::sync::mpsc::channel::<()>();
         let revoker = presence.clone();
         let (done, finished) = revoked;
+        let mut thread = None;
         phone.arrive_as_device_then("d1", || {
             // The revoke on another thread: it ends at once where the device is free to read, and
             // waits for the count where the device stays locked until then.
-            std::thread::spawn(move || {
+            thread = Some(std::thread::spawn(move || {
                 revoker.device_revoked("d1");
                 let _ = done.send(());
-            });
+            }));
             let _ = finished.recv_timeout(Duration::from_millis(300));
         });
-        // The revoke has run by now, either way.
-        std::thread::sleep(Duration::from_millis(300));
+        // Its real end, not a pause: on a full machine the thread may start seconds later.
+        thread.expect("the hook ran").join().expect("the revoke");
         assert!(
             presence.alone_for().is_some(),
             "the revoked device's connection still counts"

@@ -459,9 +459,20 @@ pub fn save_file<A: AppSettings>(dir: &Path, cfg: &FileConfig<A>) -> Result<(), 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use appkit_scratch::Scratch;
+
+    /// Writes again while the lock was not free within [`LOCK_WAIT`] (a full machine): that says nothing was written.
+    /// Any other error fails the test.
+    pub(crate) fn until_free(mut write: impl FnMut() -> Result<(), String>) {
+        while let Err(e) = write() {
+            assert!(
+                e.ends_with("are being written by another program; try again"),
+                "{e}"
+            );
+        }
+    }
 
     const IDENTITY: AppIdentity = AppIdentity {
         app: "kit-test",
@@ -771,11 +782,12 @@ mod tests {
                 let dir = dir.clone();
                 std::thread::spawn(move || {
                     for n in 0..12 {
-                        update_file::<Mine>(&dir, |cfg| {
-                            cfg.app.names.push(format!("w{t}-{n}"));
-                            Ok(())
-                        })
-                        .expect("an update");
+                        until_free(|| {
+                            update_file::<Mine>(&dir, |cfg| {
+                                cfg.app.names.push(format!("w{t}-{n}"));
+                                Ok(())
+                            })
+                        });
                     }
                 })
             })

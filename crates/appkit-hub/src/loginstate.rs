@@ -645,7 +645,9 @@ mod tests {
                 let dir = dir.clone();
                 std::thread::spawn(move || {
                     for n in 0..12 {
-                        edit_list(&dir, |list| list.push(format!("a{t}-{n}"))).expect("an edit");
+                        crate::config::tests::until_free(|| {
+                            edit_list(&dir, |list| list.push(format!("a{t}-{n}")))
+                        });
                     }
                 })
             })
