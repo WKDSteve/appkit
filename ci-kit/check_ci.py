@@ -44,6 +44,13 @@ TAR_GREP = re.compile(r"\btar\s+-?[a-zA-Z]*t[a-zA-Z]*\b[^\n|]*\|\s*grep\s+-[a-zA
 JS_ACTION_LIMIT = 3
 
 
+def unpinned(ref: str) -> bool:
+    """Whether the guard refuses this `uses:`."""
+    if ref.startswith("./") or ref.startswith("${{"):
+        return False
+    return not re.search(r"@[0-9a-f]{40}$", ref)
+
+
 def jobs_of(text: str) -> dict[str, str]:
     """Job key -> its lines, for the jobs under the top-level `jobs:`."""
     top = re.search(r"^jobs:\s*\n(.*)\Z", text, re.M | re.S)
@@ -81,9 +88,7 @@ def check(workflow: str, plan: ci_plan.Plan) -> tuple[list[str], list[str]]:
         return ["the workflow has no jobs"], warnings
 
     for ref in USES.findall(workflow):
-        if ref.startswith("./") or ref.startswith("${{"):
-            continue
-        if not re.search(r"@[0-9a-f]{40}$", ref):
+        if unpinned(ref):
             errors.append(f"`uses: {ref}` is not pinned to a commit (40 hex digits)")
     kit_commits = set(KIT_USE.findall(workflow))
     if len(kit_commits) > 1:
