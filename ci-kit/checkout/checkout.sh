@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # One commit of a repository into a folder of the workspace, with few git calls (action.yml beside this says why).
 #
-# Two ways to end early, both exit 1 with a line on stderr: a doubt, and the action runs actions/checkout; a folder it
-# is not safe to write in, and the action ends red, because actions/checkout would empty that folder.
+# Two ways to end early, both exit 1 with a line on stderr. A folder it is not safe to write in: the action ends red,
+# because actions/checkout would empty that folder. A doubt: the action runs actions/checkout. It does so only after this
+# script said path_ok, so whatever ends the script before that (also an error nobody thought of) is red as well.
 set -euo pipefail
 
 output() { if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1" >>"$GITHUB_OUTPUT"; fi; }
@@ -14,11 +15,28 @@ doubt() {
 
 unsafe() {
     echo "lean checkout: $1; nothing is checked out" >&2
-    output unsafe=true
     exit 1
 }
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# The folder comes first, before any doubt and before the first call of git.
+path="${CHECKOUT_PATH:-}"
+cd "${GITHUB_WORKSPACE:?}"
+if [ -n "$path" ]; then
+    [[ "$path" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ ]] || unsafe "the path '$path' is none this takes"
+    # Windows drops a dot at the end of a name: `.git.` is `.git`, `..` leaves the workspace.
+    case "/$(lower "$path")/" in *./* | */.git/*) unsafe "the path '$path' leaves the workspace or is git's own" ;; esac
+    IFS=/ read -ra parts <<<"$path"
+    for part in "${parts[@]}"; do
+        # A link or a junction on the way: the work below would be done somewhere else.
+        if [ -L "$part" ]; then unsafe "'$path' leads out of the workspace"; fi
+        mkdir -p "$part"
+        cd "$part"
+    done
+fi
+if [ -L .git ]; then unsafe ".git is a link"; fi
+output path_ok=true
 
 # What the job may have said to git of a repository of its own (GIT_DIR, GIT_INDEX_FILE, ...).
 while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars | tr -d '\r')
@@ -29,7 +47,6 @@ git() { command git -c core.hooksPath=/dev/null -c gc.auto=0 -c advice.detachedH
 
 repository="${CHECKOUT_REPOSITORY:?}"
 ref="${CHECKOUT_REF:-}"
-path="${CHECKOUT_PATH:-}"
 token="${CHECKOUT_TOKEN:-}"
 unset CHECKOUT_TOKEN
 [[ "$repository" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$ && "$repository" != */. && "$repository" != */.. ]] ||
@@ -48,24 +65,9 @@ while IFS= read -r folder; do
     keep+=(-e "/$folder")
 done <<<"${CHECKOUT_KEEP:-}"
 
-cd "${GITHUB_WORKSPACE:?}"
-if [ -n "$path" ]; then
-    [[ "$path" =~ ^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$ ]] || unsafe "the path '$path' is none this takes"
-    # Windows drops a dot at the end of a name: `.git.` is `.git`, `..` leaves the workspace.
-    case "/$(lower "$path")/" in *./* | */.git/*) unsafe "the path '$path' leaves the workspace or is git's own" ;; esac
-    IFS=/ read -ra parts <<<"$path"
-    for part in "${parts[@]}"; do
-        # A link or a junction on the way: the work below would be done somewhere else.
-        if [ -L "$part" ]; then unsafe "'$path' leads out of the workspace"; fi
-        mkdir -p "$part"
-        cd "$part"
-    done
-fi
-
 url="${GITHUB_SERVER_URL:?}/$repository"
 # This folder and no other: without these a folder that holds no repository would have git take the one above it.
 export GIT_DIR=.git GIT_WORK_TREE=.
-if [ -L .git ]; then unsafe ".git is a link"; fi
 if [ -e .git ]; then
     if [ ! -d .git ] || [ -e .git/commondir ]; then doubt ".git is no repository of its own"; fi
     held="$(git config --local --get-all remote.origin.url | tr -d '\r')" || doubt "the folder holds no known repository"

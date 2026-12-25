@@ -66,8 +66,8 @@ class LeanCheckout(unittest.TestCase):
     def run_script(self, **inputs: str) -> subprocess.CompletedProcess[str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "CHECKOUT_"))}
         env.update(GITHUB_SERVER_URL=(self.tmp / "server").as_uri(), GITHUB_REPOSITORY="me/app", GITHUB_SHA=self.first,
-                   GITHUB_WORKSPACE=str(self.work), GITHUB_OUTPUT=str(self.tmp / "output"), CHECKOUT_REPOSITORY="me/app",
-                   **self.job)
+                   GITHUB_WORKSPACE=str(self.work), GITHUB_OUTPUT=str(self.tmp / "output"), CHECKOUT_REPOSITORY="me/app")
+        env.update(self.job)
         (self.tmp / "output").write_text("", encoding="utf-8")
         env.update({f"CHECKOUT_{k.upper()}": v for k, v in inputs.items()})
         return subprocess.run([BASH, str(SCRIPT)], capture_output=True, text=True, encoding="utf-8", env=env)
@@ -75,7 +75,7 @@ class LeanCheckout(unittest.TestCase):
     def ok(self, **inputs: str) -> str:
         done = self.run_script(**inputs)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(self.output(), "lean=true\n")
+        self.assertEqual(self.output(), "path_ok=true\nlean=true\n")
         return done.stdout
 
     def refused(self, why: str, **inputs: str) -> None:
@@ -136,8 +136,26 @@ class LeanCheckout(unittest.TestCase):
         self.link(self.work / "link", outside)
         for path in ("link", "link/a/b"):
             self.refused("leads out of the workspace", path=path)
-            self.assertIn("unsafe=true", self.output(), "actions/checkout must not follow")
+            self.assertNotIn("path_ok", self.output(), "actions/checkout must not follow")
         self.assertEqual([p.name for p in outside.iterdir()], ["mine.txt"])
+
+    def test_the_folder_is_checked_before_every_doubt(self) -> None:
+        """Else the doubt has actions/checkout run, and that one empties the folder behind the link."""
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        self.link(self.work / "link", outside)
+        for doubt in ({"ref": "feature@x"}, {"ref": "fix+1"}, {"keep": "/target"}, {"repository": "no-name"}):
+            with self.subTest(doubt=doubt):
+                self.refused("leads out of the workspace", path="link", **doubt)
+                self.assertNotIn("path_ok", self.output())
+                self.refused("the full checkout follows", path="inside", **doubt)
+                self.assertIn("path_ok=true", self.output(), "a folder of the workspace: actions/checkout may")
+
+    def test_a_script_that_breaks_off_says_nothing_of_the_folder(self) -> None:
+        self.job = {"GITHUB_WORKSPACE": str(self.tmp / "no-such-folder")}
+        done = self.run_script()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(self.output(), "")
 
     def link(self, at: Path, to: Path) -> None:
         """A link to a folder, on Windows a junction, which needs no rights; taken away before the temp folder is."""
@@ -255,10 +273,12 @@ class TheAction(unittest.TestCase):
         self.assertEqual(self.TEXT.count("continue-on-error: true"), 2)
         guard, last = self.TEXT.rsplit("\n    - ", 2)[1:]
         self.assertTrue(guard.startswith(
-            "if: steps.unix.outputs.unsafe == 'true' || steps.windows.outputs.unsafe == 'true'\n"), guard)
+            "if: steps.unix.outputs.path_ok != 'true' && steps.windows.outputs.path_ok != 'true'\n"), guard)
         self.assertIn("run: exit 1", guard)
         self.assertTrue(last.startswith(
-            "if: steps.unix.outcome != 'success' && steps.windows.outcome != 'success'\n"), last)
+            "if: >-\n"
+            "        (steps.unix.outputs.path_ok == 'true' || steps.windows.outputs.path_ok == 'true')\n"
+            "        && steps.unix.outputs.lean != 'true' && steps.windows.outputs.lean != 'true'\n"), last)
         self.assertRegex(last, r"uses: actions/checkout@[0-9a-f]{40} # v")
         for name in ("repository", "ref", "path", "token"):
             self.assertIn(f"        {name}: ${{{{ inputs.{name} }}}}\n", last)

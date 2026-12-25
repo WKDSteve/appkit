@@ -9,7 +9,7 @@
 #
 # In every doubt the full actions/checkout runs instead: when a git call fails, the commit is not there, the folder holds
 # another repository. Only where the path leads out of the workspace (a link, a junction) nothing runs and the step is
-# red: actions/checkout would empty the folder behind it. A job that needs history or tags (`git describe`) or pushes takes actions/checkout itself.
+# red: actions/checkout would empty the folder behind it. It runs only after the script said that the path is checked. A job that needs history or tags (`git describe`) or pushes takes actions/checkout itself.
 
 name: ci-kit checkout
 description: Check out one commit with few git calls; actions/checkout when that does not work.
@@ -69,10 +69,13 @@ runs:
         CHECKOUT_TOKEN: ${{ inputs.token }}
         CHECKOUT_SCRIPT: ${{ github.action_path }}/checkout.sh
       run: '"$BASH" "$CHECKOUT_SCRIPT"'
-    - if: steps.unix.outputs.unsafe == 'true' || steps.windows.outputs.unsafe == 'true'
+    # Not said: the folder is not safe, or the script did not get as far as to know.
+    - if: steps.unix.outputs.path_ok != 'true' && steps.windows.outputs.path_ok != 'true'
       shell: pwsh
       run: exit 1
-    - if: steps.unix.outcome != 'success' && steps.windows.outcome != 'success'
+    - if: >-
+        (steps.unix.outputs.path_ok == 'true' || steps.windows.outputs.path_ok == 'true')
+        && steps.unix.outputs.lean != 'true' && steps.windows.outputs.lean != 'true'
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 (node24)
       with:
         repository: ${{ inputs.repository }}
