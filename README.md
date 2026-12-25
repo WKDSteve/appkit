@@ -173,7 +173,9 @@ is installed (`has_viewer`); the answer says which viewer it was and whether it 
 awake, how many places are free and what runs on them. The app says how the engine is found (`FindEngine` gives the program
 with its whole environment, or none) and puts `Pool::respond(query, caller)` behind a route of its own at `Level::Read`; the
 kit starts `testing machines --json`, passes on the fields of `testing-machines/1` and nothing else, and starts nothing on a
-machine. A number the engine does not say is missing, never guessed. A good answer is kept for 15 seconds, that there is no
+machine. That environment carries what the engine finds its files by, as the shell of the person has it: `HOME` or
+`USERPROFILE`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` (the queue of this computer: without it the engine reads another one and
+calls a busy computer free) and the `TESTING_*` variables. A number the engine does not say is missing, never guessed. A good answer is kept for 15 seconds, that there is no
 engine or one too old for 10 minutes; `?refresh=1` asks at once. Each app that is open asks for itself, so two of them
 differ by those 15 seconds at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
 
