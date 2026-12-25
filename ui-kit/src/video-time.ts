@@ -90,17 +90,22 @@ export function recordingPlace(href: string): RecordingPlace | null {
   return { file, start };
 }
 
+// A name with one of these is no path the reader of the kit takes (`markdown-links.ts` refuses the same in a decoded
+// path): a link to it could be written but not opened again.
+const UNWRITABLE = /[\\:?#%\u0000-\u001f\u007f]/;
+// What would end the address of a Markdown link or be read as something else in it: white space and the brackets.
+// Everything else stays as it is typed, so that a person reads the name in the text (an umlaut is no `%C3%9C`).
+const BREAKS = /[\s()<>]/g;
+
 /**
  * The Markdown of a place: `[05:12](<file>#t=312)`. Whole seconds. `file` is the path as it is (the decoded one a
- * reader hands out); it is written encoded, so that a blank or a bracket in a name does not end the address and a `#`
- * does not begin the fragment.
+ * reader hands out). Null for a name the reader would not take back (`#`, `%`, `?`, `:`, a backslash, a control
+ * character): the app then offers no place for that recording and says why.
  */
-export function stampLink(file: string, seconds: number): string {
+export function stampLink(file: string, seconds: number): string | null {
+  if (UNWRITABLE.test(file)) return null;
   const s = Number.isFinite(seconds) ? Math.max(0, Math.floor(seconds)) : 0;
-  const path = file
-    .split('/')
-    .map((part) => encodeURIComponent(part).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29')))
-    .join('/');
+  const path = file.replace(BREAKS, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
   return `[${stampText(s)}](${path}#t=${s})`;
 }
 

@@ -65,7 +65,7 @@ const props = live({
     holder.close();
   },
   oninsertstamp: (seconds: number) => {
-    if (said) said.textContent = stampLink('assets/videos/weekly.webm', seconds);
+    if (said) said.textContent = stampLink('assets/videos/weekly.webm', seconds) ?? '';
   },
   onchapterhere: (seconds: number) => {
     if (said) said.textContent = `chapter at ${seconds}`;

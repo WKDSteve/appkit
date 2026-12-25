@@ -97,7 +97,7 @@ describe('a link to a recording in a text', () => {
 
   it('reads back what stampLink writes, also for a name with blanks, brackets and signs of an address', () => {
     for (const file of ['assets/videos/weekly.webm', 'assets/my talk (1).webm', 'assets/a [b] & c.mp4', 'assets/\u00dcbung <x>.webm']) {
-      const link = stampLink(file, 312);
+      const link = stampLink(file, 312) ?? '';
       expect(inlines(`Before ${link} after`), link).toEqual([
         { t: 'text', text: 'Before ' },
         { t: 'recording', file, start: 312, children: [{ t: 'text', text: '05:12' }] },
@@ -105,9 +105,36 @@ describe('a link to a recording in a text', () => {
       ]);
     }
     expect(stampLink('assets/videos/weekly.webm', 312)).toBe('[05:12](assets/videos/weekly.webm#t=312)');
-    // a sign that would end the address or begin the fragment is written encoded
+  });
+
+  it('is written so that a person can read it: only what would break the address is encoded', () => {
     expect(stampLink('assets/my talk (1).webm', 5)).toBe('[00:05](assets/my%20talk%20%281%29.webm#t=5)');
-    expect(stampLink('assets/a#1 50%.webm', 5)).toBe('[00:05](assets/a%231%2050%25.webm#t=5)');
+    expect(stampLink('assets/a<b>.webm', 5)).toBe('[00:05](assets/a%3Cb%3E.webm#t=5)');
+    const plain = 'assets/\u00dcbung-[1]&\u65e5\u672c.webm';
+    expect(stampLink(plain, 5)).toBe(`[00:05](${plain}#t=5)`);
+    expect(inlines(stampLink(plain, 5) ?? '')[0]).toEqual({ t: 'recording', file: plain, start: 5, children: [{ t: 'text', text: '00:05' }] });
+  });
+
+  it('writes no link the reader would refuse: none for a name it does not take', () => {
+    const names = [
+      'assets/a#1.webm',
+      'assets/50%.webm',
+      'assets/a?b.webm',
+      'assets/a:b.webm',
+      'assets/a\\b.webm',
+      'assets/a\u0001b.webm',
+      'assets/a\u007fb.webm',
+      'assets/fine name (2).webm',
+      'assets/\u00dcbung.webm',
+    ];
+    for (const file of names) {
+      const link = stampLink(file, 7);
+      const encoded = file.replace(/[%]/g, '%25').replace(/#/g, '%23').replace(/[?]/g, '%3F').replace(/ /g, '%20').replace(/[(]/g, '%28').replace(/[)]/g, '%29');
+      const taken = safeRecordingPlace(`${encoded}#t=7`) !== null;
+      expect(link !== null, file).toBe(taken);
+      if (link !== null) expect(inlines(link)[0], file).toEqual({ t: 'recording', file, start: 7, children: [{ t: 'text', text: '00:07' }] });
+    }
+    expect(names.filter((file) => stampLink(file, 7) === null)).toHaveLength(7);
   });
 
   it('goes to the clipboard as its words: a path of the folder means nothing elsewhere', () => {

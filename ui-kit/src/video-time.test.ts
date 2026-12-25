@@ -78,7 +78,7 @@ describe('a link as a place in a recording', () => {
   it('is written as a Markdown link with whole seconds', () => {
     expect(stampLink('assets/videos/meeting.webm', 312.7)).toBe('[05:12](assets/videos/meeting.webm#t=312)');
     expect(stampLink('a.webm', 3723)).toBe('[1:02:03](a.webm#t=3723)');
-    const link = stampLink('a.webm', 75);
+    const link = stampLink('a.webm', 75) ?? '';
     expect(recordingPlace(/\((.*)\)/.exec(link)?.[1] ?? '')).toEqual({ file: 'a.webm', start: 75 });
   });
 });
