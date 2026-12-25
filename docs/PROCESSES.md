@@ -211,6 +211,14 @@ A program of the system is not started where the system has a call for the same 
   person, started the way (b) starts one, with `-page <n>` and the file as arguments of their own. It is looked for only
   where it installs itself (`Program Files`, `%LOCALAPPDATA%`), never on `PATH` or in the working folder, and never
   installed. When it is gone, the viewer of the system opens the file and the answer says so (`Opened`).
+- **A recording in takt** (`takt::open`, Windows only): the player of the family, at a position. Not the system and not
+  a child of the app: a program of the person, started the way (b) starts one, with its own folder as the working
+  folder, and not waited for. `takt-player.exe --reuse-window --start=<seconds> -- <file>`, each an argument of its own,
+  no shell. takt is looked for only in `%LOCALAPPDATA%\takt\bin` (never on `PATH` or in the working folder), counts
+  only with `libmpv-2.dll` beside it, and is never installed. The file has a video ending, lies on a drive of this
+  machine (a share is refused before the disk is asked) and, once `..` and links are resolved, below one of the folders
+  the app gives; the position is at most 99:59:59.999. Anything else starts nothing, and the reason names no path. An
+  app that offers it lists takt among the programs it starts.
 
 ## A program of somebody else (`appkit_core::launch`)
 

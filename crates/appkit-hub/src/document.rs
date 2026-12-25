@@ -49,7 +49,7 @@ const SUMATRA_FILE: &str = "SumatraPDF/SumatraPDF.exe";
 
 /// Whether `path` begins on a drive of this machine (or at `/`): asked before the disk is, because only looking at
 /// `\\server\share` already signs this machine in there.
-fn on_this_machine(path: &Path) -> bool {
+pub(crate) fn on_this_machine(path: &Path) -> bool {
     path.is_absolute()
         && match path.components().next() {
             Some(Component::Prefix(prefix)) => {
@@ -71,6 +71,17 @@ fn is_pdf(path: &Path) -> bool {
 ///
 /// A short reason, no path.
 pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> {
+    checked_as(file, roots, is_pdf, "only a PDF is opened")
+}
+
+/// [`checked`] for another kind of file (`crate::takt`): `is_kind` asks the name, `other_kind` is the reason for one
+/// that is not of it. One copy of the checks, so that they cannot drift apart.
+pub(crate) fn checked_as(
+    file: &Path,
+    roots: &[PathBuf],
+    is_kind: fn(&Path) -> bool,
+    other_kind: &'static str,
+) -> Result<PathBuf, &'static str> {
     if roots.is_empty() {
         return Err("no folder is entered that files may be opened from");
     }
@@ -82,8 +93,8 @@ pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> 
         return Err("the file is not on this machine");
     }
     // The name as it was given, before the disk is asked: another kind of file is not even looked for.
-    if !is_pdf(file) {
-        return Err("only a PDF is opened");
+    if !is_kind(file) {
+        return Err(other_kind);
     }
     let real = file.canonicalize().map_err(|_| "the file is not there")?;
     if !on_this_machine(&real) {
@@ -98,8 +109,8 @@ pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> 
     if !below {
         return Err("the file lies outside the folders that were entered");
     }
-    if !real.is_file() || !is_pdf(&real) {
-        return Err("only a PDF is opened");
+    if !real.is_file() || !is_kind(&real) {
+        return Err(other_kind);
     }
     // `book.exe:x.pdf` names a stream of another file.
     if cfg!(windows)
@@ -107,7 +118,7 @@ pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> 
             |part| matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':')),
         )
     {
-        return Err("only a PDF is opened");
+        return Err(other_kind);
     }
     let plain = strip_verbatim(real);
     match plain.to_str() {
