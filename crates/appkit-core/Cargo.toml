@@ -17,6 +17,8 @@ serde = { version = "1", features = ["derive"] }
 appkit-check-start = { path = "../appkit-check-start" }
 # `cli_entry`, `env`, `fs`, `winreg` and the family folder: likewise.
 appkit-cli-entry = { path = "../appkit-cli-entry" }
+# The commitment and the comparison number of a pairing (`pair_compare`): the version the hub verifies with.
+sha2 = "0.11"
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["io-util", "process", "time", "macros", "rt", "sync"] }
 

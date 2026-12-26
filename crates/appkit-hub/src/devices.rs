@@ -204,7 +204,7 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// A name the person gave the device: trimmed, one line, printable, no hidden or reordering characters.
-fn clean_name(name: &str) -> Option<String> {
+pub(crate) fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
     let hidden = |c: char| {
         c.is_control()
@@ -323,6 +323,33 @@ impl DeviceStore {
             std::fs::create_dir_all(dir)?;
         }
         appkit_core::fs::replace(&self.path, text)?;
+        Ok(())
+    }
+
+    /// Would [`DeviceStore::pair`] take such a device now? Asked before a pairing request is approved.
+    ///
+    /// # Errors
+    ///
+    /// The [`PairError`] that pairing would give for a bad value, a known key or a full list.
+    pub fn admits(
+        &self,
+        name: &str,
+        key: &str,
+        confirm_key: Option<&str>,
+    ) -> Result<(), PairError> {
+        check_pairing(name, key, confirm_key)?;
+        let devices = lock(&self.devices);
+        let known = |k: &str| {
+            devices
+                .iter()
+                .any(|d| d.key == k || d.confirm_key.as_deref() == Some(k))
+        };
+        if known(key) || confirm_key.is_some_and(known) {
+            return Err(PairError::Known);
+        }
+        if devices.len() >= MAX_DEVICES {
+            return Err(PairError::Full);
+        }
         Ok(())
     }
 
