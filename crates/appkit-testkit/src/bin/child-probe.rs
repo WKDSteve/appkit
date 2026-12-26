@@ -24,6 +24,7 @@
 //!   `<file>.stop` exists. A test sees a process live by the file growing.
 //! - `tree <file>`: starts `beat <file>` as a process of its own and then sleeps.
 //! - `leave <file>`: starts `beat <file>` as a process of its own and ends.
+//! - `stay <file>`: as `detach`, but the beat stays in the group of this program (Unix).
 //! - `detach <file>`: as `leave`, but the beat leaves the process group of this program and holds
 //!   its stdout and stderr (Unix); prints `answer` and, without a line end, `tail`. With
 //!   `<count> <ms>` the other process is a `talk`.
@@ -116,16 +117,16 @@ fn main() {
             beat(&rest[0]);
         }
         "tree" => {
-            start_beat(&rest[..1], false);
+            start_beat(&rest[..1], false, false);
             // The wait of a caller starts once the grandchild is known to run: a time limit that ends this
             // call ends it after that, however slow the machine is to start a process.
             beaten(&rest[0]);
             std::thread::sleep(Duration::from_secs(60));
         }
-        "leave" => start_beat(&rest[..1], false),
+        "leave" => start_beat(&rest[..1], false, false),
         #[cfg(unix)]
-        "detach" => {
-            start_beat(rest, true);
+        role @ ("detach" | "stay") => {
+            start_beat(rest, true, role == "detach");
             beaten(&rest[0]);
             print!("answer\ntail");
             std::io::stdout().flush().expect("write stdout");
@@ -242,20 +243,21 @@ fn beaten(file: &str) {
     }
 }
 
-/// A process of its own, in the group and the job of this one, or (`detached`, Unix) in a group of
-/// its own and with the stdout and stderr of this one. Nobody waits for it: this program ends or
+/// A process of its own, in the group and the job of this one with nothing of its output, or
+/// (`holds`) with the stdout and stderr of this one; `leaves` puts it into a group of its own (Unix). Nobody waits for it: this program ends or
 /// sleeps.
 #[allow(clippy::zombie_processes)]
-fn start_beat(args: &[String], detached: bool) {
+fn start_beat(args: &[String], holds: bool, leaves: bool) {
     let mut beat = Command::new(std::env::current_exe().expect("the path of this program"));
     beat.arg(if args.len() > 1 { "talk" } else { "beat" })
         .args(args)
         .stdin(Stdio::null());
-    if detached {
+    if !holds {
+        beat.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    if leaves {
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut beat, 0);
-    } else {
-        beat.stdout(Stdio::null()).stderr(Stdio::null());
     }
     beat.spawn().expect("start the beat");
 }

@@ -46,13 +46,15 @@
 //! - macOS has no `pipe2`: the watcher's pipe gets close-on-exec right after it is made, and a
 //!   child another thread starts in that moment holds its write end until it ends.
 //! - A process that leaves its group (`setsid`) or its job on purpose is not ended, and with
-//!   [`Leftovers::Keep`] no process the child left running is. One that holds a pipe of the child
-//!   does not hold the call on Linux and macOS: when the child has ended and nothing came for two
-//!   seconds, the call answers with what was written until then, and the pipe is closed (a later
-//!   write of that process fails). When it goes on writing, the call ends with its time, as an
-//!   error: what the child wrote cannot be told from the rest. On Windows such a process (with
-//!   [`Leftovers::End`]: one that left its job, or was started before the child was in it) holds the
-//!   call until the time is over.
+//!   [`Leftovers::Keep`] a process the child left running is not ended when the call answers. One
+//!   that holds a pipe of the child does not hold the call on Linux and macOS: when the child has
+//!   ended and nothing came for two seconds, the call answers with what was written until then, and
+//!   the pipe is closed (a later write of that process fails). When it goes on writing, the call
+//!   ends with its time, as an error: what the child wrote cannot be told from the rest.
+//! - On Windows a process that holds a pipe (one that left the job, was started before the child
+//!   was in it, or is kept by [`Leftovers::Keep`]) holds the call until the time is over.
+//! - A call that ends with its time ends the child's group or job, also with
+//!   [`Leftovers::Keep`]: a process that was to live on and is still in it is ended then.
 //! - Windows gives a console program a console also without a window, so a `conhost.exe`
 //!   runs beside such a child and ends with it.
 

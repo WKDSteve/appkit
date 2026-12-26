@@ -401,15 +401,25 @@ async fn what_a_call_left_running_on_purpose_stays() {
 }
 
 /// The same with a process that is to live on: it holds the pipes, and the call does not wait for it either.
+/// `detach` puts it into a group of its own, `stay` leaves it in the group of the child, which the call releases.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_kept_process_that_holds_the_output_does_not_hold_the_call() {
+    for role in ["detach", "stay"] {
+        kept_and_holding(role).await;
+    }
+}
+
+#[cfg(unix)]
+async fn kept_and_holding(role: &str) {
     let dir = Scratch::new("child-kept-holding");
     let file = dir.join("beat");
-    let mut run = call(probe(&["detach", text(&file)]));
+    let mut run = call(probe(&[role, text(&file)]));
     run.leftovers = Leftovers::Keep;
     let start = Instant::now();
-    let out = child::run(run).await.unwrap();
+    let out = child::run(run)
+        .await
+        .unwrap_or_else(|why| panic!("{role}: {why:?}"));
     assert_eq!(out.code, Some(0));
     assert_eq!(lines(&out.stdout), ["answer", "tail"]);
     assert!(start.elapsed() < Duration::from_secs(20), "held");
