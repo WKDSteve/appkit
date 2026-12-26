@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceRecord, DeviceRecordStore } from './device';
-import { browserPairAsker, canonicalOrigin, commitment, comparisonNumber, type PendingRecord, type PendingStore } from './device-pair';
+import { browserPairAsker, canonicalOrigin, commitment, comparisonNumber, indexedDbPendingStore, type PendingRecord, type PendingStore } from './device-pair';
 import golden from './pair-compare.golden.json';
 
 // Node's WebCrypto, the same API as the browser's.
@@ -22,7 +22,7 @@ function box<T>(): { value: T | null; load(): Promise<T | null>; save(r: T): Pro
 
 /** A hub as far as these routes go: it keeps the commitment and computes the number from what is revealed. */
 function phone(start = 1000) {
-  const state = { now: start, status: 'waiting', number: '', commit: '', paths: [] as string[], asked: 0, meanwhile: async () => {} };
+  const state = { now: start, status: 'waiting', number: '', commit: '', paths: [] as string[], asked: 0, meanwhile: async () => {}, atReveal: async () => {} };
   const fetchFn = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const path = String(url);
     const body = JSON.parse(String(init?.body)) as Record<string, string>;
@@ -37,6 +37,9 @@ function phone(start = 1000) {
       const offer = { name: body['name']!, key: body['key']!, confirmKey: body['confirm_key']!, rPhone: body['r_phone']! };
       expect(await commitment(subtle, offer)).toBe(state.commit);
       state.number = await comparisonNumber(subtle, ORIGIN, HUB, offer, R_HUB);
+      const atReveal = state.atReveal;
+      state.atReveal = async () => {};
+      await atReveal();
       return reply({ status: 'waiting' });
     }
     const answer = reply({ status: state.status, device: DEVICE, hub: HUB });
@@ -48,8 +51,17 @@ function phone(start = 1000) {
   const store = box<DeviceRecord>() satisfies DeviceRecordStore;
   const pending = box<PendingRecord>() satisfies PendingStore;
   // As after a reload: a new asker over the same stores.
-  const page = () =>
-    browserPairAsker({ fetchFn: fetchFn as typeof fetch, subtle, store, pending, origin: ORIGIN, now: () => state.now });
+  // What `navigator.locks` does for the tabs of one origin.
+  let last: Promise<unknown> = Promise.resolve();
+  const locks = {
+    request: (_name: string, work: () => Promise<unknown>) => {
+      const next = last.then(work);
+      last = next.catch(() => undefined);
+      return next;
+    },
+  } as unknown as Pick<LockManager, 'request'>;
+  const page = (store2: PendingStore = pending) =>
+    browserPairAsker({ fetchFn: fetchFn as typeof fetch, subtle, store, pending: store2, origin: ORIGIN, locks, now: () => state.now });
   return { state, store, pending, page };
 }
 
@@ -115,6 +127,49 @@ describe('pairing without a code in the page', () => {
       expect(p.pending.value?.name, status).toBe('Second');
       expect(p.pending.value?.device, status).toBeUndefined();
     }
+  });
+
+  it('keeps no request that was cancelled while it was being asked', async () => {
+    const p = phone();
+    const page = p.page();
+    p.state.atReveal = () => p.page().cancel();
+    expect(await page.ask('First')).toEqual({ state: 'none' });
+    expect(p.pending.value).toBeNull();
+
+    p.state.atReveal = async () => void (await p.page().ask('Second'));
+    expect(await page.ask('First')).toMatchObject({ state: 'waiting', name: 'Second' });
+    expect(p.pending.value?.name).toBe('Second');
+  });
+
+  it('does not bring back what another tab gave up between reading and writing', async () => {
+    const p = phone();
+    await p.page().ask('First');
+    p.state.status = 'approved';
+    let reads = 0;
+    let other: Promise<void> | undefined;
+    // The other tab cancels right after this one read the record for the second time, before it writes.
+    const slow: PendingStore = {
+      ...p.pending,
+      load: async () => {
+        const value = p.pending.value;
+        if (++reads === 2) {
+          other = p.page().cancel();
+          await new Promise((done) => setTimeout(done, 5));
+        }
+        return value;
+      },
+      save: p.pending.save,
+      clear: p.pending.clear,
+    };
+    await p.page(slow).check();
+    await other;
+    expect(p.pending.value).toBeNull();
+  });
+
+  it('asks the hub nothing when the browser can keep nothing', async () => {
+    const p = phone();
+    await expect(p.page(indexedDbPendingStore(undefined)).ask('Fairphone')).rejects.toMatchObject({ code: 'no_storage' });
+    expect(p.state.paths).toEqual([]);
   });
 
   it('forgets a question left over a device record that is kept already', async () => {

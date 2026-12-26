@@ -19,6 +19,8 @@ export interface PendingRecord {
   until: number;
   /** The id the hub gave, while the person has not answered. */
   device?: string;
+  /** Which `ask` this is, of any tab; `request` is empty until the hub took it. */
+  begun: string;
 }
 
 export interface PendingStore {
@@ -81,6 +83,8 @@ export async function comparisonNumber(subtle: SubtleCrypto, origin: string, hub
 
 export interface PairAskDeps extends DeviceDeps {
   pending: PendingStore;
+  /** What orders the tabs of this origin; `navigator.locks` when not given. */
+  locks?: Pick<LockManager, 'request'>;
   now?: () => number;
 }
 
@@ -111,20 +115,21 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
     number: p.number,
   });
 
-  // The steps on the kept request run one after another, and none waits for the hub while it holds that order: a
-  // cancel or a new request does not wait, and the answer to the old request then changes nothing.
+  // The steps on the kept request run one after another, over all tabs, and none waits for the hub while it holds
+  // that order: a cancel or a new request does not wait, and the answer to the old request then changes nothing.
+  const locks = deps.locks ?? globalThis.navigator?.locks;
   let last: Promise<unknown> = Promise.resolve();
   function inOrder<T>(work: () => Promise<T>): Promise<T> {
+    if (locks) return locks.request('appkit-device-pending', work) as Promise<T>;
     const next = last.then(work);
     last = next.catch(() => undefined);
     return next;
   }
-  /** Counts the requests begun and given up. */
-  let turn = 0;
 
   async function open(): Promise<PendingRecord | 'gone' | null> {
     const kept = await deps.pending.load();
-    if (kept === null) return null;
+    // Nothing, or an `ask` that the hub has not taken yet.
+    if (kept === null || kept.request === '') return null;
     // The device record was saved and the question not forgotten (the page ended in between): nothing is left to ask.
     const settled = kept.device !== undefined && (await deps.store.load())?.id === kept.device;
     if (!settled && now() < kept.until) return kept;
@@ -139,8 +144,6 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
     kept: () => inOrder(async () => shown(await open())),
 
     async ask(name) {
-      const begun = ++turn;
-      await inOrder(() => deps.pending.clear());
       const origin = canonicalOrigin(deps.origin);
       if (origin === null) throw new ApiError(0, 'bad_origin', 'not an address of a hub');
       const keys = await makeKeys(deps.subtle);
@@ -152,6 +155,11 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         confirmKey: await publicKeyHex(deps.subtle, confirmKeys),
         rPhone: [...random].map((b) => b.toString(16).padStart(2, '0')).join(''),
       };
+      const begun = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      const draft: PendingRecord = { request: '', hub: '', name: offer.name, number: '', keys, confirmKeys, until: now() + ASK_MS, begun };
+      // Kept before the hub hears of it: a page that cannot keep anything fails here (`no_storage`), not after the PC
+      // took the request; and a cancel or another `ask`, of any tab, takes this draft away.
+      await inOrder(() => deps.pending.save(draft));
       // The commitment first: the hub says its part before it knows ours.
       const asked = await post('/auth/device/request', { commit: await commitment(deps.subtle, offer) });
       const request = hex16(asked, 'request');
@@ -172,10 +180,11 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         keys,
         confirmKeys,
         until: now() + ASK_MS,
+        begun,
       };
       return inOrder(async () => {
         // Given up or begun anew meanwhile.
-        if (turn !== begun) return shown(await open());
+        if ((await deps.pending.load())?.begun !== begun) return shown(await open());
         await deps.pending.save(record);
         return view(record);
       });
@@ -219,10 +228,7 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         await deps.pending.clear();
       }),
 
-    cancel: () => {
-      turn += 1;
-      return inOrder(() => deps.pending.clear());
-    },
+    cancel: () => inOrder(() => deps.pending.clear()),
   };
 }
 
@@ -247,7 +253,10 @@ export function indexedDbPendingStore(factory: IDBFactory | undefined, name = 'a
   }
   return {
     load: async () => ((await run('readonly', (s) => s.get('open'))) as PendingRecord | undefined) ?? null,
-    save: async (record) => void (await run('readwrite', (s) => s.put(record, 'open'))),
+    save: async (record) => {
+      if (!factory) throw new ApiError(0, 'no_storage', 'this browser keeps nothing (a private window?)');
+      await run('readwrite', (s) => s.put(record, 'open'));
+    },
     clear: async () => void (await run('readwrite', (s) => s.delete('open'))),
   };
 }
