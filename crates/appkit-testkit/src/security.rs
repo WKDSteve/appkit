@@ -2698,13 +2698,15 @@ pub async fn a_phone_pairs_without_a_code(s: &dyn Subject, tailnet: &str) {
     ];
     let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &sender, &ask).await;
     assert_eq!(r.status, 200, "{r:?}");
+    let lost = r.json()["request"].as_str().expect("an id").to_owned();
+    // The phone lost it and asks again: the new one takes its place.
+    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &sender, &ask).await;
+    assert_eq!(r.status, 200, "{r:?}");
     let asked = r.json();
     let request = asked["request"].as_str().expect("an id").to_owned();
+    assert_ne!(request, lost);
     let hub = asked["hub"].as_str().expect("the hub").to_owned();
     let r_hub = asked["r_hub"].as_str().expect("its value").to_owned();
-    // One open request per sender.
-    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &sender, &ask).await;
-    assert_eq!(r.status, 409, "{r:?}");
 
     let shown = serde_json::json!({
         "request": request, "name": offer.name, "key": key, "r_phone": offer.r_phone,
