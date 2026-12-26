@@ -174,6 +174,9 @@ runs `install` in a terminal sees it there.
   When the process goes on writing, the call ends with its time, as an error, and the job ends the
   process with it. Without a job (the system refused it) the waiting reads are cancelled once; one
   that had not begun yet is not reached, and its thread waits until the process is gone.
+- The silence is measured on the output only. A kept process that goes on reading the input of the
+  ended child slowly and without writing has only a part of it after the two seconds, and the call
+  reports success (on every system).
 
 ### The folder dialog
 
