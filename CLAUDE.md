@@ -6,7 +6,7 @@ The kit knows no app; code moves here when a second app needs it, not ahead of t
 
 ## Before you change something
 
-- Security: [SECURITY.md](SECURITY.md). The guard of `appkit-hub` (`crates/appkit-hub/src/guard.rs`) has eight steps
+- Security: [SECURITY.md](SECURITY.md). The guard of `appkit-hub` (`crates/appkit-hub/src/guard.rs`) has nine steps
   in a fixed order, and the page gets a strict CSP with Trusted Types. Do not loosen either to make a feature work.
 - Processes start only through `appkit_core::child` and `appkit_hub::launch` ([docs/PROCESSES.md](docs/PROCESSES.md)).
 - Colours in the CSS of `ui-kit` come from `ui-kit/src/tokens.css` only (`tokens-core.css` repeats a part of it, held
@@ -22,9 +22,9 @@ CI (`.github/workflows/ci.yml`, the macOS legs in `ci-macos.yml`) runs on pushes
 - Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,
   `cargo test --workspace --all-features --locked`
 - Tools and hygiene: `python tools/run-unittests.py tools` (the same tests as `python -m unittest discover tools`, four
-  processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`,
+  processes side by side; the release kit: `python tools/run-unittests.py --pattern "test_*.py" release-kit`), `python tools/check-control-chars.py`, `python ci-kit/check_action_pins.py`,
   `python tools/check-process-starts.py`, `python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css`
-- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm lint:css && pnpm lint:legacy`
+- `ui-kit`: `pnpm install --frozen-lockfile && pnpm check && pnpm test && pnpm test:tools && pnpm lint:css && pnpm lint:legacy`
 - `web-kit`: `pnpm test && pnpm check` (needs the install of `ui-kit`)
 
 Before a push the whole stand is checked in a worktree of its own with `testing ci commit` (`.testing.lua`, the steps of
