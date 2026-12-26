@@ -6,6 +6,8 @@
 //! - [`Platform::scan_qr`]: the text of a QR code (ZXing).
 //! - [`Platform::pick_folder`], [`Platform::list`], [`Platform::read`]: the folder of a vault cloned on the phone,
 //!   read only and bounded.
+//! - [`Platform::screen_protection`], [`Platform::set_screen_protection`]: whether the screen can be captured. The
+//!   activity of the app applies the kept choice itself, before the first frame (`ScreenProtection.apply`).
 //! - [`Platform::push_register`], [`Platform::push_state`], [`Platform::push_unregister`]: UnifiedPush.
 //! - [`Platform::installed`], [`Platform::package_at`], [`Platform::may_install`], [`Platform::ask_to_install`],
 //!   [`Platform::install`]: the packages of an update from inside the app. An app that uses them asks for
@@ -117,6 +119,16 @@ struct PushArgs<'a> {
 #[derive(Serialize)]
 struct PackageArgs<'a> {
     path: Option<&'a std::path::Path>,
+}
+
+#[derive(Serialize)]
+struct ProtectArgs {
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct ProtectAnswer {
+    on: bool,
 }
 
 #[derive(Deserialize)]
@@ -335,6 +347,27 @@ impl<R: Runtime> Platform<R> {
             .map(|a| a.text)
     }
 
+    /// Whether screen protection is on (no screenshot, no picture in the app switcher, no recording). It is on unless
+    /// the person switched it off.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported` where there is no such thing, `failed`.
+    pub fn screen_protection(&self) -> Result<bool, Refused> {
+        self.call::<ProtectAnswer>("screenProtection", serde_json::json!({}))
+            .map(|a| a.on)
+    }
+
+    /// Switch screen protection, kept and applied at once.
+    ///
+    /// # Errors
+    ///
+    /// `storage` (the choice could not be kept, nothing changed), `unsupported`, `failed`.
+    pub fn set_screen_protection(&self, on: bool) -> Result<(), Refused> {
+        self.call::<ProtectAnswer>("setScreenProtection", ProtectArgs { on })
+            .map(|_| ())
+    }
+
     /// Register with the UnifiedPush distributor for the hub's VAPID key; the notice shows `title` and `text`.
     ///
     /// # Errors
@@ -456,6 +489,21 @@ mod tests {
             }
         }
         assert!(found > 40, "only {found} words found");
+    }
+
+    #[test]
+    fn screen_protection_is_on_unless_off_can_be_read() {
+        let kotlin =
+            include_str!("../android/src/main/java/io/github/wkdsteve/appkit/ScreenProtection.kt")
+                .replace('\r', "");
+        assert!(
+            kotlin.contains("getBoolean(KEY, true)"),
+            "no choice kept yet: on"
+        );
+        assert!(
+            kotlin.contains("catch (e: Exception) {\n            true\n"),
+            "a choice that cannot be read: on"
+        );
     }
 
     #[test]

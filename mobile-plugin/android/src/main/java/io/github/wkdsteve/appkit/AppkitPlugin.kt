@@ -89,6 +89,11 @@ class PackageArgs {
     var path: String? = null
 }
 
+@InvokeArg
+class ProtectArgs {
+    var on: Boolean = true
+}
+
 /** Rejects with a word, never with content. */
 private fun Invoke.refuse(word: String) = reject(word, word)
 
@@ -100,6 +105,27 @@ private const val MAX_DEPTH = 8
 
 @TauriPlugin
 class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
+
+    // ── screen protection ──────────────────────────────────────────────────
+
+    @Command
+    fun screenProtection(invoke: Invoke) {
+        invoke.resolve(JSObject().put("on", ScreenProtection.isOn(activity)))
+    }
+
+    /** Kept first, then on the window at once; the next start applies it in onCreate. */
+    @Command
+    fun setScreenProtection(invoke: Invoke) {
+        val on = invoke.parseArgs(ProtectArgs::class.java).on
+        if (!ScreenProtection.keep(activity, on)) {
+            invoke.refuse("storage")
+            return
+        }
+        activity.runOnUiThread {
+            ScreenProtection.apply(activity)
+            invoke.resolve(JSObject().put("on", on))
+        }
+    }
 
     // ── device keys ────────────────────────────────────────────────────────
 
