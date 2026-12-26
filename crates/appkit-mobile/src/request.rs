@@ -187,6 +187,11 @@ pub async fn pairing_answer(
     pending: &PendingPairing,
     limits: Limits,
 ) -> Result<PairingAnswer, LinkError> {
+    // Read back from the kept state: ask only where `ask_pairing` could have asked.
+    let address = pending.address.clone().checked();
+    if address.is_none_or(|a| a.way() != Way::Tailnet) {
+        return Err(LinkError::NotAllowed);
+    }
     let answer = post_json(
         transport,
         &pending.address,
@@ -331,6 +336,18 @@ mod tests {
         assert_eq!(
             pairing_answer(hub.as_ref(), &pending, Limits::default()).await,
             Err(LinkError::OtherHub)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_kept_request_with_another_address_asks_nobody() {
+        let hub = hub(2);
+        let kept = serde_json::to_string(&ask(&hub).await.unwrap()).unwrap();
+        let kept = kept.replace("https://pc.example.ts.net", "http://pc.example.ts.net");
+        let pending: PendingPairing = serde_json::from_str(&kept).unwrap();
+        assert_eq!(
+            pairing_answer(hub.as_ref(), &pending, Limits::default()).await,
+            Err(LinkError::NotAllowed)
         );
     }
 
