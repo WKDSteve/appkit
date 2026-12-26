@@ -121,6 +121,29 @@ async fn mint_code(h: &Harness) -> String {
     r.json()["code"].as_str().expect("a code").to_owned()
 }
 
+pub async fn a_request_through_funnel_gets_nothing(s: &dyn Subject) {
+    let h = Harness::new(s).await;
+    let code = mint_code(&h).await;
+    let marked = ("Tailscale-Funnel-Request", "?1");
+    for path in ["/".to_owned(), h.route("hello")] {
+        let r = get(&h, &path, &[marked]).await;
+        assert_eq!(r.status, 403, "{path}: {r:?}");
+        assert!(r.body.contains("funnel_refused"), "{path}: {r:?}");
+    }
+    let origin = h.origin();
+    let body = format!(r#"{{"code":"{code}"}}"#);
+    let headers = [("Origin", origin.as_str()), marked];
+    let r = post(&h, "/auth/exchange", &headers, &body).await;
+    assert_eq!(r.status, 403, "{r:?}");
+    let auth = bearer(&h.control);
+    let headers = [("Authorization", auth.as_str()), marked];
+    let r = post(&h, "/api/control/pair", &headers, "{}").await;
+    assert_eq!(r.status, 403, "{r:?}");
+    // The refusal did not spend the code.
+    let r = exchange(&h, &code).await;
+    assert_eq!(r.status, 200, "{r:?}");
+}
+
 /// Ask `/api/control/pair` with this body.
 async fn ask_code(h: &Harness, body: &str) -> Reply {
     let auth = bearer(&h.control);
@@ -1737,6 +1760,7 @@ macro_rules! security_matrix {
         a_pairing_code_is_good_once,
         a_pairing_code_expires,
         a_pairing_code_lasts_longer_only_when_asked_and_five_minutes_at_most,
+        a_request_through_funnel_gets_nothing,
         a_pairing_code_cannot_be_got_without_the_control_secret,
         a_token_is_never_echoed,
         exchange_attempts_are_rate_limited,
@@ -2655,6 +2679,20 @@ pub async fn the_tailnet_takes_devices_only(s: &dyn Subject, tailnet: &str) {
     ] {
         let r = through_tailnet(&h, &bad, "GET", &h.route("hello"), &[], "").await;
         assert_eq!(r.status, 403, "{bad}: {r:?}");
+    }
+    // What Funnel brings in from the internet gets nothing, not even what a phone may ask.
+    let funnel = [
+        ("Origin", origin.as_str()),
+        ("Tailscale-Funnel-Request", "?1"),
+    ];
+    for path in [
+        appkit_hub::guard::DEVICE_PAIR_PATH,
+        appkit_hub::guard::DEVICE_CHALLENGE_PATH,
+        appkit_hub::guard::DEVICE_SESSION_PATH,
+    ] {
+        let r = through_tailnet(&h, tailnet, "POST", path, &funnel, "{}").await;
+        assert_eq!(r.status, 403, "{path}: {r:?}");
+        assert!(r.body.contains("funnel_refused"), "{path}: {r:?}");
     }
     // The control secret is the PC's: refused through the tailnet, whatever the route.
     let control = bearer(&h.control);
