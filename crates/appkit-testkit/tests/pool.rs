@@ -282,6 +282,36 @@ async fn a_broken_list_of_machines_is_not_called_empty() {
     assert!(!broken.to_string().contains("expected"), "{broken}");
 }
 
+/// What the engine could not read of the list is said in the answer; with no machine left the pool is not called empty.
+#[tokio::test]
+async fn what_was_not_read_of_the_list_is_said_and_no_machine_is_then_not_empty() {
+    let engine = Engine::new(
+        r#"{"schema":"testing-machines/1","machines":[{"id":"box1"}],"unread":{"list":false,"entries":2}}"#,
+    );
+    let pool = engine.pool(times(Duration::ZERO, LONG));
+    let some = pool.answer(false).await;
+    assert_eq!(some["status"], "ok", "{some}");
+    assert_eq!(
+        some["unread"],
+        serde_json::json!({ "list": false, "entries": 2 })
+    );
+
+    std::fs::write(
+        engine.dir.join("doc.json"),
+        r#"{"schema":"testing-machines/1","machines":[],"unread":{"list":true}}"#,
+    )
+    .unwrap();
+    engine.mode("complains");
+    let none = pool.answer(false).await;
+    assert_eq!(none["status"], "failed", "{none}");
+    assert_eq!(
+        none["unread"],
+        serde_json::json!({ "list": true, "entries": 0 })
+    );
+    assert_eq!(none["stale"], false, "this is the list as it is now");
+    assert_eq!(none["machines"].as_array().map(Vec::len), Some(0));
+}
+
 async fn body(response: axum::response::Response) -> Value {
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await

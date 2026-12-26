@@ -194,6 +194,8 @@
     {"name": "no engine on this computer", "status": "unavailable", "stale": false, "note": {"en": "testing.nvim is not on this computer, so there is no list of machines.", "de": "testing.nvim ist nicht auf diesem Rechner, darum gibt es keine Liste der Rechner."}},
     {"name": "too slow, the list of before", "status": "timeout", "stale": true, "note": {"en": "The machines took too long to answer. The list below is the last one that was read.", "de": "Die Rechner haben zu lange nicht geantwortet. Die Liste darunter ist die zuletzt gelesene."}},
     {"name": "the app itself does not answer (the page's own word, never in a document)", "status": "unreachable", "stale": true, "note": {"en": "The app does not answer. The list below is the last one that was read.", "de": "Die App antwortet nicht. Die Liste darunter ist die zuletzt gelesene."}},
+    {"name": "entries of the list could not be read", "status": "ok", "stale": false, "unread": {"list": false, "entries": 2}, "note": {"en": "Entries of your list of machines that could not be read: 2.", "de": "Nicht lesbare Einträge deiner Rechnerliste: 2."}},
+    {"name": "the list as a whole could not be read and no machine is left", "status": "failed", "stale": false, "unread": {"list": true, "entries": 0}, "note": {"en": "Your list of machines could not be read.", "de": "Deine Rechnerliste ließ sich nicht lesen."}},
     {"name": "a status this version does not know", "status": "daydream", "stale": false, "note": {"en": "testing.nvim gave no list of machines.", "de": "testing.nvim gab keine Liste der Rechner."}}
   ]
 }

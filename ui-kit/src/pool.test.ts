@@ -117,6 +117,19 @@ describe('poolNote', () => {
     expect(poolNote(poolUnreachable(null), t)).toBe('The app does not answer.');
     expect(poolUnreachable(good)).toMatchObject({ stale: true, fetched: good.fetched, machines: good.machines });
   });
+
+  it('names what could not be read of the list, and keeps it while the app does not answer', () => {
+    const answer = poolFrom(doc([{ id: 'a' }], { unread: { list: false, entries: 2 } }));
+    if (answer === null) throw new Error('the example is no answer');
+    expect(answer.unread).toEqual({ list: false, entries: 2 });
+    expect(poolNote(answer, t)).toBe('Entries of your list of machines that could not be read: 2.');
+    expect(poolNote(poolUnreachable(answer), t)).toBe(
+      'The app does not answer. The list below is the last one that was read. Entries of your list of machines that could not be read: 2.',
+    );
+    for (const none of [undefined, null, 7, { list: 'yes', entries: -1 }, { list: false, entries: 0 }]) {
+      expect(poolFrom(doc([], { unread: none }))).not.toHaveProperty('unread');
+    }
+  });
 });
 
 describe('the files for an app that cannot use this one', () => {
@@ -137,8 +150,9 @@ describe('the files for an app that cannot use this one', () => {
     }
   });
 
-  it.each(examples.answers)('answer: $name', ({ status, stale, note }) => {
-    const read = poolFrom(doc([], { status, stale }));
+  it.each(examples.answers)('answer: $name', (example) => {
+    const { status, stale, note } = example;
+    const read = poolFrom(doc([], { status, stale, unread: 'unread' in example ? example.unread : undefined }));
     const answer = status === 'unreachable' && read !== null ? { ...read, status: 'unreachable' as const } : read;
     if (answer === null) throw new Error('no answer');
     for (const lang of ['en', 'de'] as const) expect(poolNote(answer, inWords(lang))).toBe(note[lang]);
