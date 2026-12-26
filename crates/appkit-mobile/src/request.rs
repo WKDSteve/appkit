@@ -4,9 +4,9 @@
 //! - Use keys of their own for the request (another alias), so that an earlier pairing stays as it is.
 //! - Keep the [`PendingPairing`] (it is plain data) until the answer is there: the app may be put away or ended while
 //!   the person is at the PC.
-//! - Show [`PendingPairing::number`], and after the approval ask the person: "Did this number stand on your PC?" Only
+//! - Show [`PendingPairing::number`], and after the approval ask the person: "Did your PC accept this number?" Only
 //!   then keep the pairing and replace an earlier one ([`Unconfirmed::confirmed`]). A hub put in between can tell the
-//!   phone "approved", but it cannot make the number appear on the person's PC.
+//!   phone "approved", but the own PC, where the person typed the number, does not say "Accepted" to it.
 
 use std::sync::Arc;
 
@@ -49,7 +49,7 @@ pub struct PendingPairing {
 pub struct Unconfirmed(Paired);
 
 impl Unconfirmed {
-    /// The person said that the number stood on their PC: now the pairing may be kept.
+    /// The person said that their PC accepted the number: now the pairing may be kept.
     #[must_use]
     pub fn confirmed(self) -> Paired {
         self.0

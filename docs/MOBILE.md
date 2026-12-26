@@ -220,10 +220,10 @@ For a phone that cannot scan the PC's screen. It asks, the PC decides:
    `ui-kit/src/pair-compare.golden.json`), and the phone shows it.
 2. On the PC the page or `<program> phone pending` lists the request with its name and time, without the number. The
    person types the number the phone shows (`phone::approve_request`); three wrong ones close the request. After the
-   right one the PC shows the number again.
+   right one the PC says plainly "Accepted: <number>", after a wrong one "Not accepted".
 3. The phone asks `…/request/status {request}` until the answer is there; the first question after an approval adds the
-   device. It keeps the pairing only once its person has confirmed that this number stood on their PC, and replaces an
-   earlier pairing only then.
+   device. It keeps the pairing only once its person has answered "Did your PC accept this number?" with yes,
+   and replaces an earlier pairing only then.
 
 If the person at the phone says no although the request was approved, the device is in the list on the PC all the same
 and is revoked there.

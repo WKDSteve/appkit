@@ -390,12 +390,24 @@ pub struct PendingRequest {
 /// What came of [`approve_request`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// The number was right. Show it again: the phone asks its person whether it stood on this PC.
+    /// The number was right. Say so plainly ([`Decision::line`]): the phone asks its person whether this PC accepted it.
     Approved { number: String },
     /// Not the number; so many tries are left.
     Wrong { left: u64 },
     /// Wrong once too often: the request is gone.
     Closed,
+}
+
+impl Decision {
+    /// What the PC says after the number was typed. The person answers the question of the phone with it.
+    #[must_use]
+    pub fn line(&self) -> String {
+        match self {
+            Self::Approved { number } => format!("Accepted: {number}"),
+            Self::Wrong { left } => format!("Not accepted: wrong number, {left} tries left"),
+            Self::Closed => "Not accepted: the request is closed".to_owned(),
+        }
+    }
 }
 
 /// The waiting requests and, when new ones are refused after too many denials, for how long.
@@ -641,6 +653,16 @@ mod tests {
             read(serde_json::json!({ "status": "closed" })),
             Ok(Decision::Closed)
         );
+        assert_eq!(
+            Decision::Approved {
+                number: "012345".to_owned()
+            }
+            .line(),
+            "Accepted: 012345"
+        );
+        for no in [Decision::Wrong { left: 1 }, Decision::Closed] {
+            assert!(no.line().starts_with("Not accepted"), "{}", no.line());
+        }
         assert!(read(serde_json::json!({ "status": "approved" })).is_err());
         assert!(read(serde_json::json!({})).is_err());
     }
