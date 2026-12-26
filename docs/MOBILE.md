@@ -210,6 +210,27 @@ gets `LinkError::AppTooOld` and shows "update needed"; a hub older than the app'
 `HubTooOld`. Either is found before a key is sent or anything is signed. A hub that names no protocol speaks version 1. The keys are the platform's (Android Keystore) and never leave the phone. Every start
 of the app signs a challenge of the hub; a hub that names another id gets no signature.
 
+## Pairing without a code
+
+For a phone that cannot scan the PC's screen. It asks, the PC decides:
+
+1. The person taps "ask for pairing" on the phone (it knows the tailnet name). The phone commits to its name, keys and a
+   random value (`POST /auth/device/request {commit}` → `{request, hub, r_hub}`), then shows them
+   (`…/request/reveal`). Both sides compute a six-digit number (`appkit_core::pair_compare`; the examples are
+   `ui-kit/src/pair-compare.golden.json`), and the phone shows it.
+2. On the PC the page or `<program> phone pending` lists the request with its name and time, without the number. The
+   person types the number the phone shows (`phone::approve_request`); three wrong ones close the request. After the
+   right one the PC shows the number again.
+3. The phone asks `…/request/status {request}` until the answer is there; the first question after an approval adds the
+   device. It keeps the pairing only once its person has confirmed that this number stood on their PC, and replaces an
+   earlier pairing only then.
+
+The three routes answer through the tailnet name only (not on the PC's loopback, not through an SSH tunnel), need an
+`Origin` and a JSON body, and are counted apart from the other POSTs. At most three requests wait, one per sender (the
+address Serve names), five minutes each, in memory only. A sender whose requests were denied three times in ten minutes
+gets none for ten; the PC can lift that, and pairing by code is not touched. A request that came through Funnel is
+refused like every other.
+
 ## Losing a phone
 
 1. On the PC: revoke the device (the list of devices of the app's hub); its sessions end at once.

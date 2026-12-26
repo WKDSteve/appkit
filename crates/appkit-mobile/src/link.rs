@@ -25,13 +25,13 @@ pub const DEVICE_SESSION_PATH: &str = "/auth/device/session";
 /// The version of the protocol between this phone app and its hub: the routes of pairing and login and the
 /// form of their answers. The hub names its own and the oldest it takes in `hello` and in each challenge; the same
 /// numbers as `appkit_hub::access::PHONE_PROTOCOL` of the same tag of the kit.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 /// The oldest protocol of a hub this app understands.
 pub const PROTOCOL_OLDEST_HUB: u32 = 1;
 
 /// Does the hub's answer (`hello` or a challenge) speak a protocol this app understands, and does it take this app?
 /// A hub from before the protocol version names none: it speaks version 1. Checked before a key is sent or anything is signed.
-fn check_protocol(doc: &Value) -> Result<(), LinkError> {
+pub(crate) fn check_protocol(doc: &Value) -> Result<(), LinkError> {
     let said = &doc["protocol"];
     if said.is_null() {
         return check_versions(1, 1);
@@ -282,6 +282,8 @@ pub enum LinkError {
     /// The hub is older than this app understands: the page asks to update the hub on the PC; nothing was
     /// sent or signed.
     HubTooOld,
+    /// The phone has no random source.
+    NoRandom,
 }
 
 impl From<NetError> for LinkError {
@@ -297,7 +299,7 @@ impl From<SignError> for LinkError {
 }
 
 /// The JSON body of a refusal of the hub: `{"error": {"code": ...}}`.
-fn refusal(response: &Response) -> LinkError {
+pub(crate) fn refusal(response: &Response) -> LinkError {
     let code = serde_json::from_slice::<Value>(&response.body)
         .ok()
         .and_then(|v| v["error"]["code"].as_str().map(str::to_owned))
@@ -313,14 +315,14 @@ fn refusal(response: &Response) -> LinkError {
     }
 }
 
-fn object(response: &Response) -> Result<Value, LinkError> {
+pub(crate) fn object(response: &Response) -> Result<Value, LinkError> {
     serde_json::from_slice::<Value>(&response.body)
         .ok()
         .filter(Value::is_object)
         .ok_or(LinkError::BadReply)
 }
 
-fn hex_field(doc: &Value, key: &str, bytes: usize) -> Result<String, LinkError> {
+pub(crate) fn hex_field(doc: &Value, key: &str, bytes: usize) -> Result<String, LinkError> {
     doc[key]
         .as_str()
         .filter(|v| crate::is_hex(v, bytes))
@@ -333,7 +335,7 @@ fn token_field(doc: &Value) -> Result<String, LinkError> {
     hex_field(doc, "token", 32)
 }
 
-async fn post_json(
+pub(crate) async fn post_json(
     transport: &dyn Transport,
     address: &HubAddress,
     path: &str,

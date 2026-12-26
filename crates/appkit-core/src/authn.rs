@@ -216,6 +216,12 @@ impl HostPolicy {
         self
     }
 
+    /// The origin of the name of [`HostPolicy::with_remote`].
+    #[must_use]
+    pub fn remote_origin(&self) -> Option<String> {
+        self.remote.as_ref().map(|name| format!("https://{name}"))
+    }
+
     /// Did this `Host` header come through the tailnet (the name of [`HostPolicy::with_remote`])?
     #[must_use]
     pub fn is_remote(&self, host: &str) -> bool {
