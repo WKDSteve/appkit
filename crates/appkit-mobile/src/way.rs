@@ -120,12 +120,19 @@ impl HubAddress {
 
     /// [`HubAddress::tailnet`] for what a person typed or pasted: spaces around it, `https://` in front, a slash or a
     /// dot at the end and capital letters (a phone keyboard starts with one) are taken off.
+    ///
+    /// What is typed must also be a name of a tailnet, `<machine>.<tailnet>.ts.net`: a slip of the finger would
+    /// otherwise send the phone to ask a stranger on the internet. A scanned or pasted pairing link is not held to this.
     #[must_use]
     pub fn typed(text: &str) -> Option<Self> {
         let lower = text.trim().to_ascii_lowercase();
         let name = lower.strip_prefix("https://").unwrap_or(&lower);
         let name = name.strip_suffix('/').unwrap_or(name);
-        Self::tailnet(name.strip_suffix('.').unwrap_or(name))
+        let name = name.strip_suffix('.').unwrap_or(name);
+        let host = name.split_once(':').map_or(name, |(host, _)| host);
+        let before = host.strip_suffix(".ts.net")?;
+        let parts = before.split('.').filter(|part| !part.is_empty()).count();
+        (parts >= 2).then(|| Self::tailnet(name)).flatten()
     }
 
     /// The hub at the phone's loopback `port`, where an SSH tunnel ends. The tunnel must use the hub's own port on
@@ -255,9 +262,18 @@ mod tests {
             "pc.example.ts.net/x",
             "pc example",
             "user@pc",
+            "google.com",
+            "pc.example.ts.ne",
+            "ts.net",
+            "example.ts.net",
+            "pc.example.ts.net.evil.com",
         ] {
             assert_eq!(HubAddress::typed(bad), None, "{bad}");
         }
+        assert_eq!(
+            HubAddress::typed("pc.example.ts.net:8443"),
+            HubAddress::tailnet("pc.example.ts.net:8443")
+        );
     }
 
     #[test]
