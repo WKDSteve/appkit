@@ -378,11 +378,11 @@ pub fn help(command: &str, program: &str) -> Option<String> {
         "paths" => format!(
             "{program} paths\n  The running program, the installed one, the settings folder, the log and the\n  command in the terminal."
         ),
-        "version" => format!("{program} version   (also --version, -V)\n  The version."),
+        "version" | "--version" | "-V" => format!("{program} version   (also --version, -V)\n  The version."),
         "completions" => format!(
             "{program} completions powershell|bash\n  Print the script that completes the commands of {program} with the Tab key.\n  PowerShell: add `{program} completions powershell | Out-String | Invoke-Expression` to your profile ($PROFILE).\n  bash: add `source <({program} completions bash)` to ~/.bashrc."
         ),
-        "help" => format!(
+        "help" | "--help" | "-h" => format!(
             "{program} help [<command>]\n  All commands, or what one does (also `{program} <command> --help`)."
         ),
         _ => return None,
@@ -679,6 +679,21 @@ mod tests {
         );
         // The help of a command of the app is asked the same way; the app answers it.
         assert_eq!(common(&["setup", "-h"]), Verb::Help(Some("setup".into())));
+    }
+
+    #[test]
+    fn every_spelling_of_version_and_help_has_the_help_of_its_command() {
+        for (word, also) in [
+            ("version", "--version"),
+            ("version", "-V"),
+            ("help", "--help"),
+            ("help", "-h"),
+        ] {
+            assert_eq!(common(&["help", also]), Verb::Help(Some(also.into())));
+            let text = help(word, "x");
+            assert!(text.is_some(), "{word}");
+            assert_eq!(help(also, "x"), text, "{also}");
+        }
     }
 
     #[test]
