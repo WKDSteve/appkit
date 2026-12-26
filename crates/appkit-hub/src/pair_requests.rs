@@ -357,12 +357,12 @@ impl PairRequests {
     }
 
     /// The person at the PC says yes by typing the number the phone shows. `check` says whether such a device
-    /// could be added now. An approval closes every other request, so that a second one cannot let in another.
+    /// could be added now, beside those already approved and not fetched yet. An approval closes every other request, so that a second one cannot let in another.
     pub fn approve<E>(
         &self,
         id: &str,
         typed: &str,
-        check: impl FnOnce(&Candidate) -> Result<(), E>,
+        check: impl FnOnce(&Candidate, &[&Candidate]) -> Result<(), E>,
     ) -> Approval<E> {
         let (mut state, now) = self.state();
         let Some(at) = state.waiting_at(id) else {
@@ -382,7 +382,13 @@ impl PairRequests {
             return Approval::Wrong { left };
         }
         let (candidate, number) = (revealed.candidate.clone(), revealed.number.clone());
-        if let Err(e) = check(&candidate) {
+        // Approved and not fetched yet: no devices so far, but their places and keys are taken.
+        let promised: Vec<&Candidate> = state
+            .decided
+            .iter()
+            .filter_map(|d| d.candidate.as_ref())
+            .collect();
+        if let Err(e) = check(&candidate, &promised) {
             return Approval::Refused(e);
         }
         let approved = state.open.remove(at);
@@ -485,7 +491,7 @@ mod tests {
     }
 
     fn approve(r: &PairRequests, id: &str, typed: &str) -> Approval<()> {
-        r.approve(id, typed, |_| Ok(()))
+        r.approve(id, typed, |_, _| Ok(()))
     }
 
     fn fetch(r: &PairRequests, id: &str) -> Status {
@@ -566,6 +572,25 @@ mod tests {
             }
         );
         assert_eq!(fetch(&r, &no), Status::Denied);
+    }
+
+    #[test]
+    fn an_approval_is_checked_against_those_not_fetched_yet() {
+        let (_, r) = requests();
+        let first = waiting(&r, "one");
+        let number = number_of(&r, &first);
+        assert!(matches!(
+            approve(&r, &first, &number),
+            Approval::Approved { .. }
+        ));
+        let second = waiting(&r, "two");
+        let number = number_of(&r, &second);
+        let answer = r.approve(&second, &number, |_, promised| {
+            let names: Vec<&str> = promised.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names, ["one"]);
+            Err(())
+        });
+        assert_eq!(answer, Approval::Refused(()));
     }
 
     #[test]
@@ -698,7 +723,7 @@ mod tests {
         let second = waiting(&r, "two");
         let number = number_of(&r, &second);
         assert_eq!(
-            r.approve(&second, &number, |_| Err("full")),
+            r.approve(&second, &number, |_, _| Err("full")),
             Approval::Refused("full")
         );
         assert_eq!(r.waiting().len(), 2);

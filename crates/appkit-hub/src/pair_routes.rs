@@ -217,8 +217,12 @@ fn approve<R: Runtime>(st: &Core<R>, devices: &DeviceStore, body: &Bytes) -> Res
     };
     let answer = st
         .pair_requests
-        .approve(&asked.request, &asked.number, |c| {
-            devices.admits(&c.name, &c.key, c.confirm_key.as_deref())
+        .approve(&asked.request, &asked.number, |c, promised| {
+            let promised: Vec<_> = promised
+                .iter()
+                .map(|p| (p.key.as_str(), p.confirm_key.as_deref()))
+                .collect();
+            devices.admits(&c.name, &c.key, c.confirm_key.as_deref(), &promised)
         });
     let body = match answer {
         Approval::Approved { number } => json!({ "status": "approved", "number": number }),

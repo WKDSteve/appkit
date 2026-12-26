@@ -326,7 +326,8 @@ impl DeviceStore {
         Ok(())
     }
 
-    /// Would [`DeviceStore::pair`] take such a device now? Asked before a pairing request is approved.
+    /// Would [`DeviceStore::pair`] take such a device now, once the `promised` ones (their keys and confirm keys,
+    /// approved and not added yet) are in? Asked before a pairing request is approved.
     ///
     /// # Errors
     ///
@@ -336,6 +337,7 @@ impl DeviceStore {
         name: &str,
         key: &str,
         confirm_key: Option<&str>,
+        promised: &[(&str, Option<&str>)],
     ) -> Result<(), PairError> {
         check_pairing(name, key, confirm_key)?;
         let devices = lock(&self.devices);
@@ -343,11 +345,12 @@ impl DeviceStore {
             devices
                 .iter()
                 .any(|d| d.key == k || d.confirm_key.as_deref() == Some(k))
+                || promised.iter().any(|(p, c)| *p == k || *c == Some(k))
         };
         if known(key) || confirm_key.is_some_and(known) {
             return Err(PairError::Known);
         }
-        if devices.len() >= MAX_DEVICES {
+        if devices.len() + promised.len() >= MAX_DEVICES {
             return Err(PairError::Full);
         }
         Ok(())
@@ -753,6 +756,21 @@ mod tests {
             s.pair("y", &key(99).1, None, Level::Create),
             Err(PairError::Full)
         );
+    }
+
+    #[test]
+    fn what_is_approved_and_not_added_yet_takes_its_key_and_its_place() {
+        let (s, _, _d) = store("promised");
+        let (_, one) = key(7);
+        let (_, two) = key(8);
+        let promised = [(one.as_str(), None)];
+        assert_eq!(s.admits("A", &one, None, &promised), Err(PairError::Known));
+        assert_eq!(s.admits("A", &two, None, &promised), Ok(()));
+        for seed in 10..(10 + MAX_DEVICES as u8 - 1) {
+            s.pair("x", &key(seed).1, None, Level::Create).unwrap();
+        }
+        assert_eq!(s.admits("A", &two, None, &[]), Ok(()));
+        assert_eq!(s.admits("A", &two, None, &promised), Err(PairError::Full));
     }
 
     #[test]
