@@ -53,7 +53,9 @@
 //!   error: what the child wrote cannot be told from the rest.
 //! - The same on Windows with [`Leftovers::Keep`], where the kept process lives on: the read or
 //!   write that waits on a pipe runs on a thread of the runtime, and is cancelled, so no thread and
-//!   no handle stays behind. With [`Leftovers::End`] the job ends what the child started; a process
+//!   no handle stays behind. A call that fails ends the job and the kept process with it; without
+//!   a job (the system refused it) the pipes are cancelled once, which does not reach a read that
+//!   had not begun yet. With [`Leftovers::End`] the job ends what the child started; a process
 //!   that is not in it (it left the job, or was started before the child was in it) holds the call
 //!   until the time is over, and the thread that reads stays until that process is gone.
 //! - Windows gives a console program a console also without a window, so a `conhost.exe`

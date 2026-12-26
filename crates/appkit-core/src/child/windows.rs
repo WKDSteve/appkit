@@ -55,7 +55,63 @@ impl Held {
     }
 }
 
+/// Also when the call ends another way (time, size, an error, a dropped future). The job ends what
+/// held the pipes then; this is for a child that got no job. One cancel: a read that has not begun
+/// yet is not reached, and its thread waits until the other end is closed.
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 /// Whether `error` is what a cancelled read or write ends with.
 pub(super) fn cancelled(error: &std::io::Error) -> bool {
     error.raw_os_error() == i32::try_from(ERROR_OPERATION_ABORTED).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// A call that ends another way than by giving its pipes up (a failure, a dropped future)
+    /// must not leave a read waiting either.
+    #[test]
+    fn dropping_what_holds_the_pipes_ends_a_read_that_waits() {
+        let system32 = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
+            .join("System32");
+        // It writes nothing before its input ends, and that stays open here.
+        let mut child = Command::new(system32.join("sort.exe"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = child.stdout.take().unwrap();
+        let held = Held::of(
+            child.stdin.as_ref().unwrap().as_raw_handle(),
+            [
+                out.as_raw_handle(),
+                child.stderr.as_ref().unwrap().as_raw_handle(),
+            ],
+        )
+        .unwrap();
+        let (tell, told) = mpsc::channel();
+        let reading = std::thread::spawn(move || tell.send(out.read(&mut [0; 16])));
+        // The read has to have begun: one that has not is not reached.
+        std::thread::sleep(Duration::from_millis(500));
+        drop(held);
+        let read = told.recv_timeout(Duration::from_secs(10));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        reading.join().unwrap().unwrap();
+        let error = read
+            .expect("the read still waits")
+            .expect_err("nothing was written");
+        assert!(cancelled(&error), "{error}");
+    }
 }

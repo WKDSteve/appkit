@@ -171,7 +171,9 @@ runs `install` in a terminal sees it there.
   not hold the call either, on every system: it answers after the same two seconds without output,
   and the process lives on (a later write of it to that pipe fails). On Windows the read that waits
   on the pipe is cancelled (`CancelIoEx`), so no thread of the runtime and no handle stays behind.
-  When the process goes on writing, the call ends with its time, as an error.
+  When the process goes on writing, the call ends with its time, as an error, and the job ends the
+  process with it. Without a job (the system refused it) the waiting reads are cancelled once; one
+  that had not begun yet is not reached, and its thread waits until the process is gone.
 
 ### The folder dialog
 
