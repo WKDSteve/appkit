@@ -167,11 +167,42 @@ pub async fn exchange<R: Runtime>(State(st): State<Arc<Core<R>>>, body: Bytes) -
     }
 }
 
-pub async fn control_pair<R: Runtime>(State(st): State<Arc<Core<R>>>) -> Response {
-    match st.pairing.mint() {
+/// The longest a code may be asked to last (a person who switches between apps on one phone needs more than a minute).
+pub const MAX_PAIR_SECONDS: u64 = 300;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairCodeRequest {
+    /// How long the code is good, instead of the hub's own lifetime.
+    valid_secs: Option<u64>,
+}
+
+/// Make a pairing code, for the PC (control secret). An empty body and `{}` give the hub's own lifetime;
+/// `valid_secs` asks for another one, up to [`MAX_PAIR_SECONDS`]. The answer says how long the code is good, so
+/// that a caller sees that it got what it asked for.
+pub async fn control_pair<R: Runtime>(State(st): State<Arc<Core<R>>>, body: Bytes) -> Response {
+    // An object and nothing else: serde would also read a struct from a list of its values.
+    let asked = if body.is_empty() {
+        None
+    } else {
+        match serde_json::from_slice::<PairCodeRequest>(&body) {
+            Ok(request) if body.trim_ascii_start().starts_with(b"{") => request.valid_secs,
+            _ => return error_body(StatusCode::BAD_REQUEST, "bad_body", "invalid request body"),
+        }
+    };
+    if asked.is_some_and(|secs| !(1..=MAX_PAIR_SECONDS).contains(&secs)) {
+        return error_body(
+            StatusCode::BAD_REQUEST,
+            "bad_validity",
+            "a code is good for 300 seconds at most",
+        );
+    }
+    let ttl = asked.map_or_else(|| st.pairing.ttl(), std::time::Duration::from_secs);
+    match st.pairing.mint_for(ttl) {
         Ok(code) => {
             debug_assert_eq!(code.to_hex().len(), CODE_BYTES * 2);
-            axum::Json(json!({ "code": code.to_hex() })).into_response()
+            axum::Json(json!({ "code": code.to_hex(), "valid_secs": ttl.as_secs() }))
+                .into_response()
         }
         Err(_) => error_body(
             StatusCode::INTERNAL_SERVER_ERROR,

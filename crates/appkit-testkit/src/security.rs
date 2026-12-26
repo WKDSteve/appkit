@@ -121,6 +121,49 @@ async fn mint_code(h: &Harness) -> String {
     r.json()["code"].as_str().expect("a code").to_owned()
 }
 
+/// Ask `/api/control/pair` with this body.
+async fn ask_code(h: &Harness, body: &str) -> Reply {
+    let auth = bearer(&h.control);
+    post(h, "/api/control/pair", &[("Authorization", &auth)], body).await
+}
+
+pub async fn a_pairing_code_lasts_longer_only_when_asked_and_five_minutes_at_most(s: &dyn Subject) {
+    let h = Harness::new(s).await;
+    for bad in [
+        r#"{"valid_secs":0}"#,
+        r#"{"valid_secs":301}"#,
+        r#"{"valid_secs":-1}"#,
+        r#"{"valid_secs":1.5}"#,
+        r#"{"valid_secs":"300"}"#,
+        r#"{"valid_minutes":5}"#,
+        "[300]",
+    ] {
+        let r = ask_code(&h, bad).await;
+        assert_eq!(r.status, 400, "{bad}: {r:?}");
+    }
+
+    let r = ask_code(&h, "{}").await;
+    assert_eq!(r.json()["valid_secs"], 60, "{r:?}");
+    let plain = r.json()["code"].as_str().expect("a code").to_owned();
+    let r = ask_code(&h, r#"{"valid_secs":300}"#).await;
+    assert_eq!(r.json()["valid_secs"], 300, "{r:?}");
+    let long = r.json()["code"].as_str().expect("a code").to_owned();
+    let r = ask_code(&h, r#"{"valid_secs":300}"#).await;
+    let over = r.json()["code"].as_str().expect("a code").to_owned();
+
+    h.clock.advance(Duration::from_secs(61));
+    let r = exchange(&h, &plain).await;
+    assert_eq!(r.status, 401, "the plain code is still a minute: {r:?}");
+    let r = exchange(&h, &long).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let r = exchange(&h, &long).await;
+    assert_eq!(r.status, 401, "once: {r:?}");
+
+    h.clock.advance(Duration::from_secs(240));
+    let r = exchange(&h, &over).await;
+    assert_eq!(r.status, 401, "{r:?}");
+}
+
 /// Exchange a code the way the browser does: with its Origin.
 async fn exchange(h: &Harness, code: &str) -> Reply {
     let origin = h.origin();
@@ -1693,6 +1736,7 @@ macro_rules! security_matrix {
         an_event_stream_ends_with_its_session,
         a_pairing_code_is_good_once,
         a_pairing_code_expires,
+        a_pairing_code_lasts_longer_only_when_asked_and_five_minutes_at_most,
         a_pairing_code_cannot_be_got_without_the_control_secret,
         a_token_is_never_echoed,
         exchange_attempts_are_rate_limited,

@@ -36,6 +36,22 @@ pub fn pair_link(way: &PhoneWay, port: u16, namespace: &str, code: &str) -> Stri
 /// How long a pairing code is good, in seconds (the hub's rule; the page of a code hides it after that).
 pub const PAIR_SECONDS: u64 = 60;
 
+/// The most minutes a command may ask a phone code to last (`--valid=<minutes>`).
+pub const MAX_PAIR_MINUTES: u32 = 5;
+
+/// The minutes of `--valid=<minutes>`: a whole number from 1 to [`MAX_PAIR_MINUTES`].
+///
+/// # Errors
+///
+/// A text for the person.
+pub fn valid_minutes(text: &str) -> Result<u32, String> {
+    text.parse::<u32>()
+        .ok()
+        .filter(|m| (1..=MAX_PAIR_MINUTES).contains(m))
+        .filter(|_| text.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("--valid takes minutes from 1 to {MAX_PAIR_MINUTES}, not {text:?}"))
+}
+
 /// The name of the page of a pairing code in the settings folder of the app ([`show_qr`]).
 pub const QR_FILE: &str = "pair-qr.html";
 
@@ -152,6 +168,11 @@ fn html_text(text: &str) -> String {
 ///
 /// The text is too long for a QR code.
 pub fn qr_page(text: &str, caption: &str) -> Result<String, String> {
+    qr_page_for(text, caption, PAIR_SECONDS)
+}
+
+/// [`qr_page`] that hides the code after `seconds`.
+fn qr_page_for(text: &str, caption: &str, seconds: u64) -> Result<String, String> {
     const QUIET: usize = 4;
     let code = qr_code(text)?;
     let width = code.width();
@@ -177,8 +198,8 @@ pub fn qr_page(text: &str, caption: &str) -> Result<String, String> {
   body {{ margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; box-sizing: border-box; }}
   svg {{ width: min(80vh, 92vw); height: auto; }}
   code {{ font: 13px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; text-align: center; }}
-  .code {{ display: flex; flex-direction: column; align-items: center; gap: 12px; animation: gone 0s {PAIR_SECONDS}s forwards; }}
-  .over {{ visibility: hidden; position: absolute; animation: come 0s {PAIR_SECONDS}s forwards; }}
+  .code {{ display: flex; flex-direction: column; align-items: center; gap: 12px; animation: gone 0s {seconds}s forwards; }}
+  .over {{ visibility: hidden; position: absolute; animation: come 0s {seconds}s forwards; }}
   @keyframes gone {{ to {{ visibility: hidden; }} }}
   @keyframes come {{ to {{ visibility: visible; }} }}
 </style>
@@ -205,7 +226,11 @@ pub fn qr_page(text: &str, caption: &str) -> Result<String, String> {
 /// The text is too long for a QR code, the file cannot be written, or the system could not open it (the file is
 /// removed again then).
 pub fn show_qr(dir: &Path, text: &str, caption: &str) -> Result<PathBuf, String> {
-    let page = qr_page(text, caption)?;
+    show_qr_for(dir, text, caption, PAIR_SECONDS)
+}
+
+fn show_qr_for(dir: &Path, text: &str, caption: &str, seconds: u64) -> Result<PathBuf, String> {
+    let page = qr_page_for(text, caption, seconds)?;
     let path = dir.join(QR_FILE);
     write_private(&path, page.as_bytes())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
@@ -232,12 +257,42 @@ pub async fn present_pairing(
     hint: &str,
     window: bool,
 ) -> Result<(), String> {
+    present(dir, link, caption, hint, window, PAIR_SECONDS).await
+}
+
+/// [`present_pairing`] for a link of [`pairing_link_valid`]: the picture hides the code after those minutes and the
+/// command ends then. The `hint` of the caller should name the same time.
+///
+/// # Errors
+///
+/// As [`present_pairing`].
+pub async fn present_pairing_valid(
+    dir: &Path,
+    link: &str,
+    caption: &str,
+    hint: &str,
+    window: bool,
+    minutes: u32,
+) -> Result<(), String> {
+    let seconds = u64::from(minutes.clamp(1, MAX_PAIR_MINUTES)) * 60;
+    present(dir, link, caption, hint, window, seconds).await
+}
+
+async fn present(
+    dir: &Path,
+    link: &str,
+    caption: &str,
+    hint: &str,
+    window: bool,
+    seconds: u64,
+) -> Result<(), String> {
     use std::io::{IsTerminal, Write};
     let qr = qr_terminal(link)?;
-    let shown = (window && std::io::stdout().is_terminal()).then(|| show_qr(dir, link, caption));
+    let shown = (window && std::io::stdout().is_terminal())
+        .then(|| show_qr_for(dir, link, caption, seconds));
     let note = match &shown {
         Some(Ok(_)) => format!(
-            "The code is also open as a picture in a window. This command ends when the code is over ({PAIR_SECONDS} s).
+            "The code is also open as a picture in a window. This command ends when the code is over ({seconds} s).
 "
         ),
         Some(Err(e)) => format!("No window with the code: {e}
@@ -260,7 +315,7 @@ pub async fn present_pairing(
             .map_err(|e| format!("cannot write the pairing code: {e}"))?;
     }
     if matches!(shown, Some(Ok(_))) {
-        tokio::time::sleep(std::time::Duration::from_secs(PAIR_SECONDS)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
         forget_qr(dir);
     }
     Ok(())
@@ -332,11 +387,50 @@ pub async fn pairing_link(
 ) -> Result<String, String> {
     let (port, secret) = control(dir, identity).await?;
     let doc = post(port, &secret, "/api/control/pair", "{}").await?;
-    let code = doc["code"]
+    Ok(pair_link(way, port, identity.route_ns, code_of(&doc)?))
+}
+
+/// [`pairing_link`] with a code that is good for `minutes` (1 to [`MAX_PAIR_MINUTES`]), still once. For the person
+/// who has only the phone at hand and needs time to carry the link over to the app.
+///
+/// # Errors
+///
+/// As [`pairing_link`], minutes out of range, or a hub that does not know how to make a longer code (it is older:
+/// restart it).
+pub async fn pairing_link_valid(
+    dir: &Path,
+    identity: &AppIdentity,
+    way: &PhoneWay,
+    minutes: u32,
+) -> Result<String, String> {
+    if !(1..=MAX_PAIR_MINUTES).contains(&minutes) {
+        return Err(format!("a code lasts 1 to {MAX_PAIR_MINUTES} minutes"));
+    }
+    let seconds = u64::from(minutes) * 60;
+    let (port, secret) = control(dir, identity).await?;
+    let body = serde_json::json!({ "valid_secs": seconds }).to_string();
+    let doc = post(port, &secret, "/api/control/pair", &body).await?;
+    lasts(&doc, seconds)?;
+    Ok(pair_link(way, port, identity.route_ns, code_of(&doc)?))
+}
+
+fn code_of(doc: &Value) -> Result<&str, String> {
+    doc["code"]
         .as_str()
         .filter(|c| c.len() == 32 && c.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("the hub gave no code")?;
-    Ok(pair_link(way, port, identity.route_ns, code))
+        .ok_or_else(|| "the hub gave no code".to_owned())
+}
+
+/// A hub that does not read the body gives its usual minute and says nothing of it: that code is not handed out.
+fn lasts(doc: &Value, seconds: u64) -> Result<(), String> {
+    if doc["valid_secs"] == seconds {
+        Ok(())
+    } else {
+        Err(
+            "the running hub is older and makes no longer codes: restart it, or leave --valid out"
+                .to_owned(),
+        )
+    }
 }
 
 /// The paired devices of the running hub, one line each: id, name, level, whether it can confirm a trigger, when it
@@ -419,6 +513,29 @@ mod tests {
     use super::*;
 
     const CODE: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_minutes_of_a_code_are_one_to_five() {
+        assert_eq!(valid_minutes("1"), Ok(1));
+        assert_eq!(valid_minutes("5"), Ok(5));
+        for bad in ["", "0", "6", "+2", "-1", "1.5", " 2", "2m", "99999999999"] {
+            assert!(valid_minutes(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_hub_that_does_not_say_how_long_the_code_lasts_is_not_believed() {
+        assert!(lasts(&serde_json::json!({ "valid_secs": 300 }), 300).is_ok());
+        assert!(lasts(&serde_json::json!({ "valid_secs": 60 }), 300).is_err());
+        assert!(lasts(&serde_json::json!({ "code": CODE }), 300).is_err());
+    }
+
+    #[test]
+    fn the_page_of_a_longer_code_hides_it_later() {
+        let page = qr_page_for("x", "y", 300).unwrap();
+        assert!(page.contains("gone 0s 300s"), "{page}");
+        assert!(qr_page("x", "y").unwrap().contains("gone 0s 60s"));
+    }
 
     #[test]
     fn the_link_names_the_way_the_app_and_the_code_in_the_fragment() {

@@ -295,7 +295,8 @@ pub struct PairingStore {
     ttl: Duration,
     max: usize,
     clock: Arc<dyn Clock>,
-    codes: Mutex<Vec<(Secret, Duration)>>,
+    /// Each open code with when it was made and how long it is good.
+    codes: Mutex<Vec<(Secret, Duration, Duration)>>,
 }
 
 impl PairingStore {
@@ -309,20 +310,35 @@ impl PairingStore {
         }
     }
 
+    /// The lifetime of a code made without one of its own.
+    #[must_use]
+    pub fn ttl(&self) -> Duration {
+        self.ttl
+    }
+
     /// Make a code. At most a few are open at once; the oldest goes first.
     ///
     /// # Errors
     ///
     /// [`RandomError`] when the system has no random source.
     pub fn mint(&self) -> Result<Secret, RandomError> {
+        self.mint_for(self.ttl)
+    }
+
+    /// [`PairingStore::mint`] with a lifetime of this code alone, instead of the one of the store.
+    ///
+    /// # Errors
+    ///
+    /// [`RandomError`] when the system has no random source.
+    pub fn mint_for(&self, ttl: Duration) -> Result<Secret, RandomError> {
         let code = Secret::generate(CODE_BYTES)?;
         let now = self.clock.now();
         let mut codes = lock(&self.codes);
-        codes.retain(|(_, born)| now.saturating_sub(*born) < self.ttl);
+        codes.retain(|(_, born, good)| now.saturating_sub(*born) < *good);
         if codes.len() >= self.max {
             codes.remove(0);
         }
-        codes.push((code.clone(), now));
+        codes.push((code.clone(), now, ttl));
         Ok(code)
     }
 
@@ -334,10 +350,10 @@ impl PairingStore {
         };
         let now = self.clock.now();
         let mut codes = lock(&self.codes);
-        codes.retain(|(_, born)| now.saturating_sub(*born) < self.ttl);
+        codes.retain(|(_, born, good)| now.saturating_sub(*born) < *good);
         // Look at every entry, whichever one matches.
         let mut found = None;
-        for (i, (code, _)) in codes.iter().enumerate() {
+        for (i, (code, _, _)) in codes.iter().enumerate() {
             if code.matches(&given) {
                 found = Some(i);
             }
@@ -721,6 +737,25 @@ mod tests {
         let code = store.mint().unwrap().to_hex();
         assert!(store.redeem(&code));
         assert!(!store.redeem(&code));
+    }
+
+    #[test]
+    fn a_code_made_for_longer_keeps_its_own_lifetime() {
+        let c = Arc::new(ManualClock::new());
+        let store = PairingStore::new(c.clone(), Duration::from_secs(60));
+        let short = store.mint().unwrap().to_hex();
+        let long = store.mint_for(Duration::from_secs(300)).unwrap().to_hex();
+        c.advance(Duration::from_secs(60));
+        // A new code drops what is over, not what is still good.
+        let _ = store.mint().unwrap();
+        assert!(!store.redeem(&short));
+        c.advance(Duration::from_secs(239));
+        assert!(store.redeem(&long));
+        assert!(!store.redeem(&long), "once, also when it lasts longer");
+
+        let over = store.mint_for(Duration::from_secs(300)).unwrap().to_hex();
+        c.advance(Duration::from_secs(300));
+        assert!(!store.redeem(&over));
     }
 
     #[test]
