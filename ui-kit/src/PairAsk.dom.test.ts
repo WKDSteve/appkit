@@ -25,7 +25,7 @@ const words: PairAskWords = {
 
 const open = { name: 'Fairphone', number: '012345' };
 
-function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }) {
+function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }, taken = true) {
   const calls: string[] = [];
   const it: PairAsker = {
     kept: async () => kept,
@@ -37,7 +37,12 @@ function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }) {
       calls.push('check');
       return answers.shift() ?? { state: 'waiting', ...open };
     },
-    confirm: async (yes) => void calls.push(`confirm ${yes}`),
+    confirm: async (yes, number) => {
+      calls.push(`confirm ${yes} ${number}`);
+      // Not taken: another question is open by now.
+      if (!taken) kept = { state: 'confirm', name: 'Fairphone', number: '999999' };
+      return taken;
+    },
     cancel: async () => void calls.push('cancel'),
   };
   return { it, calls };
@@ -83,7 +88,7 @@ describe('pairing without a code on the phone', () => {
     expect(onpaired).not.toHaveBeenCalled();
     button('Yes').click();
     await tick();
-    expect(a.calls.at(-1)).toBe('confirm true');
+    expect(a.calls.at(-1)).toBe('confirm true 012345');
     expect(onpaired).toHaveBeenCalledOnce();
   });
 
@@ -92,9 +97,18 @@ describe('pairing without a code on the phone', () => {
     const onpaired = await build(a);
     button('No').click();
     await tick();
-    expect(a.calls).toEqual(['confirm false']);
+    expect(a.calls).toEqual(['confirm false 012345']);
     expect(text()).toContain('Remove the device on the PC.');
     expect(onpaired).not.toHaveBeenCalled();
+  });
+
+  it('pairs nothing when the question shown is not the open one any more, and shows the open one', async () => {
+    const a = asker([], { state: 'confirm', ...open }, false);
+    const onpaired = await build(a);
+    button('Yes').click();
+    await tick();
+    expect(onpaired).not.toHaveBeenCalled();
+    expect(text()).toContain('999 999');
   });
 
   it('asks on only while a request waits, and says when the PC said no', async () => {

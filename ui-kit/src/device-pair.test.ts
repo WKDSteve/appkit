@@ -94,7 +94,7 @@ describe('pairing without a code in the page', () => {
     expect(p.store.value).toBe(earlier);
 
     const keys = p.pending.value?.keys;
-    await p.page().confirm(true);
+    await p.page().confirm(true, p.state.number);
     expect(p.store.value).toMatchObject({ id: DEVICE, keys });
     expect(p.pending.value).toBeNull();
   });
@@ -106,7 +106,7 @@ describe('pairing without a code in the page', () => {
     await p.page().ask('Fairphone');
     p.state.status = 'approved';
     await p.page().check();
-    await p.page().confirm(false);
+    await p.page().confirm(false, p.state.number);
     expect(p.store.value).toBe(earlier);
     expect(p.pending.value).toBeNull();
   });
@@ -172,13 +172,35 @@ describe('pairing without a code in the page', () => {
     expect(p.state.paths).toEqual([]);
   });
 
+  it('takes no answer about another number', async () => {
+    const p = phone();
+    await p.page().ask('Fairphone');
+    p.state.status = 'approved';
+    await p.page().check();
+    for (const yes of [true, false]) expect(await p.page().confirm(yes, 'not shown')).toBe(false);
+    expect(p.store.value).toBeNull();
+    expect(p.pending.value?.device).toBe(DEVICE);
+  });
+
+  it('is void once a code paired the page meanwhile', async () => {
+    const p = phone();
+    await p.page().ask('Fairphone');
+    p.state.status = 'approved';
+    await p.page().check();
+    const coded = { id: 'ef'.repeat(16) } as DeviceRecord;
+    p.store.value = coded;
+    expect(await p.page().confirm(true, p.state.number)).toBe(false);
+    expect(p.store.value).toBe(coded);
+    expect(p.pending.value).toBeNull();
+  });
+
   it('forgets a question left over a device record that is kept already', async () => {
     const p = phone();
     await p.page().ask('Fairphone');
     p.state.status = 'approved';
     await p.page().check();
     const left = p.pending.value!;
-    await p.page().confirm(true);
+    await p.page().confirm(true, p.state.number);
     p.pending.value = left;
     expect(await p.page().kept()).toEqual({ state: 'none' });
     expect(p.pending.value).toBeNull();

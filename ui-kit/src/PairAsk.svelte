@@ -12,8 +12,11 @@
     ask(name: string): Promise<PairView>;
     /** How the open request stands. */
     check(): Promise<PairView>;
-    /** The person's answer to the question; yes keeps the pairing. */
-    confirm(yes: boolean): Promise<void>;
+    /**
+     * The person's answer to the question about `number`, the one shown; yes keeps the pairing. `false`: that question
+     * is not open any more, nothing changed, and `kept` says what is.
+     */
+    confirm(yes: boolean, number: string): Promise<boolean>;
     cancel(): Promise<void>;
   }
 
@@ -124,9 +127,12 @@
     void act(async () => show(await asker.ask(given)));
   }
 
-  function answer(yes: boolean): void {
+  function answer(yes: boolean, number: string): void {
     void act(async () => {
-      await asker.confirm(yes);
+      if (!(await asker.confirm(yes, number))) {
+        show(await asker.kept());
+        return;
+      }
       view = { state: 'none' };
       if (yes) onpaired();
       else note = words.refused;
@@ -154,8 +160,8 @@
     <p class="number">{view.number.slice(0, 3)} {view.number.slice(3)}</p>
     <p id="{uid}-question">{words.question}</p>
     <div class="answers" role="group" aria-labelledby="{uid}-question">
-      <button type="button" disabled={busy} onclick={() => answer(true)}>{words.yes}</button>
-      <button type="button" disabled={busy} onclick={() => answer(false)}>{words.no}</button>
+      <button type="button" disabled={busy} onclick={() => view.state === 'confirm' && answer(true, view.number)}>{words.yes}</button>
+      <button type="button" disabled={busy} onclick={() => view.state === 'confirm' && answer(false, view.number)}>{words.no}</button>
     </div>
   {:else}
     <form onsubmit={ask}>

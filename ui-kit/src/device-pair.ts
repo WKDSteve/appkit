@@ -21,6 +21,8 @@ export interface PendingRecord {
   device?: string;
   /** Which `ask` this is, of any tab; `request` is empty until the hub took it. */
   begun: string;
+  /** The device id in use when this was asked; once another one is (a code was used meanwhile), this is void. */
+  over: string | null;
 }
 
 export interface PendingStore {
@@ -131,10 +133,12 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
     // Nothing, or an `ask` that the hub has not taken yet.
     if (kept === null || kept.request === '') return null;
     // The device record was saved and the question not forgotten (the page ended in between): nothing is left to ask.
-    const settled = kept.device !== undefined && (await deps.store.load())?.id === kept.device;
-    if (!settled && now() < kept.until) return kept;
+    const current = (await deps.store.load())?.id ?? null;
+    const settled = kept.device !== undefined && current === kept.device;
+    const superseded = settled || current !== kept.over;
+    if (!superseded && now() < kept.until) return kept;
     await deps.pending.clear();
-    return settled ? null : 'gone';
+    return superseded ? null : 'gone';
   }
 
   const shown = (kept: PendingRecord | 'gone' | null): PairView =>
@@ -156,7 +160,8 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         rPhone: [...random].map((b) => b.toString(16).padStart(2, '0')).join(''),
       };
       const begun = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      const draft: PendingRecord = { request: '', hub: '', name: offer.name, number: '', keys, confirmKeys, until: now() + ASK_MS, begun };
+      const over = (await deps.store.load())?.id ?? null;
+      const draft: PendingRecord = { request: '', hub: '', name: offer.name, number: '', keys, confirmKeys, until: now() + ASK_MS, begun, over };
       // Kept before the hub hears of it: a page that cannot keep anything fails here (`no_storage`), not after the PC
       // took the request; and a cancel or another `ask`, of any tab, takes this draft away.
       await inOrder(() => deps.pending.save(draft));
@@ -181,12 +186,13 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         confirmKeys,
         until: now() + ASK_MS,
         begun,
+        over,
       };
       return inOrder(async () => {
         // Given up or begun anew meanwhile.
         if ((await deps.pending.load())?.begun !== begun) return shown(await open());
         await deps.pending.save(record);
-        return view(record);
+        return shown(await open());
       });
     },
 
@@ -219,13 +225,14 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
       });
     },
 
-    confirm: (yes) =>
+    confirm: (yes, number) =>
       inOrder(async () => {
         const kept = await open();
-        if (kept === null || kept === 'gone' || kept.device === undefined) return;
+        if (kept === null || kept === 'gone' || kept.device === undefined || kept.number !== number) return false;
         // Only yes replaces the keys in use.
         if (yes) await deps.store.save({ id: kept.device, keys: kept.keys, confirmKeys: kept.confirmKeys });
         await deps.pending.clear();
+        return true;
       }),
 
     cancel: () => inOrder(() => deps.pending.clear()),
