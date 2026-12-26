@@ -47,6 +47,13 @@ impl Paired {
 struct File {
     schema: u32,
     paired: Paired,
+    /// The key slot of this pairing (`crate::pairing`); left out for slot 0, the one pairing by code uses.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    keys: u8,
+}
+
+fn is_zero(slot: &u8) -> bool {
+    *slot == 0
 }
 
 /// The file of the pairing, in the app's private data folder (excluded from backups by the app's manifest).
@@ -97,9 +104,28 @@ impl StateFile {
     ///
     /// The folder cannot be written.
     pub fn save(&self, paired: &Paired) -> std::io::Result<()> {
+        self.save_with_keys(paired, 0)
+    }
+
+    /// The key slot of the kept pairing: 0 unless it was made without a code over an earlier one.
+    #[must_use]
+    pub fn keys_slot(&self) -> u8 {
+        std::fs::read(&self.path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
+            .map_or(0, |f| f.keys.min(1))
+    }
+
+    /// [`StateFile::save`] for a pairing whose keys are in another slot.
+    ///
+    /// # Errors
+    ///
+    /// The folder cannot be written.
+    pub fn save_with_keys(&self, paired: &Paired, keys: u8) -> std::io::Result<()> {
         let text = serde_json::to_vec_pretty(&File {
             schema: SCHEMA,
             paired: paired.clone(),
+            keys,
         })
         .map_err(std::io::Error::other)?;
         if let Some(dir) = self.path.parent() {
@@ -169,6 +195,7 @@ mod tests {
         let good = serde_json::to_string(&File {
             schema: SCHEMA,
             paired: paired(),
+            keys: 0,
         })
         .unwrap();
         for bad in [

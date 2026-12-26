@@ -21,6 +21,7 @@
 
 pub mod cache;
 pub mod link;
+pub mod pairing;
 pub mod release;
 pub mod request;
 pub mod state;

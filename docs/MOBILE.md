@@ -222,6 +222,9 @@ For a phone that cannot scan the PC's screen. It asks, the PC decides:
    device. It keeps the pairing only once its person has answered "Did your PC accept this number?" with yes,
    and replaces an earlier pairing only then.
 
+A phone app has `appkit_mobile::pairing` for this: it keeps the request over restarts (never a key), makes the new keys
+in the slot the pairing in use does not have, and takes them over only on yes.
+
 If the person at the phone says no although the request was approved, the device is in the list on the PC all the same
 and is revoked there.
 

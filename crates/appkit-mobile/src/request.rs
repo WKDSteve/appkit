@@ -228,7 +228,7 @@ pub async fn pairing_answer(
 }
 
 #[cfg(all(test, feature = "software-signer"))]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
@@ -241,7 +241,9 @@ mod tests {
 
     /// A hub as far as these routes go: it checks the commitment and keeps the number it would compute.
     #[derive(Default)]
-    struct FakeHub {
+    pub(crate) struct FakeHub {
+        /// What the status question answers; empty: approved.
+        status: Mutex<&'static str>,
         commit: Mutex<String>,
         number: Mutex<String>,
         /// The id the status answer names.
@@ -276,7 +278,10 @@ mod tests {
                     json!({ "status": "waiting" })
                 }
                 DEVICE_STATUS_PATH => json!({
-                    "status": "approved",
+                    "status": match *self.status.lock().unwrap() {
+                        "" => "approved",
+                        other => other,
+                    },
                     "device": ID,
                     "hub": *self.answers_as.lock().unwrap(),
                 }),
@@ -293,7 +298,13 @@ mod tests {
         }
     }
 
-    fn hub(protocol: u32) -> Arc<FakeHub> {
+    impl FakeHub {
+        pub(crate) fn says(&self, status: &'static str) {
+            *self.status.lock().unwrap() = status;
+        }
+    }
+
+    pub(crate) fn hub(protocol: u32) -> Arc<FakeHub> {
         Arc::new(FakeHub {
             protocol,
             answers_as: Mutex::new(HUB.to_owned()),
