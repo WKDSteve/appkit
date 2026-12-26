@@ -181,6 +181,10 @@ An app's hub offers (with `appkit-hub::phone`):
 
 Without `--tailnet` the link names the loopback port, for a phone behind an SSH tunnel.
 
+The page on the PC shows the same as a view of its own (`appkit-ui/Devices.svelte`): the pairing requests, and under
+them the paired devices with their removal (`GET /api/devices`, `POST /api/devices/revoke`; the PC only, never a
+device). The level stays with the command.
+
 The QR code is shown twice (`appkit-hub::phone`): in the terminal, black on white by escape sequences whatever the
 theme (`qr_terminal`; a pipe or a file gets the plain half blocks), and as a picture on a page of its own
 (`show_qr`: `pair-qr.html` in the settings folder of the app, for the person only, opened with the program the system

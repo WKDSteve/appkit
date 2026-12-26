@@ -12,6 +12,7 @@ import EmojiPicker from './EmojiPicker.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
 import { HubClient } from './client';
+import Devices from './Devices.svelte';
 import PairRequests from './PairRequests.svelte';
 import SignOutButton from './SignOutButton.svelte';
 import VideoFloat from './VideoFloat.svelte';
@@ -109,6 +110,33 @@ describe('axe on the widgets', () => {
     vi.advanceTimersByTime(2000);
     expect((document.getElementById(TIP_ID) as HTMLElement).hidden).toBe(false);
     vi.useRealTimers();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('Devices with a paired device', async () => {
+    const devices = [{ id: 'aa', name: 'Fairphone', level: 'change', paired: 1, last_used: null }];
+    const fetchFn = async (url: string) =>
+      new Response(JSON.stringify(String(url).includes('requests') ? { requests: [] } : { devices }), { status: 200 });
+    const text = () => 'words';
+    const requests = {
+      title: 'Pairing requests', empty: 'None', about: text, numberLabel: text, accept: 'Accept', deny: 'Deny',
+      accepted: text, wrong: text, closed: 'Closed', denied: 'Denied', paused: text, resume: 'Resume', full: 'Full',
+      known: 'Known', gone: 'Gone', failed: 'Failed',
+    };
+    app = mount(Devices, {
+      target: document.body,
+      props: {
+        client: new HubClient(fetchFn as typeof fetch, '/api/testing'),
+        interval: 60_000,
+        words: {
+          title: 'Paired devices', empty: 'None', about: text, remove: 'Remove', removeNamed: (n: string) => `Remove ${n}`,
+          ask: text, keep: 'Keep', removed: text, failed: 'Failed', requests,
+        },
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flushSync();
+    expect(document.querySelectorAll('li button')).toHaveLength(1);
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
   });
 
