@@ -116,7 +116,6 @@
     <PairRequests {client} words={words.requests} {interval} onpaired={() => void refresh()} />
     <section aria-labelledby="{uid}-title">
       <h3 id="{uid}-title" tabindex="-1" bind:this={heading}>{words.title}</h3>
-      <p class="note" role="status">{note}</p>
       {#if devices !== null}
         <ul>
           {#each devices as d (d.id)}
@@ -134,6 +133,7 @@
           {/each}
         </ul>
       {/if}
+      <p class="note" role="status">{note}</p>
     </section>
     <dialog bind:this={dialog} aria-labelledby="{uid}-ask" onclose={() => (asking = null)}>
       <p id="{uid}-ask">{asking ? words.ask(asking.name) : ''}</p>
@@ -151,6 +151,9 @@
   section {
     display: grid;
     gap: 0.6rem;
+  }
+  .devices {
+    gap: 1.5rem;
   }
   h3,
   p,
@@ -193,6 +196,9 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow-wrap: anywhere;
+  }
+  dialog::backdrop {
+    background: var(--backdrop);
   }
   .answers {
     display: flex;
