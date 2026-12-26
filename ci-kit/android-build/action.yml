@@ -1,0 +1,61 @@
+# ci-kit/android-build: the unsigned release package of a Tauri app, as an artifact. For a job with `contents: read`
+# and no secret: everything the app and its dependencies run, runs here. JDK, SDK and NDK are those of the runner image.
+name: ci-kit android build
+description: Build the unsigned aarch64 release APK and hand it on as an artifact.
+
+inputs:
+  page:
+    description: The commands that build the page, run from the top of the checkout.
+    required: true
+  mobile-dir:
+    description: The Tauri project.
+    default: mobile
+  version-code:
+    required: true
+  node-version:
+    required: true
+  pnpm-version:
+    required: true
+  tauri-cli-version:
+    required: true
+  artifact:
+    default: android-unsigned
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: ${{ inputs.node-version }}
+    - shell: bash
+      env:
+        PNPM: ${{ inputs.pnpm-version }}
+        TAURI_CLI: ${{ inputs.tauri-cli-version }}
+      run: |
+        npm install --global "pnpm@$PNPM"
+        rustup toolchain install stable --profile minimal --no-self-update
+        rustup default stable
+        rustup target add aarch64-linux-android
+        cargo install tauri-cli --version "=$TAURI_CLI" --locked
+    - shell: bash
+      env:
+        PAGE: ${{ inputs.page }}
+      run: eval "$PAGE"
+    - shell: bash
+      working-directory: ${{ inputs.mobile-dir }}
+      env:
+        VERSION_CODE: ${{ inputs.version-code }}
+      run: |
+        export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+        [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || { echo "no version code"; exit 1; }
+        printf '{"bundle":{"android":{"versionCode":%s}}}' "$VERSION_CODE" > "$RUNNER_TEMP/version.json"
+        cargo tauri android build --target aarch64 --apk --config "$RUNNER_TEMP/version.json"
+        mkdir -p "$RUNNER_TEMP/unsigned"
+        find gen/android/app/build/outputs/apk -name '*release*.apk' -exec cp {} "$RUNNER_TEMP/unsigned/" \;
+        [ "$(find "$RUNNER_TEMP/unsigned" -name '*.apk' | wc -l)" = 1 ] || { echo "expected one release APK"; exit 1; }
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/unsigned/*.apk
+        if-no-files-found: error
+        retention-days: 1
