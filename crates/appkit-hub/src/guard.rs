@@ -900,14 +900,16 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
     // from a dry run, so the route has a coarse limit here for everything sent to it, and its
     // writes are counted again, strictly, once the handler has read the body.
     if mutation {
-        let limit = if is_request_path(parts.uri.path()) {
-            &st.request_limit
+        // The phone's questions about a pairing are counted by who asks.
+        let allowed = if is_request_path(parts.uri.path()) {
+            st.request_limit
+                .allow(crate::pair_routes::sender(&parts.headers).as_deref())
         } else if st.guard_rules.is_coarse(parts.uri.path()) {
-            &st.ops_limit
+            st.ops_limit.allow()
         } else {
-            &st.post_limit
+            st.post_limit.allow()
         };
-        if !limit.allow() {
+        if !allowed {
             return too_many();
         }
     }

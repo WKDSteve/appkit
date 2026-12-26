@@ -2805,6 +2805,20 @@ pub async fn a_phone_pairs_without_a_code(s: &dyn Subject, tailnet: &str) {
     let code = mint_code(&h).await;
     let r = exchange(&h, &code).await;
     assert_eq!(r.status, 200, "{r:?}");
+
+    // One sender that asks without end does not stop another.
+    let mut limited = false;
+    for _ in 0..70 {
+        let r = through_tailnet(&h, tailnet, "POST", DEVICE_STATUS_PATH, &sender, &status).await;
+        limited |= r.body.contains("rate_limited");
+    }
+    assert!(limited, "a flood from one sender is not limited");
+    let other = [
+        ("Origin", origin.as_str()),
+        ("X-Forwarded-For", "100.64.0.8"),
+    ];
+    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &other, &ask).await;
+    assert_eq!(r.status, 200, "{r:?}");
 }
 
 /// A request through the tailnet (`GuardRules::with_tailnet_name`): the `Host` is the tailnet name and the origin its

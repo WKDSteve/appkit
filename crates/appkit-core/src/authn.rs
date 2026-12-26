@@ -540,6 +540,51 @@ impl RateLimiter {
     }
 }
 
+/// A rate limit counted per sender, with a higher one for everyone together: one sender cannot use up the room of
+/// the others. All senders that are not named share one count.
+pub struct SenderLimiter {
+    each: usize,
+    all: usize,
+    window: Duration,
+    clock: Arc<dyn Clock>,
+    hits: Mutex<VecDeque<(Duration, Option<String>)>>,
+}
+
+impl SenderLimiter {
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>, each: usize, all: usize, window: Duration) -> Self {
+        Self {
+            each,
+            all,
+            window,
+            clock,
+            hits: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    /// Count one event of `sender`; false when it is over a limit (and not counted).
+    #[must_use]
+    pub fn allow(&self, sender: Option<&str>) -> bool {
+        let now = self.clock.now();
+        let mut hits = lock(&self.hits);
+        while hits
+            .front()
+            .is_some_and(|(t, _)| now.saturating_sub(*t) >= self.window)
+        {
+            hits.pop_front();
+        }
+        let own = hits
+            .iter()
+            .filter(|(_, who)| who.as_deref() == sender)
+            .count();
+        if own >= self.each || hits.len() >= self.all {
+            return false;
+        }
+        hits.push_back((now, sender.map(str::to_owned)));
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,6 +592,19 @@ mod tests {
     fn clock() -> (Arc<ManualClock>, Arc<dyn Clock>) {
         let manual = Arc::new(ManualClock::new());
         (Arc::clone(&manual), manual)
+    }
+
+    #[test]
+    fn one_sender_does_not_use_up_the_room_of_the_others() {
+        let (time, clock) = clock();
+        let limit = SenderLimiter::new(clock, 2, 5, Duration::from_secs(60));
+        assert!(limit.allow(Some("a")) && limit.allow(Some("a")));
+        assert!(!limit.allow(Some("a")));
+        assert!(limit.allow(Some("b")) && limit.allow(None) && limit.allow(None));
+        // Everyone together has a limit too.
+        assert!(!limit.allow(Some("c")));
+        time.advance(Duration::from_secs(60));
+        assert!(limit.allow(Some("a")));
     }
 
     #[tokio::test]
