@@ -67,6 +67,17 @@ pub enum PairView {
     Gone,
 }
 
+/// What became of the person's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answered {
+    /// Yes: this pairing is kept now.
+    Paired(Paired),
+    /// No: the new keys are gone, what was paired before stays.
+    Refused,
+    /// No question with that number is open: nothing changed, show [`Pairing::kept`].
+    Ignored,
+}
+
 /// Why a step did not work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingError {
@@ -103,6 +114,31 @@ struct Kept {
     until: u64,
     /// What the hub approved, while the person has not answered.
     approved: Option<Paired>,
+    /// The pairing in use when this was asked: once another one is (a code was used meanwhile), this is void.
+    over: Option<Over>,
+}
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Over {
+    device: String,
+    hub: String,
+}
+
+impl Over {
+    fn of(paired: &Paired) -> Self {
+        Self {
+            device: paired.device.clone(),
+            hub: paired.hub.clone(),
+        }
+    }
+}
+
+enum Found {
+    Nothing,
+    Open(Box<Kept>),
+    /// A request made before the pairing that is in use now, with keys in this slot.
+    Void(u8),
 }
 
 impl Kept {
@@ -187,25 +223,41 @@ impl Pairing {
 
     /// The slot of the pairing in use.
     fn used(&self) -> Result<Option<u8>, PairingError> {
-        Ok(self.state.load()?.map(|_| self.state.keys_slot()))
+        Ok(self.state.current()?.map(|(_, slot)| slot))
     }
 
-    /// The kept request; `None` also when its pairing is the one in use already (the app was ended between keeping
-    /// it and forgetting the question), which is forgotten then.
-    fn open(&self) -> Result<Option<Kept>, PairingError> {
+    /// The kept request. A question whose pairing is the one in use already (the app was ended between keeping it and
+    /// forgetting the question) is forgotten here.
+    fn find(&self) -> Result<Found, PairingError> {
         let Some(kept) = self.read()? else {
-            return Ok(None);
+            return Ok(Found::Nothing);
         };
-        let paired = self.state.load()?;
+        let current = self.state.current()?;
         let settled = kept.approved.as_ref().is_some_and(|a| {
-            paired.is_some_and(|p| p.device == a.device && p.hub == a.hub)
-                && self.state.keys_slot() == kept.slot
+            current
+                .as_ref()
+                .is_some_and(|(p, slot)| Over::of(p) == Over::of(a) && *slot == kept.slot)
         });
         if settled {
             self.forget()?;
-            return Ok(None);
+            return Ok(Found::Nothing);
         }
-        Ok(Some(kept))
+        if current.map(|(p, _)| Over::of(&p)) != kept.over {
+            return Ok(Found::Void(kept.slot));
+        }
+        Ok(Found::Open(Box::new(kept)))
+    }
+
+    /// The open request; a void one is dropped.
+    async fn open(&self, keys: &dyn PairKeys) -> Result<Option<Kept>, PairingError> {
+        Ok(match self.find()? {
+            Found::Nothing => None,
+            Found::Open(kept) => Some(*kept),
+            Found::Void(slot) => {
+                self.drop_request(keys, slot).await?;
+                None
+            }
+        })
     }
 
     /// Drop the request and its keys, never those of the pairing in use.
@@ -224,10 +276,10 @@ impl Pairing {
     /// The kept request cannot be read.
     pub async fn kept(&self, now: u64) -> Result<PairView, PairingError> {
         let _turn = self.turn.lock().await;
-        Ok(match self.open()? {
-            Some(kept) if now < kept.until => kept.view(),
-            Some(_) => PairView::Gone,
-            None => PairView::None,
+        Ok(match self.find()? {
+            Found::Open(kept) if now < kept.until => kept.view(),
+            Found::Open(_) => PairView::Gone,
+            Found::Nothing | Found::Void(_) => PairView::None,
         })
     }
 
@@ -245,14 +297,16 @@ impl Pairing {
         name: &str,
         now: u64,
     ) -> Result<PairView, PairingError> {
-        let (begun, slot, new) = {
+        let (begun, slot, new, over) = {
             let mut turn = self.turn.lock().await;
             *turn += 1;
             self.drop_open(keys).await?;
-            let slot = u8::from(self.used()? == Some(0));
+            let current = self.state.current()?;
+            let slot = u8::from(current.as_ref().is_some_and(|(_, used)| *used == 0));
+            let over = current.map(|(paired, _)| Over::of(&paired));
             // A key left from an earlier try may be on the PC already, which would refuse it.
             keys.delete(slot).await?;
-            (*turn, slot, keys.keys(slot).await?)
+            (*turn, slot, keys.keys(slot).await?, over)
         };
         let asked = ask_pairing(
             transport,
@@ -267,12 +321,15 @@ impl Pairing {
         let turn = self.turn.lock().await;
         if *turn != begun {
             // Given up or begun anew meanwhile: the slot and the file belong to that now.
-            return Ok(self.open()?.map_or(PairView::None, |k| k.view()));
+            return Ok(self.open(keys).await?.map_or(PairView::None, |k| k.view()));
         }
         let pending = match asked {
             Ok(pending) => pending,
             Err(e) => {
-                keys.delete(slot).await?;
+                // A code may have paired into this slot meanwhile.
+                if self.used()? != Some(slot) {
+                    keys.delete(slot).await?;
+                }
                 return Err(e.into());
             }
         };
@@ -282,9 +339,10 @@ impl Pairing {
             slot,
             until: now.saturating_add(ASK_SECONDS),
             approved: None,
+            over,
         };
         self.write(&kept)?;
-        Ok(kept.view())
+        Ok(self.open(keys).await?.map_or(PairView::None, |k| k.view()))
     }
 
     /// Ask how the open request stands; not more often than every two seconds is useful.
@@ -300,7 +358,7 @@ impl Pairing {
     ) -> Result<PairView, PairingError> {
         let asked = {
             let _turn = self.turn.lock().await;
-            let Some(kept) = self.open()? else {
+            let Some(kept) = self.open(keys).await? else {
                 return Ok(PairView::None);
             };
             if now >= kept.until {
@@ -315,7 +373,7 @@ impl Pairing {
         // Without the turn: a cancel or a new request does not wait for the network.
         let answer = pairing_answer(transport, &asked, Limits::default()).await;
         let _turn = self.turn.lock().await;
-        let Some(mut kept) = self.open()? else {
+        let Some(mut kept) = self.open(keys).await? else {
             return Ok(PairView::None);
         };
         if kept.pending.request != asked.request || kept.approved.is_some() {
@@ -346,30 +404,31 @@ impl Pairing {
         }
     }
 
-    /// The person's answer to "did your PC accept this number?". Yes: the pairing is kept in place of an earlier one,
-    /// whose keys are deleted, and returned. No: the new keys are deleted and the earlier pairing stays; the device
-    /// is on the PC and is removed there. `None` also when no approval waits for an answer.
+    /// The person's answer to "did your PC accept this `number`?", the one that was shown. Yes: the pairing is kept
+    /// in place of an earlier one, whose keys are deleted. No: the new keys are deleted and the earlier pairing stays;
+    /// the device is on the PC and is removed there. An answer about another number, or when no question is open,
+    /// changes nothing.
     ///
     /// # Errors
     ///
-    /// The app's folder cannot be written, or after a no the new keys cannot be deleted.
+    /// The app's folder cannot be read or written, or after a no the new keys cannot be deleted.
     pub async fn confirm(
         &self,
         keys: &dyn PairKeys,
         yes: bool,
-    ) -> Result<Option<Paired>, PairingError> {
+        number: &str,
+    ) -> Result<Answered, PairingError> {
         let _turn = self.turn.lock().await;
-        let Some(Kept {
-            slot,
-            approved: Some(paired),
-            ..
-        }) = self.open()?
-        else {
-            return Ok(None);
+        let Some(kept) = self.open(keys).await? else {
+            return Ok(Answered::Ignored);
+        };
+        let slot = kept.slot;
+        let Some(paired) = kept.approved.filter(|_| kept.pending.number == number) else {
+            return Ok(Answered::Ignored);
         };
         if !yes {
             self.drop_request(keys, slot).await?;
-            return Ok(None);
+            return Ok(Answered::Refused);
         }
         let before = self.used()?;
         self.state.save_with_keys(&paired, slot)?;
@@ -378,7 +437,7 @@ impl Pairing {
             // The pairing holds without this; the next request clears the slot.
             let _ = keys.delete(old).await;
         }
-        Ok(Some(paired))
+        Ok(Answered::Paired(paired))
     }
 
     /// Give up the open request, if there is one.
@@ -393,7 +452,7 @@ impl Pairing {
     }
 
     async fn drop_open(&self, keys: &dyn PairKeys) -> Result<(), PairingError> {
-        if let Some(kept) = self.open()? {
+        if let Some(kept) = self.open(keys).await? {
             self.drop_request(keys, kept.slot).await?;
         }
         Ok(())
@@ -457,6 +516,14 @@ mod tests {
         }
     }
 
+    /// What a pairing by code leaves: another pairing, its keys in slot 0.
+    fn coded() -> Paired {
+        Paired {
+            device: "ef".repeat(16),
+            ..earlier()
+        }
+    }
+
     struct Phone {
         dir: Scratch,
         keys: MemoryKeys,
@@ -495,6 +562,15 @@ mod tests {
                 .unwrap()
         }
 
+        /// The answer to the question as it is shown.
+        async fn says_yes(&self, yes: bool) -> Answered {
+            let number = match self.app().kept(1003).await.unwrap() {
+                PairView::Confirm { number, .. } | PairView::Waiting { number, .. } => number,
+                _ => "000000".to_owned(),
+            };
+            self.app().confirm(&self.keys, yes, &number).await.unwrap()
+        }
+
         async fn check(&self, now: u64) -> PairView {
             self.app()
                 .check(self.hub.as_ref(), &self.keys, now)
@@ -524,8 +600,10 @@ mod tests {
         // The question survives a restart; nothing is paired yet.
         assert_eq!(phone.app().kept(2000).await.unwrap(), confirm);
         assert_eq!(phone.state().load().unwrap(), Some(earlier()));
-        let paired = phone.app().confirm(&phone.keys, true).await.unwrap();
-        assert_eq!(phone.state().load().unwrap(), paired);
+        let Answered::Paired(paired) = phone.says_yes(true).await else {
+            panic!("paired");
+        };
+        assert_eq!(phone.state().load().unwrap(), Some(paired));
         assert_eq!(phone.state().keys_slot(), 1);
         assert_eq!(phone.keys.taken(), [0]);
         assert_eq!(phone.app().kept(2000).await.unwrap(), PairView::None);
@@ -538,7 +616,7 @@ mod tests {
         phone.start().await;
         phone.check(1002).await;
         phone.keys.taken();
-        assert_eq!(phone.app().confirm(&phone.keys, false).await.unwrap(), None);
+        assert_eq!(phone.says_yes(false).await, Answered::Refused);
         assert_eq!(phone.keys.taken(), [1]);
         assert_eq!(phone.state().load().unwrap(), Some(earlier()));
         assert_eq!(phone.app().kept(1003).await.unwrap(), PairView::None);
@@ -669,12 +747,17 @@ mod tests {
         phone.check(1002).await;
         let path = phone.dir.join("request.json");
         let left = std::fs::read(&path).unwrap();
-        phone.app().confirm(&phone.keys, true).await.unwrap();
+        let number = match phone.app().kept(1003).await.unwrap() {
+            PairView::Confirm { number, .. } => number,
+            view => panic!("{view:?}"),
+        };
+        phone.says_yes(true).await;
         // As if the app had ended before it forgot the question.
         std::fs::write(&path, left).unwrap();
         phone.keys.taken();
         assert_eq!(phone.app().kept(1003).await.unwrap(), PairView::None);
-        assert_eq!(phone.app().confirm(&phone.keys, false).await.unwrap(), None);
+        let answer = phone.app().confirm(&phone.keys, false, &number).await;
+        assert_eq!(answer.unwrap(), Answered::Ignored);
         assert!(phone.keys.taken().is_empty());
         assert!(phone.state().load().unwrap().is_some());
     }
@@ -686,8 +769,94 @@ mod tests {
         phone.start().await;
         phone.check(1002).await;
         *phone.keys.stuck.lock().unwrap() = true;
-        let paired = phone.app().confirm(&phone.keys, true).await.unwrap();
-        assert!(paired.is_some());
-        assert_eq!(phone.state().load().unwrap(), paired);
+        let Answered::Paired(paired) = phone.says_yes(true).await else {
+            panic!("paired");
+        };
+        assert_eq!(phone.state().load().unwrap(), Some(paired));
+    }
+
+    #[tokio::test]
+    async fn an_answer_about_another_number_changes_nothing() {
+        let phone = Phone::new("pairing-other-number");
+        phone.start().await;
+        let view = phone.check(1002).await;
+        phone.keys.taken();
+        for yes in [true, false] {
+            let answer = phone.app().confirm(&phone.keys, yes, "not shown").await;
+            assert_eq!(answer.unwrap(), Answered::Ignored);
+        }
+        assert_eq!(phone.app().kept(1003).await.unwrap(), view);
+        assert_eq!(phone.state().load().unwrap(), None);
+        assert!(phone.keys.taken().is_empty());
+    }
+
+    /// A transport on which a code pairs the phone while the values are revealed, and the answer is lost.
+    struct CodedMeanwhile {
+        hub: Arc<FakeHub>,
+        state: StateFile,
+    }
+
+    impl Transport for CodedMeanwhile {
+        fn send(
+            &self,
+            request: Request,
+            limits: Limits,
+        ) -> BoxFuture<'_, Result<Response, NetError>> {
+            Box::pin(async move {
+                if request.url.ends_with("/request/reveal") {
+                    self.state.save(&coded()).unwrap();
+                    return Err(NetError::AnswerLost);
+                }
+                self.hub.send(request, limits).await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_leaves_the_keys_a_code_paired_with_meanwhile() {
+        let phone = Phone::new("pairing-coded-during");
+        let transport = Arc::new(CodedMeanwhile {
+            hub: phone.hub.clone(),
+            state: phone.state(),
+        });
+        let asked = phone
+            .app()
+            .start(
+                transport,
+                &phone.keys,
+                &AppRoutes::new("testing-desktop", "testing"),
+                &HubAddress::tailnet("pc.example.ts.net").unwrap(),
+                "Fairphone",
+                1000,
+            )
+            .await;
+        assert!(asked.is_err());
+        // The one delete before the keys were made, none of the slot the code paired into.
+        assert_eq!(phone.keys.taken(), [0]);
+    }
+
+    #[tokio::test]
+    async fn a_code_used_between_the_approval_and_the_yes_voids_the_request() {
+        // Over no earlier pairing the request has slot 0, the one a code takes; over one it has slot 1.
+        for (name, before, deleted) in [
+            ("pairing-coded-same", None, vec![]),
+            ("pairing-coded-other", Some(earlier()), vec![1]),
+        ] {
+            let phone = Phone::new(name);
+            if let Some(paired) = &before {
+                phone.state().save(paired).unwrap();
+            }
+            phone.start().await;
+            let PairView::Confirm { number, .. } = phone.check(1002).await else {
+                panic!("approved");
+            };
+            phone.state().save(&coded()).unwrap();
+            phone.keys.taken();
+            let answer = phone.app().confirm(&phone.keys, true, &number).await;
+            assert_eq!(answer.unwrap(), Answered::Ignored, "{name}");
+            assert_eq!(phone.state().load().unwrap(), Some(coded()), "{name}");
+            assert_eq!(phone.keys.taken(), deleted, "{name}");
+            assert_eq!(phone.app().kept(1003).await.unwrap(), PairView::None);
+        }
     }
 }

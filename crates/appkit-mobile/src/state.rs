@@ -81,6 +81,11 @@ impl StateFile {
     /// The file is there but cannot be read or removed (the folder is not the app's): the app says so rather than
     /// pairing again on top of it.
     pub fn load(&self) -> std::io::Result<Option<Paired>> {
+        Ok(self.current()?.map(|(paired, _)| paired))
+    }
+
+    /// The kept pairing and the slot of its keys, from one read of the file.
+    pub(crate) fn current(&self) -> std::io::Result<Option<(Paired, u8)>> {
         let meta = match std::fs::metadata(&self.path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
@@ -91,7 +96,10 @@ impl StateFile {
             .flatten()
             .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
             .filter(|f| f.schema == SCHEMA)
-            .and_then(|f| f.paired.valid());
+            .and_then(|f| {
+                let slot = f.keys.min(1);
+                Some((f.paired.valid()?, slot))
+            });
         if taken.is_none() {
             self.forget()?;
         }
