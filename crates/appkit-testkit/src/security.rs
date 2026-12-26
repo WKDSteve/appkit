@@ -2823,6 +2823,102 @@ pub async fn a_phone_pairs_without_a_code(s: &dyn Subject, tailnet: &str) {
     assert_eq!(r.status, 200, "{r:?}");
 }
 
+/// The list of the devices and the removing of one are the page's on the PC: no session, a foreign origin and a
+/// device at any level are refused, on the PC and through the tailnet. The list holds no key. A removed device's open
+/// session is dead at once.
+pub async fn the_devices_are_listed_and_removed_on_the_pc_only(s: &dyn Subject, tailnet: &str) {
+    use appkit_hub::guard::{CONTROL_LEVEL_PATH, PAGE_DEVICES_PATH, PAGE_REVOKE_PATH};
+
+    let h = Harness::new(s).await;
+    // A route that asks for a session.
+    let data = h.route(s.data_routes().first().expect("a route with data"));
+    let own = h.origin();
+    let origin = format!("https://{tailnet}");
+    let device = TestDevice::new(11);
+    let code = mint_code(&h).await;
+    let body = serde_json::json!({ "code": code, "name": "Fairphone", "key": device.public() })
+        .to_string();
+    let path = appkit_hub::guard::DEVICE_PAIR_PATH;
+    let r = post(&h, path, &[("Origin", &own)], &body).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let id = r.json()["device"].as_str().expect("a device id").to_owned();
+    let remove = serde_json::json!({ "device": id }).to_string();
+
+    let page = bearer(&session(&h).await);
+    let with_page = [("Origin", own.as_str()), ("Authorization", page.as_str())];
+    let r = get(&h, PAGE_DEVICES_PATH, &[("Authorization", &page)]).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let listed = r.json()["devices"][0].clone();
+    assert_eq!(listed["id"], id.as_str(), "{r:?}");
+    assert_eq!(listed["name"], "Fairphone", "{r:?}");
+    let mut fields: Vec<&str> = listed
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        ["confirm", "id", "last_used", "level", "name", "paired"]
+    );
+    assert!(!r.body.contains(&device.public()), "{r:?}");
+
+    // Without a session, and from another origin.
+    let r = get(&h, PAGE_DEVICES_PATH, &[]).await;
+    assert_eq!(r.status, 401, "{r:?}");
+    let r = post(&h, PAGE_REVOKE_PATH, &[("Origin", &own)], &remove).await;
+    assert_eq!(r.status, 401, "{r:?}");
+    let foreign = [
+        ("Origin", "https://evil.example"),
+        ("Authorization", page.as_str()),
+    ];
+    let r = post(&h, PAGE_REVOKE_PATH, &foreign, &remove).await;
+    assert_eq!(r.status, 403, "{r:?}");
+    // Through the tailnet the page's session is nothing.
+    let extra = [
+        ("Origin", origin.as_str()),
+        ("Authorization", page.as_str()),
+    ];
+    let r = through_tailnet(&h, tailnet, "GET", PAGE_DEVICES_PATH, &extra, "").await;
+    assert_eq!(r.status, 403, "{r:?}");
+    let r = through_tailnet(&h, tailnet, "POST", PAGE_REVOKE_PATH, &extra, &remove).await;
+    assert_eq!(r.status, 403, "{r:?}");
+
+    // A device, at every level.
+    let control = bearer(&h.control);
+    let mut token = String::new();
+    for level in ["read", "create", "change", "trigger"] {
+        let set = serde_json::json!({ "device": id, "level": level }).to_string();
+        let r = post(&h, CONTROL_LEVEL_PATH, &[("Authorization", &control)], &set).await;
+        assert_eq!(r.status, 200, "{level}: {r:?}");
+        let r = device_login(&h, &device, &id, &own).await;
+        assert_eq!(r.status, 200, "{level}: {r:?}");
+        token = bearer(r.json()["token"].as_str().expect("a session"));
+        let r = get(&h, PAGE_DEVICES_PATH, &[("Authorization", &token)]).await;
+        assert_eq!(r.status, 403, "{level}: {r:?}");
+        let extra = [("Origin", own.as_str()), ("Authorization", token.as_str())];
+        let r = post(&h, PAGE_REVOKE_PATH, &extra, &remove).await;
+        assert_eq!(r.status, 403, "{level}: {r:?}");
+    }
+    let r = get(&h, &data, &[("Authorization", &token)]).await;
+    assert_eq!(r.status, 200, "{r:?}");
+
+    // What the page may send: the id and nothing else, and one that exists.
+    let more = serde_json::json!({ "device": id, "more": 1 }).to_string();
+    let r = post(&h, PAGE_REVOKE_PATH, &with_page, &more).await;
+    assert_eq!(r.status, 400, "{r:?}");
+    let unknown = serde_json::json!({ "device": "0".repeat(32) }).to_string();
+    let r = post(&h, PAGE_REVOKE_PATH, &with_page, &unknown).await;
+    assert_eq!(r.status, 404, "{r:?}");
+    let r = post(&h, PAGE_REVOKE_PATH, &with_page, &remove).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let r = get(&h, &data, &[("Authorization", &token)]).await;
+    assert_eq!(r.status, 401, "{r:?}");
+    let r = get(&h, PAGE_DEVICES_PATH, &[("Authorization", &page)]).await;
+    assert_eq!(r.json()["devices"], serde_json::json!([]), "{r:?}");
+}
+
 /// A request through the tailnet (`GuardRules::with_tailnet_name`): the `Host` is the tailnet name and the origin its
 /// `https` form. A device pairs and logs in there and uses its session; the control secret, a pairing code exchanged for
 /// a session and a session that is not a device's are refused; a name close to the tailnet name is no host of ours.

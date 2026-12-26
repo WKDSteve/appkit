@@ -383,3 +383,12 @@ async fn a_read_the_app_named_may_take_longer_than_a_request() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn the_devices_are_listed_and_removed_on_the_pc_only() {
+    appkit_testkit::security::the_devices_are_listed_and_removed_on_the_pc_only(
+        &appkit_testkit::subjects::DemoDevices::new(),
+        appkit_testkit::subjects::TAILNET_NAME,
+    )
+    .await;
+}

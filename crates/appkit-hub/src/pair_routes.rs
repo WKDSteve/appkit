@@ -290,7 +290,7 @@ pub(crate) async fn control_resume<R: Runtime>(State(st): State<Arc<Core<R>>>) -
 }
 
 /// The page on the PC only, also when an app should release one of these routes to devices.
-fn not_the_pc(caller: Option<&axum::Extension<Caller>>) -> Option<Response> {
+pub(crate) fn not_the_pc(caller: Option<&axum::Extension<Caller>>) -> Option<Response> {
     if matches!(caller, Some(axum::Extension(Caller::Pc))) {
         return None;
     }

@@ -257,6 +257,7 @@ pub struct DeviceSessionRequest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeviceRevokeRequest {
     pub device: String,
 }
@@ -574,25 +575,69 @@ pub async fn control_revoke<R: Runtime>(State(st): State<Arc<Core<R>>>, body: By
     let Ok(request) = serde_json::from_slice::<DeviceRevokeRequest>(&body) else {
         return error_body(StatusCode::BAD_REQUEST, "bad_body", "invalid request body");
     };
-    match devices.revoke(&request.device) {
-        Ok(found) => {
-            // Closed also when the file could not be written below: a revoke that half failed still ends the sessions.
-            st.sessions.close_device(&request.device);
-            st.presence.device_revoked(&request.device);
-            if let Some(push) = st.guard_rules.push() {
-                let _ = push.forget(&request.device);
-            }
-            axum::Json(json!({ "revoked": found })).into_response()
-        }
-        Err(_) => {
-            st.sessions.close_device(&request.device);
-            st.presence.device_revoked(&request.device);
-            error_body(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "the list of devices could not be written; the device's sessions are closed",
-            )
-        }
+    match revoke(&st, devices, &request.device) {
+        Some(found) => axum::Json(json!({ "revoked": found })).into_response(),
+        None => not_written(),
+    }
+}
+
+/// Forget a device and end all of its sessions, for the command and the page alike: whether there was one. `None`:
+/// the list could not be written ([`not_written`]).
+fn revoke<R: Runtime>(
+    st: &Core<R>,
+    devices: &crate::devices::DeviceStore,
+    device: &str,
+) -> Option<bool> {
+    let revoked = devices.revoke(device);
+    // Closed also when the file could not be written: a revoke that half failed still ends the sessions.
+    st.sessions.close_device(device);
+    st.presence.device_revoked(device);
+    let found = revoked.ok()?;
+    if let Some(push) = st.guard_rules.push() {
+        let _ = push.forget(device);
+    }
+    Some(found)
+}
+
+fn not_written() -> Response {
+    error_body(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "internal",
+        "the list of devices could not be written; the device's sessions are closed",
+    )
+}
+
+/// The paired devices for the page on the PC: id, name, level, when paired and last used, and whether it can confirm.
+/// No key and nothing made from one.
+pub(crate) async fn page_devices<R: Runtime>(
+    State(st): State<Arc<Core<R>>>,
+    caller: Option<axum::Extension<Caller>>,
+) -> Response {
+    if let Some(refused) = crate::pair_routes::not_the_pc(caller.as_ref()) {
+        return refused;
+    }
+    control_devices(State(st)).await
+}
+
+/// Remove a device from the page on the PC: as the command does; an unknown id is a 404.
+pub(crate) async fn page_revoke<R: Runtime>(
+    State(st): State<Arc<Core<R>>>,
+    caller: Option<axum::Extension<Caller>>,
+    body: Bytes,
+) -> Response {
+    if let Some(refused) = crate::pair_routes::not_the_pc(caller.as_ref()) {
+        return refused;
+    }
+    let Some(devices) = &st.devices else {
+        return no_devices();
+    };
+    let Ok(request) = serde_json::from_slice::<DeviceRevokeRequest>(&body) else {
+        return error_body(StatusCode::BAD_REQUEST, "bad_body", "invalid request body");
+    };
+    match revoke(&st, devices, &request.device) {
+        Some(true) => axum::Json(json!({ "revoked": true })).into_response(),
+        Some(false) => error_body(StatusCode::NOT_FOUND, "unknown_device", "no such device"),
+        None => not_written(),
     }
 }
 

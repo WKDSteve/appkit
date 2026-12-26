@@ -92,6 +92,9 @@ pub const PAGE_REQUESTS_PATH: &str = "/api/devices/requests";
 pub const PAGE_APPROVE_PATH: &str = "/api/devices/requests/approve";
 pub const PAGE_DENY_PATH: &str = "/api/devices/requests/deny";
 pub const PAGE_RESUME_PATH: &str = "/api/devices/requests/resume";
+/// The paired devices for the page on the PC, with its session: the list, and removing one. Never for a device.
+pub const PAGE_DEVICES_PATH: &str = "/api/devices";
+pub const PAGE_REVOKE_PATH: &str = "/api/devices/revoke";
 
 fn is_request_path(path: &str) -> bool {
     matches!(
