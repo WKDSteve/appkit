@@ -1,0 +1,48 @@
+# ci-kit/android-decide: which commit of main gets a new development package, if any. The first job of the workflow
+# `android-dev` of an app; it needs the whole history (checkout with fetch-depth 0) and reads only.
+name: ci-kit android decide
+description: Decide commit and version code of the development package; nothing to do when the app did not change.
+
+inputs:
+  paths:
+    description: What lands in the app (folders and files, separated by blanks).
+    required: true
+  prefix:
+    description: The package is <prefix>-<sha7>.apk.
+    required: true
+  sha:
+    description: For a start by hand, the full SHA of a green commit of main; empty takes the tip.
+    default: ""
+  force:
+    description: "true: build also when nothing in `paths` changed."
+    default: "false"
+
+outputs:
+  build:
+    value: ${{ steps.decide.outputs.build }}
+  sha:
+    value: ${{ steps.decide.outputs.sha }}
+  version-code:
+    value: ${{ steps.decide.outputs.version-code }}
+
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PATHS: ${{ inputs.paths }}
+        PREFIX: ${{ inputs.prefix }}
+        SHA: ${{ inputs.sha }}
+        FORCE: ${{ inputs.force }}
+        RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        RUN_EVENT: ${{ github.event.workflow_run.event }}
+        RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        RUN_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        KIT: ${{ github.action_path }}/..
+      run: |
+        force=()
+        [ "$FORCE" = "true" ] && force=(--force)
+        python3 "$KIT/android_dev.py" decide --paths "$PATHS" --prefix "$PREFIX" "${force[@]}"

@@ -172,3 +172,23 @@ python -m unittest discover -s ci-kit -p "test_*.py" -v
 The tests run the guard against a workflow and take one rule away at a time (`test_ci_kit.py`), and the lean checkout
 against repositories in a temp folder (`test_checkout.py`). The reference
 workflow is the one of tasks-desktop, which takes `plan/` and `check/` from the kit.
+
+## Development builds of the Android app (`android-*`)
+
+Four actions, one job each, so that the key is only ever next to a finished package. The workflow of an app (name it
+`android-dev.yml`) runs after its green CI on `main`:
+
+| Job | Action | Permissions | What it has |
+|---|---|---|---|
+| decide | `android-decide` | `contents: read`, `actions: read` | the history; skips when nothing that lands in the app changed |
+| build | `android-build` | `contents: read` | the sources and their dependencies, no secret |
+| sign | `android-sign` | none | environment `android-dev` (branch `main` only), the unsigned package, no checkout |
+| publish | `android-publish` | `contents: write` | the signed files, no secret, no checkout |
+
+The key is made once with `new-android-dev-key.ps1`, in the maintainer's own terminal. The certificate is pinned in
+the variable `ANDROID_DEV_CERT_SHA256` of the environment, so a commit cannot change what is accepted. Environments of
+a private repository need a paid GitHub plan.
+
+What this does not protect against: the build job runs the app's code and its dependencies, and what they put into
+the package gets signed. The job with the key only makes sure that it is this app, this version code, not a debug
+build, and signed with this key.
