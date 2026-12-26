@@ -200,3 +200,25 @@ async fn the_input_of_a_kept_call_still_ends() {
         ["apple", "pear"]
     );
 }
+
+/// A kept process that goes on writing: the call ends with its time, and the job ends that process
+/// with it, so no read of the runtime is left (a runtime that is dropped would wait for it).
+#[test]
+fn a_kept_process_that_goes_on_writing_is_ended_with_the_time() {
+    let scratch = appkit_scratch::Scratch::new("child-keep-writes");
+    let mut call = leaves_a_holder(scratch.path(), Vec::new());
+    std::fs::write(
+        scratch.path().join("holder.bat"),
+        "@for /L %%i in (1,1,20) do @(echo more& ping -n 2 127.0.0.1 >nul)\r\n@echo x> marker.txt\r\n",
+    )
+    .unwrap();
+    call.timeout = Duration::from_secs(5);
+    let runtime = runtime();
+    let outcome = runtime.block_on(child::run(call));
+    drop(runtime);
+    assert!(matches!(outcome, Err(ProcError::Timeout(_))), "{outcome:?}");
+    assert!(
+        !scratch.path().join("marker.txt").exists(),
+        "the runtime waited for the writer"
+    );
+}
