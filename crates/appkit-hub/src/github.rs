@@ -379,7 +379,7 @@ impl Github {
                 staging.remove_now();
                 return Err(CloneError::Problem(Problem::Failed));
             }
-            staging.become_folder(&target)?;
+            staging.become_folder(&target, &given_up)?;
             Ok(target)
         })
         .await
@@ -620,8 +620,9 @@ impl Staging {
         let _ = blocking(move || self.remove_now()).await;
     }
 
-    /// Give it its name, unless something of that name came in the meantime.
-    fn become_folder(self, target: &Path) -> Result<(), Problem> {
+    /// Give it its name, unless something of that name came in the meantime. A clone given up while it
+    /// was renamed (`given_up`) is removed again.
+    fn become_folder(self, target: &Path, given_up: &AtomicBool) -> Result<(), Problem> {
         let mut taken = false;
         let done = patiently(|| {
             taken = exists(target);
@@ -629,6 +630,10 @@ impl Staging {
         });
         if done && !taken {
             std::mem::forget(self);
+            if given_up.load(Ordering::SeqCst) {
+                remove(target);
+                return Err(Problem::Failed);
+            }
             return Ok(());
         }
         self.remove_now();
@@ -711,6 +716,18 @@ mod tests {
         let long = "a".repeat(101);
         assert_eq!(RepoAddress::parse(&format!("{long}/b")), None);
         assert_eq!(RepoAddress::parse(&format!("a/{long}")), None);
+    }
+
+    #[test]
+    fn a_clone_given_up_while_it_is_renamed_does_not_keep_its_name() {
+        let dir = Scratch::new("github-renamed-late");
+        let target = dir.path().join("notes");
+        let staging = Staging::new(dir.path(), "notes").unwrap();
+        std::fs::write(staging.0.join("file"), "x").unwrap();
+        // as if the future was dropped between the last look at the flag and the end of the rename
+        let done = staging.become_folder(&target, &AtomicBool::new(true));
+        assert_eq!(done, Err(Problem::Failed));
+        assert!(!target.exists(), "left behind");
     }
 
     #[test]
