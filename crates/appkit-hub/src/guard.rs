@@ -1,4 +1,4 @@
-//! The guard: every request passes these eight steps, in this order, before any route runs.
+//! The guard: every request passes these nine steps, in this order, before any route runs.
 
 use crate::*;
 
