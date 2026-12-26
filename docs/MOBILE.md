@@ -230,7 +230,7 @@ and is revoked there.
 
 The three routes answer through the tailnet name only (not on the PC's loopback, not through an SSH tunnel), need an
 `Origin` and a JSON body, and are counted apart from the other POSTs. At most three requests wait, one per sender (the
-address Serve names), five minutes each, in memory only. A sender whose requests were denied three times in ten minutes
+address Serve names; a new one takes the place of its open one), five minutes each, in memory only. A sender whose requests were denied three times in ten minutes
 gets none for ten; the PC can lift that, and pairing by code is not touched. A request that came through Funnel is
 refused like every other.
 

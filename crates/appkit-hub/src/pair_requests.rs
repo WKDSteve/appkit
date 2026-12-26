@@ -49,8 +49,6 @@ pub enum AskError {
     Paused,
     /// Too many requests in a minute, or too many open.
     Busy,
-    /// The sender has an open request already.
-    OneEach,
     /// A field has not the form it must have.
     Bad,
     /// No open request of this id that still waits for its values.
@@ -238,16 +236,23 @@ impl PairRequests {
         if own >= ASKS || state.asks.len() >= ALL_ASKS {
             return Err(AskError::Busy);
         }
-        if sender.is_some() && state.open.iter().any(|r| r.sender.as_deref() == sender) {
-            return Err(AskError::OneEach);
-        }
-        if state.open.len() >= MAX_OPEN {
+        // A new request of a sender the way names takes the place of its open one: a phone that lost its own
+        // asks again. Everyone without a name shares no place.
+        let others = state
+            .open
+            .iter()
+            .filter(|r| sender.is_none() || r.sender.as_deref() != sender)
+            .count();
+        if others >= MAX_OPEN {
             return Err(AskError::Busy);
         }
         let id = Secret::generate(ID_BYTES)?;
         let r_hub = Secret::generate(ID_BYTES)?.to_hex();
         let answer = (id.to_hex(), r_hub.clone());
         state.asks.push((sender.map(str::to_owned), now));
+        if sender.is_some() {
+            state.open.retain(|r| r.sender.as_deref() != sender);
+        }
         state.open.push(Open {
             id,
             r_hub,
@@ -634,11 +639,16 @@ mod tests {
     fn three_wait_at_once_and_one_per_sender() {
         let (clock, r) = requests();
         let commit = "0".repeat(64);
+        let (first, _) = r.ask(&commit, Some("100.64.0.1")).unwrap();
+        // The same sender again: the new one takes the place of the old one.
         r.ask(&commit, Some("100.64.0.1")).unwrap();
-        assert_eq!(r.ask(&commit, Some("100.64.0.1")), Err(AskError::OneEach));
+        assert_eq!(fetch(&r, &first), Status::Gone);
         r.ask(&commit, Some("100.64.0.2")).unwrap();
         r.ask(&commit, None).unwrap();
         assert_eq!(r.ask(&commit, Some("100.64.0.3")), Err(AskError::Busy));
+        // Also with every place taken, a sender replaces its own.
+        r.ask(&commit, Some("100.64.0.2")).unwrap();
+        assert_eq!(r.ask(&commit, None), Err(AskError::Busy));
         // Commitments alone do not hold a place for long.
         clock.advance(REVEAL_TIME);
         r.ask(&commit, Some("100.64.0.1")).unwrap();

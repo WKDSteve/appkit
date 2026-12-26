@@ -78,11 +78,6 @@ fn refused(e: AskError) -> Response {
             "busy",
             "too many requests: wait",
         ),
-        AskError::OneEach => (
-            StatusCode::CONFLICT,
-            "request_open",
-            "a request of this device is open already",
-        ),
         AskError::Bad => (
             StatusCode::BAD_REQUEST,
             "bad_device",
