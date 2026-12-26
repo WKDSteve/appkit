@@ -71,6 +71,9 @@ pub struct GuardRules {
     page_playback: bool,
 }
 
+/// The header `tailscale funnel` marks a request from the internet with.
+const FUNNEL_HEADER: &str = "tailscale-funnel-request";
+
 /// The routes of device keys (`with_devices`): pair with a code and a public key, ask a challenge, open a session.
 pub const DEVICE_PAIR_PATH: &str = "/auth/device/pair";
 pub const DEVICE_CHALLENGE_PATH: &str = "/auth/device/challenge";
@@ -735,6 +738,15 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
         Ok(_) => return error_body(StatusCode::FORBIDDEN, "bad_host", "unknown host"),
         Err(()) => return error_body(StatusCode::BAD_REQUEST, "bad_header", "invalid Host header"),
     };
+    // `tailscale funnel` puts a hub on the public internet, which is never the way. Serve marks such a request and
+    // takes the header away from what a caller brings, so nobody but Funnel sets it.
+    if headers.contains_key(FUNNEL_HEADER) {
+        return error_body(
+            StatusCode::FORBIDDEN,
+            "funnel_refused",
+            "this hub is not for the public internet",
+        );
+    }
 
     let mutation = parts.method != Method::GET;
 
