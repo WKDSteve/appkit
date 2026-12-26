@@ -244,6 +244,8 @@ pub(crate) mod tests {
     pub(crate) struct FakeHub {
         /// What the status question answers; empty: approved.
         status: Mutex<&'static str>,
+        /// Requests taken so far: each gets an id of its own, as at a hub.
+        taken: Mutex<u32>,
         commit: Mutex<String>,
         number: Mutex<String>,
         /// The id the status answer names.
@@ -262,7 +264,13 @@ pub(crate) mod tests {
                 }),
                 DEVICE_REQUEST_PATH => {
                     *self.commit.lock().unwrap() = body["commit"].as_str().unwrap().to_owned();
-                    json!({ "request": ID, "hub": HUB, "r_hub": R_HUB })
+                    let mut taken = self.taken.lock().unwrap();
+                    let id = match *taken {
+                        0 => ID.to_owned(),
+                        n => format!("{n:032x}"),
+                    };
+                    *taken += 1;
+                    json!({ "request": id, "hub": HUB, "r_hub": R_HUB })
                 }
                 DEVICE_REVEAL_PATH => {
                     let of = |k: &str| body[k].as_str().unwrap();

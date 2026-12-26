@@ -7,6 +7,9 @@
 //! slot ([`StateFile::keys_slot`]), so the app signs with those keys from then on.
 //!
 //! Kept is the request, never a private key. It is gone after yes, no, a denial, an unknown request and after its time.
+//!
+//! One [`Pairing`] per app: its steps run one after another, and none of them holds that order while it waits for the
+//! network. A cancel or a new request does not wait, and the answer to the old request then changes nothing.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -132,6 +135,8 @@ impl Kept {
 pub struct Pairing {
     path: PathBuf,
     state: StateFile,
+    /// The order of the steps; the number counts the requests begun and given up.
+    turn: tokio::sync::Mutex<u64>,
 }
 
 impl Pairing {
@@ -141,6 +146,7 @@ impl Pairing {
         Self {
             path: path.into(),
             state,
+            turn: tokio::sync::Mutex::new(0),
         }
     }
 
@@ -184,6 +190,24 @@ impl Pairing {
         Ok(self.state.load()?.map(|_| self.state.keys_slot()))
     }
 
+    /// The kept request; `None` also when its pairing is the one in use already (the app was ended between keeping
+    /// it and forgetting the question), which is forgotten then.
+    fn open(&self) -> Result<Option<Kept>, PairingError> {
+        let Some(kept) = self.read()? else {
+            return Ok(None);
+        };
+        let paired = self.state.load()?;
+        let settled = kept.approved.as_ref().is_some_and(|a| {
+            paired.is_some_and(|p| p.device == a.device && p.hub == a.hub)
+                && self.state.keys_slot() == kept.slot
+        });
+        if settled {
+            self.forget()?;
+            return Ok(None);
+        }
+        Ok(Some(kept))
+    }
+
     /// Drop the request and its keys, never those of the pairing in use.
     async fn drop_request(&self, keys: &dyn PairKeys, slot: u8) -> Result<(), PairingError> {
         self.forget()?;
@@ -198,8 +222,9 @@ impl Pairing {
     /// # Errors
     ///
     /// The kept request cannot be read.
-    pub fn kept(&self, now: u64) -> Result<PairView, PairingError> {
-        Ok(match self.read()? {
+    pub async fn kept(&self, now: u64) -> Result<PairView, PairingError> {
+        let _turn = self.turn.lock().await;
+        Ok(match self.open()? {
             Some(kept) if now < kept.until => kept.view(),
             Some(_) => PairView::Gone,
             None => PairView::None,
@@ -220,11 +245,15 @@ impl Pairing {
         name: &str,
         now: u64,
     ) -> Result<PairView, PairingError> {
-        self.cancel(keys).await?;
-        let slot = u8::from(self.used()? == Some(0));
-        // A key left from an earlier try may be on the PC already, which would refuse it.
-        keys.delete(slot).await?;
-        let new = keys.keys(slot).await?;
+        let (begun, slot, new) = {
+            let mut turn = self.turn.lock().await;
+            *turn += 1;
+            self.drop_open(keys).await?;
+            let slot = u8::from(self.used()? == Some(0));
+            // A key left from an earlier try may be on the PC already, which would refuse it.
+            keys.delete(slot).await?;
+            (*turn, slot, keys.keys(slot).await?)
+        };
         let asked = ask_pairing(
             transport,
             new.login,
@@ -235,6 +264,11 @@ impl Pairing {
             Limits::default(),
         )
         .await;
+        let turn = self.turn.lock().await;
+        if *turn != begun {
+            // Given up or begun anew meanwhile: the slot and the file belong to that now.
+            return Ok(self.open()?.map_or(PairView::None, |k| k.view()));
+        }
         let pending = match asked {
             Ok(pending) => pending,
             Err(e) => {
@@ -264,17 +298,30 @@ impl Pairing {
         keys: &dyn PairKeys,
         now: u64,
     ) -> Result<PairView, PairingError> {
-        let Some(mut kept) = self.read()? else {
+        let asked = {
+            let _turn = self.turn.lock().await;
+            let Some(kept) = self.open()? else {
+                return Ok(PairView::None);
+            };
+            if now >= kept.until {
+                self.drop_request(keys, kept.slot).await?;
+                return Ok(PairView::Gone);
+            }
+            if kept.approved.is_some() {
+                return Ok(kept.view());
+            }
+            kept.pending
+        };
+        // Without the turn: a cancel or a new request does not wait for the network.
+        let answer = pairing_answer(transport, &asked, Limits::default()).await;
+        let _turn = self.turn.lock().await;
+        let Some(mut kept) = self.open()? else {
             return Ok(PairView::None);
         };
-        if now >= kept.until {
-            self.drop_request(keys, kept.slot).await?;
-            return Ok(PairView::Gone);
-        }
-        if kept.approved.is_some() {
+        if kept.pending.request != asked.request || kept.approved.is_some() {
             return Ok(kept.view());
         }
-        match pairing_answer(transport, &kept.pending, Limits::default()).await {
+        match answer {
             Ok(PairingAnswer::Waiting) => Ok(kept.view()),
             Ok(PairingAnswer::Approved(unconfirmed)) => {
                 // Kept as approved, not as paired: that takes the person's yes.
@@ -305,17 +352,18 @@ impl Pairing {
     ///
     /// # Errors
     ///
-    /// The app's folder cannot be written, or a key cannot be deleted.
+    /// The app's folder cannot be written, or after a no the new keys cannot be deleted.
     pub async fn confirm(
         &self,
         keys: &dyn PairKeys,
         yes: bool,
     ) -> Result<Option<Paired>, PairingError> {
+        let _turn = self.turn.lock().await;
         let Some(Kept {
             slot,
             approved: Some(paired),
             ..
-        }) = self.read()?
+        }) = self.open()?
         else {
             return Ok(None);
         };
@@ -327,7 +375,8 @@ impl Pairing {
         self.state.save_with_keys(&paired, slot)?;
         self.forget()?;
         if let Some(old) = before.filter(|old| *old != slot) {
-            keys.delete(old).await?;
+            // The pairing holds without this; the next request clears the slot.
+            let _ = keys.delete(old).await;
         }
         Ok(Some(paired))
     }
@@ -338,7 +387,13 @@ impl Pairing {
     ///
     /// As [`Pairing::confirm`].
     pub async fn cancel(&self, keys: &dyn PairKeys) -> Result<(), PairingError> {
-        if let Some(kept) = self.read()? {
+        let mut turn = self.turn.lock().await;
+        *turn += 1;
+        self.drop_open(keys).await
+    }
+
+    async fn drop_open(&self, keys: &dyn PairKeys) -> Result<(), PairingError> {
+        if let Some(kept) = self.open()? {
             self.drop_request(keys, kept.slot).await?;
         }
         Ok(())
@@ -352,13 +407,15 @@ mod tests {
     use appkit_scratch::Scratch;
 
     use super::*;
-    use crate::link::SoftwareSigner;
+    use crate::link::{NetError, Request, Response, SoftwareSigner};
     use crate::request::tests::{hub, FakeHub};
 
     /// Keys in memory; `deleted` is what was asked to be deleted, in order.
     #[derive(Default)]
     struct MemoryKeys {
         deleted: Mutex<Vec<u8>>,
+        /// Deleting fails.
+        stuck: Mutex<bool>,
     }
 
     impl PairKeys for MemoryKeys {
@@ -373,7 +430,14 @@ mod tests {
 
         fn delete(&self, slot: u8) -> BoxFuture<'_, Result<(), SignError>> {
             self.deleted.lock().unwrap().push(slot);
-            Box::pin(async { Ok(()) })
+            let stuck = *self.stuck.lock().unwrap();
+            Box::pin(async move {
+                if stuck {
+                    Err(SignError::Failed("stuck"))
+                } else {
+                    Ok(())
+                }
+            })
         }
     }
 
@@ -449,7 +513,7 @@ mod tests {
         // The keys in use (slot 0) are not touched.
         assert_eq!(phone.keys.taken(), [1]);
         assert!(matches!(
-            phone.app().kept(1001).unwrap(),
+            phone.app().kept(1001).await.unwrap(),
             PairView::Waiting { .. }
         ));
         let confirm = PairView::Confirm {
@@ -458,13 +522,13 @@ mod tests {
         };
         assert_eq!(phone.check(1002).await, confirm);
         // The question survives a restart; nothing is paired yet.
-        assert_eq!(phone.app().kept(2000).unwrap(), confirm);
+        assert_eq!(phone.app().kept(2000).await.unwrap(), confirm);
         assert_eq!(phone.state().load().unwrap(), Some(earlier()));
         let paired = phone.app().confirm(&phone.keys, true).await.unwrap();
         assert_eq!(phone.state().load().unwrap(), paired);
         assert_eq!(phone.state().keys_slot(), 1);
         assert_eq!(phone.keys.taken(), [0]);
-        assert_eq!(phone.app().kept(2000).unwrap(), PairView::None);
+        assert_eq!(phone.app().kept(2000).await.unwrap(), PairView::None);
     }
 
     #[tokio::test]
@@ -477,7 +541,7 @@ mod tests {
         assert_eq!(phone.app().confirm(&phone.keys, false).await.unwrap(), None);
         assert_eq!(phone.keys.taken(), [1]);
         assert_eq!(phone.state().load().unwrap(), Some(earlier()));
-        assert_eq!(phone.app().kept(1003).unwrap(), PairView::None);
+        assert_eq!(phone.app().kept(1003).await.unwrap(), PairView::None);
     }
 
     #[tokio::test]
@@ -511,7 +575,119 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("\"key\""), "{text}");
         std::fs::write(&path, text.replace("https://pc.", "http://pc.")).unwrap();
-        assert_eq!(phone.app().kept(1001).unwrap(), PairView::None);
+        assert_eq!(phone.app().kept(1001).await.unwrap(), PairView::None);
         assert!(!path.exists());
+    }
+
+    /// A transport that does something in the app while the status question is under way.
+    struct Meanwhile {
+        hub: Arc<FakeHub>,
+        app: Arc<Pairing>,
+        keys: Arc<MemoryKeys>,
+        /// `true`: a new request; else a cancel.
+        again: bool,
+    }
+
+    impl Transport for Meanwhile {
+        fn send(
+            &self,
+            request: Request,
+            limits: Limits,
+        ) -> BoxFuture<'_, Result<Response, NetError>> {
+            Box::pin(async move {
+                if request.url.ends_with("/request/status") {
+                    if self.again {
+                        self.app
+                            .start(
+                                self.hub.clone(),
+                                self.keys.as_ref(),
+                                &AppRoutes::new("testing-desktop", "testing"),
+                                &HubAddress::tailnet("pc.example.ts.net").unwrap(),
+                                "Second",
+                                1001,
+                            )
+                            .await
+                            .unwrap();
+                    } else {
+                        self.app.cancel(self.keys.as_ref()).await.unwrap();
+                    }
+                }
+                self.hub.send(request, limits).await
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_a_request_given_up_meanwhile_changes_nothing() {
+        for (name, again, says) in [
+            ("race-cancel", false, "approved"),
+            ("race-again", true, "approved"),
+            ("race-again-denied", true, "denied"),
+        ] {
+            let phone = Phone::new(name);
+            let app = Arc::new(phone.app());
+            let keys = Arc::new(MemoryKeys::default());
+            app.start(
+                phone.hub.clone(),
+                keys.as_ref(),
+                &AppRoutes::new("testing-desktop", "testing"),
+                &HubAddress::tailnet("pc.example.ts.net").unwrap(),
+                "First",
+                1000,
+            )
+            .await
+            .unwrap();
+            phone.hub.says(says);
+            let meanwhile = Meanwhile {
+                hub: phone.hub.clone(),
+                app: app.clone(),
+                keys: keys.clone(),
+                again,
+            };
+            keys.taken();
+            let view = app.check(&meanwhile, keys.as_ref(), 1002).await.unwrap();
+            let kept = app.kept(1003).await.unwrap();
+            assert_eq!(view, kept, "{name}");
+            if again {
+                assert!(
+                    matches!(&kept, PairView::Waiting { name, .. } if name == "Second"),
+                    "{name}: {kept:?}"
+                );
+                // The two deletes of the new request (the old one's and the clean slot), none after it.
+                assert_eq!(keys.taken(), [0, 0], "{name}");
+            } else {
+                assert_eq!(kept, PairView::None, "{name}");
+                assert_eq!(keys.taken(), [0], "{name}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_left_over_a_kept_pairing_is_forgotten() {
+        let phone = Phone::new("pairing-left-over");
+        phone.start().await;
+        phone.check(1002).await;
+        let path = phone.dir.join("request.json");
+        let left = std::fs::read(&path).unwrap();
+        phone.app().confirm(&phone.keys, true).await.unwrap();
+        // As if the app had ended before it forgot the question.
+        std::fs::write(&path, left).unwrap();
+        phone.keys.taken();
+        assert_eq!(phone.app().kept(1003).await.unwrap(), PairView::None);
+        assert_eq!(phone.app().confirm(&phone.keys, false).await.unwrap(), None);
+        assert!(phone.keys.taken().is_empty());
+        assert!(phone.state().load().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_pairing_holds_when_only_the_old_keys_cannot_be_deleted() {
+        let phone = Phone::new("pairing-old-keys");
+        phone.state().save(&earlier()).unwrap();
+        phone.start().await;
+        phone.check(1002).await;
+        *phone.keys.stuck.lock().unwrap() = true;
+        let paired = phone.app().confirm(&phone.keys, true).await.unwrap();
+        assert!(paired.is_some());
+        assert_eq!(phone.state().load().unwrap(), paired);
     }
 }
