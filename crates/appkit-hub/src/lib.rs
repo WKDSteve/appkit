@@ -25,8 +25,8 @@ use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
 
 use appkit_core::authn::{
-    fetch_site_ok, Clock, HostPolicy, PairingStore, RateLimiter, Secret, SessionStore, CODE_BYTES,
-    TOKEN_BYTES,
+    fetch_site_ok, Clock, HostPolicy, PairingStore, RateLimiter, Secret, SenderLimiter,
+    SessionStore, CODE_BYTES, TOKEN_BYTES,
 };
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};

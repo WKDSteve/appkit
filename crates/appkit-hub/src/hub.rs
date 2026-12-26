@@ -61,7 +61,7 @@ pub struct Core<R: Runtime> {
     pub ops_limit: RateLimiter,
     pub exchange_limit: RateLimiter,
     /// The POSTs of pairing without a code, apart from the others.
-    pub request_limit: RateLimiter,
+    pub request_limit: SenderLimiter,
     /// The open pairing requests of phones.
     pub pair_requests: crate::pair_requests::PairRequests,
     pub limits: Limits,
@@ -249,7 +249,12 @@ where
             limits.post_window,
         ),
         ops_limit: RateLimiter::new(Arc::clone(&parts.clock), limits.ops_max, limits.ops_window),
-        request_limit: RateLimiter::new(Arc::clone(&parts.clock), 120, Duration::from_secs(60)),
+        request_limit: SenderLimiter::new(
+            Arc::clone(&parts.clock),
+            60,
+            240,
+            Duration::from_secs(60),
+        ),
         pair_requests: crate::pair_requests::PairRequests::new(Arc::clone(&parts.clock)),
         exchange_limit: RateLimiter::new(parts.clock, limits.exchange_max, limits.exchange_window),
         limits: limits.clone(),
@@ -612,7 +617,7 @@ mod tests {
             control: Secret::generate(TOKEN_BYTES).unwrap(),
             post_limit: RateLimiter::new(Arc::clone(&clock), 10, ttl),
             ops_limit: RateLimiter::new(Arc::clone(&clock), 10, ttl),
-            request_limit: RateLimiter::new(Arc::clone(&clock), 120, ttl),
+            request_limit: SenderLimiter::new(Arc::clone(&clock), 60, 240, ttl),
             pair_requests: crate::pair_requests::PairRequests::new(Arc::clone(&clock)),
             exchange_limit: RateLimiter::new(clock, 10, ttl),
             limits: Limits::default(),

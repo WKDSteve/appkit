@@ -95,7 +95,7 @@ fn refused(e: AskError) -> Response {
 
 /// The address Tailscale Serve names as the caller's: Serve sets the header itself and overwrites what a caller
 /// brings. Without it (or with something that is no address) the requests share one count.
-fn sender(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn sender(headers: &HeaderMap) -> Option<String> {
     let value = single(
         headers,
         &axum::http::HeaderName::from_static("x-forwarded-for"),
