@@ -159,13 +159,25 @@ fn cmd_program(program: &Path, env: &Env) -> Result<String, String> {
     Ok(named)
 }
 
+/// The program as a starter can run it: without the verbatim prefix of a drive path (`\\?\C:\...`), which Windows hands
+/// out when a program was started by such a path. cmd cannot run a program by that name, and the starter could not name
+/// it by `%LOCALAPPDATA%`. A share (`\\?\UNC\...`) and any other path stay as they are.
+fn plain_program(program: &Path) -> &Path {
+    match program.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(rest) if matches!(rest.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic()) => {
+            Path::new(rest)
+        }
+        _ => program,
+    }
+}
+
 /// The `.cmd` starter of `command` for `program`.
 ///
 /// # Errors
 ///
 /// The program cannot be named in a `.cmd` (see `cmd_program`).
 pub fn cmd_text(command: &str, program: &Path, env: &Env) -> Result<String, String> {
-    let named = cmd_program(program, env)?;
+    let named = cmd_program(plain_program(program), env)?;
     // One-line ifs: a path with ")" (Program Files (x86)) would end a block in parentheses early.
     Ok(format!(
         "@echo off\r\n\
@@ -185,6 +197,7 @@ pub fn cmd_text(command: &str, program: &Path, env: &Env) -> Result<String, Stri
 ///
 /// The path holds a control character.
 pub fn sh_text(command: &str, program: &Path) -> Result<String, String> {
+    let program = plain_program(program);
     let mut path = program.to_string_lossy().into_owned();
     if path.chars().any(char::is_control) {
         return Err(format!(
@@ -600,6 +613,22 @@ mod tests {
                 .unwrap()
                 .contains(r"D:\100%%\tasks-hub.exe"));
         }
+    }
+
+    /// A resolved path names a drive `\\?\C:\...`; a starter with that text does not run.
+    #[test]
+    fn no_starter_names_a_drive_by_its_verbatim_prefix() {
+        let env = Env::from_pairs([("LOCALAPPDATA", r"C:\u\AppData\Local")]);
+        let program = Path::new(r"\\?\C:\u\AppData\Local\app\x.exe");
+        let cmd = cmd_text("x", program, &env).unwrap();
+        assert!(cmd.contains(r"program=%LOCALAPPDATA%\app\x.exe"), "{cmd}");
+        let sh = sh_text("x", program).unwrap();
+        assert!(!sh.contains('?') && sh.contains("x.exe"), "{sh}");
+        // A share keeps its form: without the prefix it would be another path.
+        let share = Path::new(r"\\?\UNC\server\share\x.exe");
+        let cmd = cmd_text("x", share, &env).unwrap();
+        assert!(cmd.contains(r"\\?\UNC\server\share\x.exe"), "{cmd}");
+        assert!(sh_text("x", share).unwrap().contains("UNC"));
     }
 
     #[test]
