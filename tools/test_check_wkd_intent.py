@@ -3,6 +3,7 @@
     python -m unittest discover tools
 """
 
+import hashlib
 import importlib.util
 import json
 import unittest
@@ -58,6 +59,10 @@ class SharedRefusals(unittest.TestCase):
                 self.assertIn(f"finding.{field} has a line break", intent.problems(path.read_bytes()))
 
 
+# The list, pinned here and in the spec of the copy in tasks.nvim (TESTS/tasks_intent_characters_spec.lua).
+CHARACTERS_PIN = "9ade4c58cceb40136a4d850eb01dc81f4d9c812556fc8c18787bef3556ecc6b6"
+
+
 class SharedCharacters(unittest.TestCase):
     """characters.json: every target refuses and takes the same characters (tasks.nvim reads a copy)."""
 
@@ -77,6 +82,15 @@ class SharedCharacters(unittest.TestCase):
             doc = example("tasks.new")
             put(doc)
             yield place, encode(doc)
+
+    def test_the_list_is_the_one_the_copies_have(self):
+        cases = json.loads((SCHEMA_DIR / "characters.json").read_text(encoding="utf-8"))
+        text = ",".join(cases["refused"]) + "|" + ",".join(cases["allowed"])
+        self.assertEqual(
+            hashlib.sha256(text.encode("ascii")).hexdigest(),
+            CHARACTERS_PIN,
+            "characters.json changed: copy it to tasks.nvim (TESTS/intent/) and set the new pin on both sides",
+        )
 
     def test_refused(self):
         self.assertTrue(self.refused)
