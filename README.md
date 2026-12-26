@@ -3,9 +3,9 @@
 # appkit
 
 The shared foundation of the local desktop hubs of
-[tasks-desktop](https://github.com/WKDSteve/tasks-desktop) and `rules-desktop`: a web server on
-your own machine that serves an app's page and data to the browser, asks a Neovim engine for the
-data, and never trusts anything that reaches it.
+[tasks-desktop](https://github.com/WKDSteve/tasks-desktop), `rules-desktop` and the other apps of the
+family: a web server on your own machine that serves an app's page and data to the browser, asks a
+Neovim engine for the data, and never trusts anything that reaches it.
 
 It was taken out of `tasks-desktop`, where it was written, so that every app gets the same guard
 and the same tests. It knows no app: an app brings its names, its routes and its engine.

@@ -1,7 +1,7 @@
 # appkit-web
 
 The parts of an app's web variant that know no app. A web variant is one HTML file opened from disk (`file://`): no
-server, no request of any kind, the data a folder the person picks (`github.js` alone speaks to the network, for a phone page that has it, and a page from disk does not import it). tasks-web was the first; testing-web is the next.
+server, no request of any kind, the data a folder the person picks (`github.js` alone speaks to the network, for a phone page that has it, and a page from disk does not import it). tasks-web was the first; testing-web followed.
 Of the Lua engine in the browser the kit has the bundle of the engine's Lua sources (`lua-bundle.js`), the vim shim
 (`vim-shim.js`), the engine in its VM (`lua-vm.js`) and in a worker (`lua-worker.js`, `lua-client.js`), and the folder
 read into it and written back (`folder-files.js`, `write-back.js`); wasmoon itself and the routes of the hub answered in
