@@ -2477,6 +2477,42 @@ class PrepareShTest(unittest.TestCase):
     def passed(self) -> list[str]:
         return self.args.read_text(encoding="utf-8").splitlines()
 
+    def build(self, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        """A run that picks a commit to build, against the fake gh of the publish tests."""
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(FAKE_GH, encoding="utf-8", newline="\n")
+        gh.chmod(0o755)
+        self.python.write_text("#!/bin/sh\necho target=%s\necho reason=fake\n" % ("a" * 40),
+                               encoding="utf-8", newline="\n")
+        log = self.tmp / "gh.log"
+        path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+        if WINDOWS:
+            path = "/" + bin_dir.as_posix().replace(":", "", 1) + ":" + "/usr/bin:/bin:" + os.environ["PATH"]
+        res = self.prepare(PATH=path, GH_LOG=log.as_posix(), GH_WAIT="0", **env)
+        return res, log.read_text().splitlines() if log.exists() else []
+
+    def creates(self, calls: list[str]) -> int:
+        return sum(call.startswith("gh release create ") for call in calls)
+
+    def test_a_failed_question_about_the_channel_is_asked_again(self) -> None:
+        res, calls = self.build(GH_FAIL_VIEWS="1")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(self.creates(calls), 0, calls)
+        self.assertIn("HTTP 504", res.stderr)
+
+    def test_a_question_that_keeps_failing_creates_nothing(self) -> None:
+        res, calls = self.build(GH_FAIL_VIEWS="9", GH_VIEW_MESSAGE="HTTP 401: Bad credentials")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(self.creates(calls), 0, calls)
+        self.assertIn("Bad credentials", res.stderr)
+
+    def test_a_channel_without_a_release_gets_one(self) -> None:
+        res, calls = self.build(GH_NO_RELEASE="1")
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertEqual(self.creates(calls), 1, calls)
+
     def test_waits_by_default(self) -> None:
         res = self.prepare()
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)

@@ -40,12 +40,6 @@ NOTES_FILE="${NOTES_FILE:-}"
 TITLE="${TITLE:-}"
 VERSION="${VERSION:-}"
 PYTHON="${PYTHON:-python3}"
-# How often a call that GitHub answered with a passing error (a 5xx, a timeout) is made, and the wait before the next
-# one (it grows: GH_WAIT, 2 * GH_WAIT, ...).
-GH_TRIES="${GH_TRIES:-4}"
-GH_WAIT="${GH_WAIT:-10}"
-[[ "$GH_TRIES" =~ ^[1-9][0-9]*$ ]] || fail "GH_TRIES must be a number above 0, got '$GH_TRIES'"
-[[ "$GH_WAIT" =~ ^[0-9]+$ ]] || fail "GH_WAIT must be a number, got '$GH_WAIT'"
 STEP="${STEP:-all}"
 STAGE="${STAGE:-}"
 case "$STEP" in
@@ -81,33 +75,9 @@ done
 # On a Windows runner `runner.temp` is a path with backslashes; Git Bash wants its own form.
 if [ -n "$STAGE" ] && command -v cygpath > /dev/null 2>&1; then STAGE="$(cygpath -u "$STAGE")"; fi
 
-# Run a `gh` call again when GitHub's answer says it may pass (an HTTP 5xx, a timeout, a dropped connection), up to
-# GH_TRIES times; any other failure (a 4xx, a missing file) ends it at once. Only for calls that are safe to repeat:
-# an upload with --clobber, reading the asset list, editing the page. A 504 on the upload of SHA256SUMS once left a
-# rolling build without checksums, and with the CI red no later run came to heal it.
-gh_retry() {
-    local attempt=1 rc err
-    err="$(mktemp)"
-    while :; do
-        if "$@" 2> "$err"; then
-            cat "$err" >&2
-            rm -f "$err"
-            return 0
-        else
-            rc=$?
-        fi
-        cat "$err" >&2
-        if [ "$attempt" -ge "$GH_TRIES" ] ||
-            ! grep -Eqi 'HTTP 5[0-9][0-9]|time[d ]?out|connection reset|unexpected EOF|TLS handshake' "$err"; then
-            rm -f "$err"
-            return "$rc"
-        fi
-        # stderr: a caller may be reading the call's stdout (the asset list)
-        printf '%s\n' "GitHub answered with a passing error (attempt $attempt of $GH_TRIES): trying again in $((GH_WAIT * attempt)) s" >&2
-        sleep "$((GH_WAIT * attempt))"
-        attempt=$((attempt + 1))
-    done
-}
+# gh_retry and release_there, shared with prepare.sh.
+# shellcheck source=release-kit/gh.sh
+. "$KIT/gh.sh"
 
 # The rolling channels: the pre-release of that name, whose files are replaced by each build.
 case "$TAG" in
@@ -260,22 +230,8 @@ notes() {
     fi
 }
 
-# Is the release there? 0 yes, 1 no. A question that failed is no "no": a create after it ran into the release that
-# was there ("HTTP 422: tag_name already exists", 2026-12-26), and for a published release it would have made a second
-# draft. Only gh's "release not found" says no; anything else ends the publish with gh's own words.
-release_there() {
-    local said
-    if said="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1 >/dev/null)"; then
-        return 0
-    fi
-    case "$said" in
-        *"release not found"*) return 1 ;;
-    esac
-    fail "cannot tell whether the release $TAG is there: $said"
-}
-
 if [ -n "${LABEL:-}" ]; then
-    if ! release_there; then
+    if ! release_there "$TAG"; then
         gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$SHA" \
             --title "$LABEL (starting)" --notes "The first build of this channel is being made."
     fi
@@ -309,7 +265,7 @@ if [ -n "${LABEL:-}" ]; then
     gh_retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
         --title "$LABEL (${SHA:0:7})" --notes-file "$stage.notes"
 else
-    if release_there; then
+    if release_there "$TAG"; then
         draft="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
         [ "$draft" = "true" ] || fail "the release $TAG is published: it is never cut again, make a patch release"
         # A draft of an earlier cut (the tag was set again) gets the words of this one.

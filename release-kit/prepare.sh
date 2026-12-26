@@ -14,9 +14,17 @@
 # this run, github.event.workflow_run; empty when started by hand).
 set -eu
 
+fail() {
+    printf '::error::release-kit prepare: %s\n' "$*" >&2
+    exit 1
+}
+
 : "${GH_TOKEN:?}" "${BRANCH:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_OUTPUT:?}" "${KIT:?}"
 SHA="${SHA:-}"
 PYTHON="${PYTHON:-python3}"
+# gh_retry and release_there, shared with publish.sh.
+# shellcheck source=release-kit/gh.sh
+. "$KIT/gh.sh"
 CHANNEL="${CHANNEL:-latest}"
 CHANNELS="${CHANNELS:-latest}"
 set --
@@ -56,7 +64,7 @@ echo "::notice::building $short: $reason"
     echo "short=$short"
     echo "current=true"
 } >> "$GITHUB_OUTPUT"
-if ! gh release view "$CHANNEL" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+if ! release_there "$CHANNEL"; then
     gh release create "$CHANNEL" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$SHA" \
         --title "Rolling build (starting)" --notes "The first build of this channel is being made."
 fi

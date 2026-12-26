@@ -325,7 +325,7 @@ jobs:
       # The scripts every release of every app carries: no finding of ShellCheck (any level; on the runner via
       # `scoop install shellcheck`) and, below, of PSScriptAnalyzer.
       - name: shellcheck on the shell scripts
-        run: shellcheck release-kit/scripts/install.sh release-kit/publish.sh release-kit/prepare.sh ci-kit/checkout/checkout.sh
+        run: shellcheck release-kit/scripts/install.sh release-kit/publish.sh release-kit/prepare.sh release-kit/gh.sh ci-kit/checkout/checkout.sh
       # install.ps1 and uninstall-entry.ps1: no finding of PSScriptAnalyzer (errors, warnings and information).
       - name: PSScriptAnalyzer on install.ps1
         run: pwsh -NoProfile -File tools/lint-ps1.ps1 -Install
