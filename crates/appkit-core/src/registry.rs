@@ -3,9 +3,9 @@
 //! * `hub.json`: who runs where (port, process, version, instance id). It
 //!   holds **no secret**: any program may read it to find the server.
 //! * `control.secret`: the credential that lets a local program ask the
-//!   running server for a pairing code. It is a file with the rights of the
-//!   user (mode 0600 where the system has modes; on Windows the folder's
-//!   inherited ACL is what protects it, see `docs/SECURITY.md`).
+//!   running server for a pairing code. It is made new with the rights of the
+//!   user alone (mode 0600 where the system has modes; on Windows an access
+//!   list of its own, not the one the folder passes on, see `create_for_user`).
 
 use std::fs;
 use std::io::{self, Read};
