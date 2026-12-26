@@ -15,6 +15,12 @@
 #                again), the files and the checksums are attached, and it stays a draft for a person
 #                to open.
 #
+#   KEEP         (rolling only) names of built files that may be missing from this run (a Mac runner GitHub did not
+#                give out). One that is on the channel stays as it is, with the checksum of SHA256SUMS; version.json
+#                (`kept`) and the page name the commit it is from, never this one. One that is not there, or cannot be
+#                told apart, is named as `missing`. Kept files are not attested again: their own attestation holds.
+#   RED          a folder in which a build leg that ran and failed leaves a file: then nothing is published.
+#
 #   STEP=all     (the default) both halves in one call.
 #   STEP=stage   only the first half: the files, the stamped scripts and version.json go into the folder STAGE and
 #                their checksums into STAGE.sums; nothing is sent. Between the two halves the action attests exactly
@@ -42,6 +48,8 @@ VERSION="${VERSION:-}"
 PYTHON="${PYTHON:-python3}"
 STEP="${STEP:-all}"
 STAGE="${STAGE:-}"
+KEEP="${KEEP:-}"
+RED="${RED:-}"
 case "$STEP" in
     all | stage | upload) ;;
     *) fail "step must be all, stage or upload, got '$STEP'" ;;
@@ -99,6 +107,47 @@ TITLE="${TITLE:-$TAG}"
 [[ "$TITLE" != *$'\n'* ]] || fail "title must be one line"
 [[ "$EXPECT" =~ ^[0-9]+$ ]] || fail "expect must be a number, got '$EXPECT'"
 [[ "$APP" =~ ^[A-Za-z0-9._-]+$ ]] || fail "app must be a plain word, got '$APP'"
+
+# A leg that ran and failed is not a leg that never came: nothing of this run goes out. Checked before anything.
+if [ -n "$RED" ] && [ -d "$RED" ] && [ -n "$(find "$RED" -type f -print -quit)" ]; then
+    fail "a build leg ran and failed ($(find "$RED" -type f -printf '%f ' )): nothing is published"
+fi
+
+# The files of KEEP that this run did not build, taken over from the channel as they are: `<hash>  <name>` lines into
+# $stage.kept, `<name> <commit>` into kept_args, the rest into missing_args.
+keep_files() {
+    local name hash from old="$stage.old" present=""
+    mkdir -p "$old"
+    if release_there "$TAG"; then
+        present="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+        for name in SHA256SUMS version.json; do
+            if grep -Fxq -- "$name" <<< "$present"; then
+                gh_retry gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$old" --clobber
+            fi
+        done
+    fi
+    while IFS= read -r name; do
+        name="${name%$'\r'}"
+        [ -n "$name" ] || continue
+        [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "the kept file name $name is not a plain word"
+        [ ! -e "$stage/$name" ] || continue
+        hash=""
+        from=""
+        if [ -f "$old/SHA256SUMS" ] && [ -f "$old/version.json" ] && grep -Fxq -- "$name" <<< "$present"; then
+            hash="$(tr -d '\r' < "$old/SHA256SUMS" | awk -v n="$name" '$2 == n { print $1; exit }')"
+            from="$("$PYTHON" "$KIT/version_json.py" --commit-of "$name" "$old/version.json")" || from=""
+        fi
+        if [[ "$hash" =~ ^[0-9a-f]{64}$ && "$from" =~ ^[0-9a-f]{40}$ ]]; then
+            printf '%s  %s\n' "$hash" "$name" >> "$stage.kept"
+            kept_args+=(--kept "$name=$from")
+            say "::warning::release-kit publish: $name was not built; the one of commit $from stays on $TAG"
+        else
+            missing_args+=(--missing "$name")
+            say "::warning::release-kit publish: $name was not built and none of a known commit is on $TAG: this build is without it"
+        fi
+    done <<< "$KEEP"
+    rm -rf "$old"
+}
 
 stage_files() {
 [ -d "$FILES" ] || fail "no folder $FILES (download the build artifacts there first)"
@@ -195,8 +244,14 @@ fi
 # version.json: what a hub reads to tell that this build is newer than the installed one. A built or
 # extra file of that name would be shadowed by it, so the name is the kit's.
 [ ! -e "$stage/version.json" ] || fail "two files are called version.json (it is made here, not given)"
+local kept_args=() missing_args=()
+rm -f "$stage.kept"
+if [ -n "$KEEP" ] && [ -n "${LABEL:-}" ]; then
+    keep_files
+fi
 "$PYTHON" "$KIT/version_json.py" "$stage/version.json" --app "$APP" --channel "$TAG" \
-    --version "$VERSION" --commit "$SHA" ||
+    --version "$VERSION" --commit "$SHA" \
+    ${kept_args[@]+"${kept_args[@]}"} ${missing_args[@]+"${missing_args[@]}"} ||
     fail "cannot write version.json"
 
 mapfile -t names < <(find "$stage" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
@@ -244,12 +299,20 @@ if [ -n "${LABEL:-}" ]; then
     while IFS= read -r old; do
         [ -n "$old" ] || continue
         [ "$old" = "SHA256SUMS" ] && continue
+        if [ -f "$stage.kept" ] && awk -v n="$old" '$2 == n { found = 1 } END { exit !found }' "$stage.kept"; then
+            continue
+        fi
         if ! printf '%s\n' "${names[@]}" | grep -Fxq -- "$old"; then
             say "removing $old (not part of this build)"
             gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes
         fi
     done <<< "$present"
-    cp "$stage.sums" "$stage/SHA256SUMS"
+    # A kept file is listed with the checksum it had, and is not sent again.
+    if [ -f "$stage.kept" ]; then
+        cat "$stage.sums" "$stage.kept" | LC_ALL=C sort -k 2 > "$stage/SHA256SUMS"
+    else
+        cp "$stage.sums" "$stage/SHA256SUMS"
+    fi
     (cd "$stage" && gh_retry gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber)
 
     # The words of the page, last: only now does it name this commit. The downloads go by the name
@@ -261,6 +324,8 @@ if [ -n "${LABEL:-}" ]; then
     {
         notes
         printf '\nBuilt from commit %s%s%s.\n' '`' "$SHA" '`'
+        # Which files are not of that commit, said by version.json as it goes up.
+        "$PYTHON" "$KIT/version_json.py" --page "$stage/version.json"
     } > "$stage.notes"
     gh_retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
         --title "$LABEL (${SHA:0:7})" --notes-file "$stage.notes"
@@ -283,5 +348,5 @@ else
     cp "$stage.sums" "$stage/SHA256SUMS"
     (cd "$stage" && gh_retry gh release upload "$TAG" "${names[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber)
 fi
-rm -f "$stage.sums" "$stage.notes"
+rm -f "$stage.sums" "$stage.kept" "$stage.notes"
 say "published ${#names[@]} file(s) and SHA256SUMS on $TAG"

@@ -127,6 +127,14 @@ inputs:
     description: More files of the repository to attach and check (one path per line).
     required: false
     default: ""
+  keep:
+    description: Rolling builds only. Built files that may be missing from this run (one name per line, a Mac runner that was not given out). One on the channel stays; version.json and the page name the commit it is from. See the README, "A leg that got no runner".
+    required: false
+    default: ""
+  red:
+    description: A folder in which a build leg that ran and failed leaves a file; with one there, nothing is published.
+    required: false
+    default: ""
   notices:
     description: A notices file of the repository (THIRD_PARTY_NOTICES.md). Every .tar.gz and .zip among the built files must hold a file of that name (the app copies it into the stage folder before packing), else the publish stops; the file is attached to the release too.
     required: false
@@ -178,6 +186,8 @@ runs:
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTICES: ${{ inputs.notices }}
+        KEEP: ${{ inputs.keep }}
+        RED: ${{ inputs.red }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}
@@ -212,6 +222,8 @@ runs:
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
         EXTRA: ${{ inputs.extra }}
         NOTICES: ${{ inputs.notices }}
+        KEEP: ${{ inputs.keep }}
+        RED: ${{ inputs.red }}
         NOTES_FILE: ${{ inputs.notes-file }}
         TITLE: ${{ inputs.title }}
         VERSION: ${{ inputs.version }}

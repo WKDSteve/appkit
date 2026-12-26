@@ -431,6 +431,52 @@ can add Linux and macOS as throw-away VMs in the same `build` matrix (reference:
   `rust-other-systems` jobs do; appkit keeps the macOS one in a workflow of its own, `ci-macos.yml`, because a hosted
   Mac that cannot be had ends the whole run as failed).
 
+### A leg that got no runner
+
+GitHub does not always give out a hosted Mac: the job then ends `cancelled` or `failure` without a single step. That
+is no reason to hold back Windows and Linux, and no reason to offer the old Mac package as the new one. A leg that
+**ran and failed** is another matter: then nothing goes out. The workflow tells the two apart, because only a job that
+ran can leave a mark:
+
+```yaml
+  build:
+    # ... the matrix as above, and as its last step:
+      - if: failure() || cancelled()
+        run: mkdir -p red && : > "red/${{ matrix.name }}"
+      - if: failure() || cancelled()
+        uses: actions/upload-artifact@<sha>
+        with: { name: 'red-${{ matrix.name }}', path: red }
+
+  publish:
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.outputs.current == 'true' }}   # the result of the matrix does not decide
+    steps:
+      - uses: actions/download-artifact@<sha>
+        with: { pattern: rolling-*, path: dist, merge-multiple: true }
+      - uses: actions/download-artifact@<sha>
+        with: { pattern: red-*, path: red, merge-multiple: true }
+      - id: files
+        run: |
+          test -f dist/my-hub-windows-x86_64.exe
+          test -f dist/my-hub-x86_64-unknown-linux-gnu.tar.gz
+          echo "count=$(ls dist | wc -l)" >> "$GITHUB_OUTPUT"
+      - uses: WKDSteve/appkit/release-kit/publish@<sha> # vX.Y.Z
+        with:
+          expect: ${{ steps.files.outputs.count }}
+          keep: my-hub-aarch64-apple-darwin.tar.gz
+          red: red
+          # ... the other inputs as before
+```
+
+A file of `keep` that this run did not build stays on the channel as it is, listed in `SHA256SUMS` with the checksum
+it had, and `version.json` says where it is from: `"commit"` is the commit of this build, `"kept": {"<file>":
+"<commit>"}` the one of each file that stayed. The page says the same. When there is nothing to keep (never built, or
+a run that stopped half way left no `SHA256SUMS`), the file is taken off and named in `"missing": ["<file>"]`. A hub
+that offers updates compares a file in `kept` with that commit, not with `commit`. A kept file is not attested again:
+the attestation of the run that built it names its bytes. `keep` is for rolling builds; a release has every file.
+
+A run on a self-hosted runner that is switched off stays queued and does not come to `publish` at all.
+
 ## Attestation
 
 `publish` attests every file it puts on a release, the install scripts and `version.json` included, with

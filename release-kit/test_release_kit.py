@@ -1752,6 +1752,14 @@ if [ "$1 $2" = "release upload" ] && [ -n "${GH_FAIL_UPLOADS:-}" ]; then
 fi
 case "$1 $2" in
   "release create") : > "$GH_LOG.created" ;;
+  "release download")
+    # The file named by --pattern, of the folder that stands for the release, into --dir.
+    while [ $# -gt 0 ]; do
+      case "$1" in --pattern) pattern="$2"; shift ;; --dir) dir="$2"; shift ;; esac
+      shift
+    done
+    cp "$GH_RELEASE/$pattern" "$dir/$pattern"
+    ;;
   "release view")
     # No release until one is made.
     if [ -n "${GH_NO_RELEASE:-}" ] && [ ! -e "$GH_LOG.created" ]; then echo "release not found" >&2; exit 1; fi
@@ -2057,6 +2065,85 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("::warning::", res.stderr)
         self.assertTrue(any(c.startswith("gh release edit latest") and "aaaaaaa" in c for c in self.calls()))
+
+    MAC = "demo-hub-aarch64-apple-darwin.tar.gz"
+
+    def channel(self, sums: str | None, version: dict[str, object] | None) -> str:
+        """A folder that stands for the release of before, with a Mac archive on it."""
+        folder = self.tmp / "release"
+        folder.mkdir(exist_ok=True)
+        if sums is not None:
+            (folder / "SHA256SUMS").write_text(sums, encoding="utf-8", newline="\n")
+        if version is not None:
+            (folder / "version.json").write_text(json.dumps(version), encoding="utf-8")
+        return folder.as_posix()
+
+    def document(self, **more: object) -> dict[str, object]:
+        return {"schema": "release-kit-version/1", "commit": "b" * 40, **more}
+
+    def rolling_with_a_gap(self, release: str, assets: str, **env: str) -> tuple[dict[str, object], str, str]:
+        shutil.rmtree(self.tmp / "kept", ignore_errors=True)
+        keep = self.keep_uploads()
+        gh = self.bin / "gh"
+        page = f'while [ "$1 $2" = "release edit" ] && [ $# -gt 2 ]; do [ "$3" = "--notes-file" ] && cp "$4" "{keep.as_posix()}/notes"; set -- "$1" "$2" "${{@:4}}"; done\n'
+        text = gh.read_text(encoding="utf-8")
+        gh.write_text(text[: -len("exit 0\n")] + page + "exit 0\n", encoding="utf-8", newline="\n")
+        res = self.publish(GH_RELEASE=release, GH_ASSETS=assets, KEEP=self.MAC, **env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        doc = json.loads((keep / "version.json").read_text(encoding="utf-8"))
+        sums = (keep / "SHA256SUMS").read_text(encoding="utf-8")
+        return doc, sums, (keep / "notes").read_text(encoding="utf-8")
+
+    def test_a_mac_that_got_no_runner_leaves_the_old_archive_under_its_own_commit(self) -> None:
+        for told, kept_from in (({}, "b" * 40), ({"kept": {self.MAC: "c" * 40}}, "c" * 40)):
+            with self.subTest(kept_from=kept_from):
+                self.log.unlink(missing_ok=True)
+                release = self.channel(f"{'d' * 64}  {self.MAC}\n", self.document(**told))
+                doc, sums, notes = self.rolling_with_a_gap(release, f"SHA256SUMS version.json {self.MAC}")
+                self.assertEqual(doc["commit"], "a" * 40)
+                self.assertEqual(doc["kept"], {self.MAC: kept_from})
+                self.assertNotIn("missing", doc)
+                self.assertIn(f"{'d' * 64}  {self.MAC}\n", sums)
+                self.assertIn(f"`{self.MAC}` was not built this time: it is still the one of commit `{kept_from}`.", notes)
+                calls = self.calls()
+                self.assertFalse([c for c in calls if self.MAC in c and ("delete" in c or "upload" in c)], calls)
+
+    def test_an_old_archive_whose_commit_or_checksum_is_not_known_is_not_offered(self) -> None:
+        listed = f"{'d' * 64}  {self.MAC}\n"
+        for label, sums, version in (
+            ("no checksums", None, self.document()),
+            ("not listed", f"{'d' * 64}  other\n", self.document()),
+            ("no document", listed, None),
+            ("missing before", listed, self.document(missing=[self.MAC])),
+        ):
+            with self.subTest(label=label):
+                self.log.unlink(missing_ok=True)
+                shutil.rmtree(self.tmp / "release", ignore_errors=True)
+                assets = " ".join([self.MAC] + (["SHA256SUMS"] if sums else []) + (["version.json"] if version else []))
+                doc, new_sums, notes = self.rolling_with_a_gap(self.channel(sums, version), assets)
+                self.assertEqual(doc["missing"], [self.MAC])
+                self.assertNotIn("kept", doc)
+                self.assertNotIn(self.MAC, new_sums)
+                self.assertIn(f"`{self.MAC}` is not part of this build.", notes)
+                self.assertTrue([c for c in self.calls() if c.startswith(f"gh release delete-asset latest {self.MAC}")])
+
+    def test_a_mac_that_was_built_is_the_new_one_and_nothing_is_said_about_it(self) -> None:
+        (self.dist / self.MAC).write_bytes(b"new mac")
+        release = self.channel(f"{'d' * 64}  {self.MAC}\n", self.document())
+        doc, sums, notes = self.rolling_with_a_gap(release, f"SHA256SUMS version.json {self.MAC}", EXPECT="3")
+        self.assertNotIn("kept", doc)
+        self.assertNotIn("missing", doc)
+        self.assertNotIn("d" * 64, sums)
+        self.assertNotIn("not built", notes)
+
+    def test_a_leg_that_ran_and_failed_publishes_nothing(self) -> None:
+        red = self.tmp / "red"
+        red.mkdir()
+        (red / "macos").write_text("", encoding="utf-8")
+        res = self.publish(RED=red.as_posix(), KEEP=self.MAC)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("ran and failed (macos )", res.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_a_missing_system_publishes_nothing(self) -> None:
         (self.dist / "demo-hub-linux-x86_64.tar.gz").unlink()
