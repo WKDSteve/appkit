@@ -51,8 +51,11 @@
 //!   ended and nothing came for two seconds, the call answers with what was written until then, and
 //!   the pipe is closed (a later write of that process fails). When it goes on writing, the call
 //!   ends with its time, as an error: what the child wrote cannot be told from the rest.
-//! - On Windows a process that holds a pipe (one that left the job, was started before the child
-//!   was in it, or is kept by [`Leftovers::Keep`]) holds the call until the time is over.
+//! - The same on Windows with [`Leftovers::Keep`], where the kept process lives on: the read or
+//!   write that waits on a pipe runs on a thread of the runtime, and is cancelled, so no thread and
+//!   no handle stays behind. With [`Leftovers::End`] the job ends what the child started; a process
+//!   that is not in it (it left the job, or was started before the child was in it) holds the call
+//!   until the time is over, and the thread that reads stays until that process is gone.
 //! - A call that ends with its time ends the child's group or job, also with
 //!   [`Leftovers::Keep`]: a process that was to live on and is still in it is ended then.
 //! - Windows gives a console program a console also without a window, so a `conhost.exe`
@@ -74,6 +77,8 @@ pub use crate::proc::{Output, ProcError};
 
 #[cfg(unix)]
 mod unix;
+#[cfg(windows)]
+mod windows;
 
 /// How long a killed child may take to be reaped.
 const REAP_GRACE: Duration = Duration::from_secs(2);
@@ -599,7 +604,10 @@ where
     // on the stack every time.
     let mut chunk = vec![0u8; 16 * 1024];
     loop {
-        let n = reader.read(&mut chunk).await.map_err(ProcError::Io)?;
+        let n = match reader.read(&mut chunk).await {
+            Err(e) if last.ended_by_us(&e) => return Ok(()),
+            read => read.map_err(ProcError::Io)?,
+        };
         if n == 0 {
             return Ok(());
         }
@@ -611,14 +619,35 @@ where
     }
 }
 
-async fn write_stdin<W>(mut writer: W, bytes: Vec<u8>) -> Result<(), ProcError>
+/// With a [`Held`] pipe the call also waits until the last piece is in it: on Windows the writing
+/// goes on in a thread otherwise, where nothing can give it up.
+async fn write_stdin<W>(
+    mut writer: W,
+    bytes: Vec<u8>,
+    held: &Held,
+    last: &LastPiece,
+) -> Result<(), ProcError>
 where
     W: AsyncWriteExt + Unpin,
 {
-    match writer.write_all(&bytes).await {
+    let written = async {
+        writer.write_all(&bytes).await?;
+        if held.is_some() {
+            writer.flush().await?;
+        }
+        Ok::<_, io::Error>(())
+    };
+    let written = written.await;
+    // Before the pipe is closed below: the child sees the end of its input with the last handle.
+    #[cfg(windows)]
+    if let Some(held) = held {
+        held.input_done();
+    }
+    match written {
         Ok(()) => {}
         // The child ended before it read everything: its exit status says why.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+        Err(e) if last.ended_by_us(&e) => return Ok(()),
         Err(e) => return Err(ProcError::Io(e)),
     }
     match writer.shutdown().await {
@@ -675,7 +704,11 @@ where
     // on the stack every time.
     let mut chunk = vec![0u8; 16 * 1024];
     loop {
-        let n = reader.read(&mut chunk).await.map_err(ProcError::Io)?;
+        let n = match reader.read(&mut chunk).await {
+            // Given up: what has no line end stays in `pending`, for the caller.
+            Err(e) if last.ended_by_us(&e) => return Ok(()),
+            read => read.map_err(ProcError::Io)?,
+        };
         if n == 0 {
             // What the child wrote last without ending the line.
             if !pending.is_empty() {
@@ -705,29 +738,84 @@ where
 }
 
 /// How long the pipes of a child that ended may stay open without giving anything (Linux and
-/// macOS). What the child wrote is in them already; only a process that left the tree can hold them
-/// longer.
+/// macOS; Windows with [`Leftovers::Keep`]). What the child wrote is in them already; only a
+/// process the call does not end can hold them longer.
 const SILENCE: Duration = Duration::from_secs(2);
 
-/// Whether pipes that stay open are given up after [`SILENCE`]. Not on Windows: the job ends what
-/// the child left running, so they do end, and there they are read piece by piece on another
-/// thread: a silence says nothing about whether the child's output is complete.
-const GIVES_UP: bool = cfg!(unix);
+/// How often a cancelled read is asked about again (Windows): one that had not begun yet was not
+/// reached.
+#[cfg(windows)]
+const CANCEL_AGAIN: Duration = Duration::from_millis(10);
 
-/// When the last piece of a pipe was dealt with.
-struct LastPiece(Mutex<tokio::time::Instant>);
+/// When the last piece of a pipe was dealt with, and whether the pipes were given up.
+struct LastPiece {
+    at: Mutex<tokio::time::Instant>,
+    #[cfg(windows)]
+    given_up: std::sync::atomic::AtomicBool,
+}
 
 impl LastPiece {
     fn new() -> Self {
-        Self(Mutex::new(tokio::time::Instant::now()))
+        Self {
+            at: Mutex::new(tokio::time::Instant::now()),
+            #[cfg(windows)]
+            given_up: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     fn came(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = tokio::time::Instant::now();
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner) = tokio::time::Instant::now();
     }
 
     fn at(&self) -> tokio::time::Instant {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        *self.at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `error` comes from a read or write the call cancelled itself. Nothing else counts
+    /// as the end of a pipe: the output would be cut without a word.
+    #[cfg_attr(not(windows), allow(clippy::unused_self))]
+    fn ended_by_us(&self, error: &io::Error) -> bool {
+        #[cfg(windows)]
+        {
+            self.given_up.load(std::sync::atomic::Ordering::Relaxed) && windows::cancelled(error)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = error;
+            false
+        }
+    }
+}
+
+/// What it takes to give the pipes of a call up. On Unix a pipe is given up by dropping what
+/// reads it.
+#[cfg(windows)]
+type Held = Option<windows::Held>;
+#[cfg(not(windows))]
+type Held = Option<std::convert::Infallible>;
+
+/// The [`Held`] of a call: only one that keeps what the child left running needs it on Windows.
+fn hold(
+    leftovers: Leftovers,
+    stdin: &ChildStdin,
+    stdout: &ChildStdout,
+    stderr: &ChildStderr,
+) -> Held {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        if leftovers != Leftovers::Keep {
+            return None;
+        }
+        windows::Held::of(
+            stdin.as_raw_handle(),
+            [stdout.as_raw_handle(), stderr.as_raw_handle()],
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (leftovers, stdin, stdout, stderr);
+        None
     }
 }
 
@@ -739,8 +827,12 @@ async fn finish(
     timeout: Duration,
     leftovers: Leftovers,
     last: &LastPiece,
+    held: &Held,
     pipes: impl Future<Output = Result<(), ProcError>>,
 ) -> Result<ExitStatus, ProcError> {
+    // Whether pipes that stay open are given up after `SILENCE`. On Windows only for a call that
+    // keeps what the child left running: the job ends it otherwise, so the pipes do end.
+    let gives_up = cfg!(unix) || held.is_some();
     // What the child left running is ended as soon as the child itself has ended, not after the
     // pipes: a leftover that inherited a pipe would hold it open until the time is over.
     let child = &mut owned.child;
@@ -779,7 +871,7 @@ async fn finish(
             let exited = tokio::time::Instant::now();
             loop {
                 let silent = last.at().max(exited) + SILENCE;
-                let until = if GIVES_UP {
+                let until = if gives_up {
                     deadline.min(silent)
                 } else {
                     deadline
@@ -794,9 +886,26 @@ async fn finish(
                 }
                 if last.at().max(exited) + SILENCE <= tokio::time::Instant::now() {
                     log(&format!(
-                        "child of {} ended, but its output stays open and gives nothing (a process that left its group holds it): not waited for",
+                        "child of {} ended, but its output stays open and gives nothing (a process it left running holds it): not waited for",
                         owned.what
                     ));
+                    #[cfg(windows)]
+                    if let Some(held) = held {
+                        // The threads have to let go of the pipes before the call ends.
+                        last.given_up
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                        let all = loop {
+                            held.cancel();
+                            match tokio::time::timeout(CANCEL_AGAIN, &mut pipes).await {
+                                Ok(all) => break all,
+                                Err(_) if tokio::time::Instant::now() >= deadline => {
+                                    break Err(ProcError::Timeout(timeout))
+                                }
+                                Err(_) => {}
+                            }
+                        };
+                        break all.map(|()| status);
+                    }
                     break Ok(status);
                 }
             }
@@ -853,15 +962,16 @@ pub async fn run(run: Run) -> Result<Output, ProcError> {
     let (owned, stdin, stdout, stderr) = call_pipes(&run.start).await?;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let last = LastPiece::new();
+    let held = hold(run.leftovers, &stdin, &stdout, &stderr);
     let pipes = async {
         tokio::try_join!(
-            write_stdin(stdin, run.stdin),
+            write_stdin(stdin, run.stdin, &held, &last),
             read_limited(stdout, run.max_stdout, "stdout", &mut out, &last),
             read_limited(stderr, run.max_stderr, "stderr", &mut err, &last),
         )
         .map(|_| ())
     };
-    let status = finish(owned, run.timeout, run.leftovers, &last, pipes).await?;
+    let status = finish(owned, run.timeout, run.leftovers, &last, &held, pipes).await?;
     Ok(Output {
         code: status.code(),
         stdout: out,
@@ -886,9 +996,10 @@ where
     let on_line = Mutex::new(on_line);
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let last = LastPiece::new();
+    let held = hold(run.leftovers, &stdin, &stdout, &stderr);
     let pipes = async {
         tokio::try_join!(
-            write_stdin(stdin, run.stdin),
+            write_stdin(stdin, run.stdin, &held, &last),
             read_lines(
                 stdout,
                 run.max_stdout,
@@ -908,7 +1019,7 @@ where
         )
         .map(|_| ())
     };
-    let status = finish(owned, run.timeout, run.leftovers, &last, pipes).await?;
+    let status = finish(owned, run.timeout, run.leftovers, &last, &held, pipes).await?;
     // Pipes that were given up: what came without a line end is a line too.
     for (stream, rest) in [(Stream::Stdout, out), (Stream::Stderr, err)] {
         if !rest.is_empty() {

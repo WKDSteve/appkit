@@ -3,8 +3,9 @@
 #![cfg(windows)]
 
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use appkit_core::child::{self, Environment, Leftovers, Run, Start};
 use appkit_core::proc::{run, ProcError, Spec};
 
 #[tokio::test]
@@ -96,4 +97,106 @@ async fn a_released_job_leaves_the_process_alone() {
         "release ended the process"
     );
     child.kill().await.unwrap();
+}
+
+/// A child that answers, ends, and leaves a process behind that holds its pipes: a batch file that
+/// stays quiet for twelve seconds and then writes a marker. It ends by itself.
+fn leaves_a_holder(dir: &std::path::Path, stdin: Vec<u8>) -> Run {
+    std::fs::write(
+        dir.join("holder.bat"),
+        "@ping -n 13 127.0.0.1 >nul\r\n@echo x> marker.txt\r\n",
+    )
+    .unwrap();
+    let system = std::env::var_os("SystemRoot").unwrap_or_default();
+    let system32 = std::path::Path::new(&system).join("System32");
+    Run {
+        start: Start::new("proc-tree test", system32.join("cmd.exe"))
+            .args(["/d", "/c", "echo answer& start /b cmd /d /c .\\holder.bat"])
+            .env(Environment::Only(vec![
+                (OsString::from("SystemRoot"), system.clone()),
+                (OsString::from("PATH"), system32.into_os_string()),
+            ]))
+            .cwd(dir),
+        stdin,
+        timeout: Duration::from_secs(90),
+        max_stdout: 1024,
+        max_stderr: 1024,
+        leftovers: Leftovers::Keep,
+    }
+}
+
+/// The call came back while the holder still waits (the runtime included: no thread of it still
+/// reads a pipe), and the holder was left alone. The marker says both, so a slow machine does not
+/// count as waiting.
+fn the_holder_was_not_waited_for(dir: &std::path::Path) {
+    let marker = dir.join("marker.txt");
+    assert!(!marker.exists(), "the call waited for the holder");
+    let returned = Instant::now();
+    while !marker.exists() {
+        assert!(
+            returned.elapsed() < Duration::from_secs(60),
+            "the holder was ended with the call"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_kept_process_that_holds_the_pipes_does_not_hold_run() {
+    let scratch = appkit_scratch::Scratch::new("child-keep-run");
+    // More input than a pipe takes, which nothing reads: the writing is given up too.
+    let call = leaves_a_holder(scratch.path(), vec![b'a'; 4 * 1024 * 1024]);
+    let runtime = runtime();
+    let out = runtime.block_on(child::run(call)).expect("the answer");
+    drop(runtime);
+    assert_eq!(out.code, Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "answer");
+    the_holder_was_not_waited_for(scratch.path());
+}
+
+#[test]
+fn a_kept_process_that_holds_the_pipes_does_not_hold_run_lines() {
+    let scratch = appkit_scratch::Scratch::new("child-keep-lines");
+    let call = leaves_a_holder(scratch.path(), Vec::new());
+    let runtime = runtime();
+    let mut lines = Vec::new();
+    let code = runtime
+        .block_on(child::run_lines(call, |_, line| {
+            lines.push(line.trim().to_owned());
+        }))
+        .expect("the answer");
+    drop(runtime);
+    assert_eq!((code, lines), (Some(0), vec!["answer".to_owned()]));
+    the_holder_was_not_waited_for(scratch.path());
+}
+
+/// What the call holds to give a pipe up must not keep the child's input open.
+#[tokio::test]
+async fn the_input_of_a_kept_call_still_ends() {
+    let system32 = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
+        .join("System32");
+    let call = Run {
+        start: Start::new("proc-tree test", system32.join("sort.exe")),
+        stdin: b"pear\r\napple\r\n".to_vec(),
+        timeout: Duration::from_secs(30),
+        max_stdout: 1024,
+        max_stderr: 1024,
+        leftovers: Leftovers::Keep,
+    };
+    let out = child::run(call)
+        .await
+        .expect("the child saw the end of its input");
+    assert_eq!(out.code, Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.split_whitespace().collect::<Vec<_>>(),
+        ["apple", "pear"]
+    );
 }
