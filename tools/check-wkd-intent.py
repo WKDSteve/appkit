@@ -23,6 +23,18 @@ RUN_URL = "https://github.com/"
 
 # Control characters other than tab, line break and carriage return, and the C1 block.
 CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+# Characters nobody sees, or that re-order the text around them: soft hyphen, zero-width and bidirectional controls,
+# line and paragraph separators, word joiners, the byte order mark. Not U+200D: it joins emoji. The list is the one of
+# tasks.nvim; schemas/wkd-intent/1/characters.json holds the cases for both sides.
+INVISIBLE = (
+    (0xAD, 0xAD),
+    (0x200B, 0x200C),
+    (0x200E, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x2069),
+    (0xFEFF, 0xFEFF),
+)
 # One word that leaves the repository: an absolute path, a home, a `..` segment. Quotes and `=` start a word too, so
 # `--out="/etc/x"` and `--out=/etc/x` are seen.
 ESCAPE = re.compile(r"""(?:^|[\s"'=])(?:[/\\]|[A-Za-z]:[/\\]|~[/\\]|\$\{?HOME\b|%[A-Za-z]+%)|(?:^|[\s"'=/\\])\.\.(?:[/\\]|\s|$)""")
@@ -44,6 +56,15 @@ def _strings(value):
             stack.extend(item.values())
         elif isinstance(item, list):
             stack.extend(item)
+
+
+def _invisible(text):
+    """The first code point of `text` that INVISIBLE names, or None."""
+    for char in text:
+        point = ord(char)
+        if any(low <= point <= high for low, high in INVISIBLE):
+            return point
+    return None
 
 
 def _too_long(text, limit):
@@ -149,6 +170,9 @@ def problems(raw, accepted=ACTIONS):
             out.append(f"{action} needs a finding")
     if any(CONTROL.search(text) for text in _strings(doc)):
         out.append("a field holds a control character")
+    hidden = next((point for point in map(_invisible, _strings(doc)) if point is not None), None)
+    if hidden is not None:
+        out.append(f"a field holds the invisible character U+{hidden:04X}")
     return out
 
 

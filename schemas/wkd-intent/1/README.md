@@ -83,7 +83,10 @@ written:
 5. An absolute path or a way out of the repository in `finding.where.file`, `finding.repro` or `target.id`: `/x`, `\x`,
    `C:\x`, `C:/x`, `\\host\x`, `~/x`, `$HOME/x`, a `..` segment. Paths in an intent are repository-relative.
 6. Lengths: `finding.title` 120, `finding.excerpt` 4096, `finding.repro` 1000, `finding.where.file` and `target.id` 300,
-   `source.app` 64. Control characters other than tab and line break are refused in every field.
+   `source.app` 64. Control characters other than tab and line break are refused in every field, and so are characters
+   nobody sees or that re-order text: U+00AD, U+200B, U+200C, U+200E, U+200F, U+2028 to U+202E, U+2060 to U+2064,
+   U+2066 to U+2069 and U+FEFF. U+200D passes: it joins emoji. `characters.json` holds the cases, with the edges of
+   the ranges; every target tests against it.
 7. A `finding.run.url` that does not start with `https://github.com/`.
 8. A line break in `finding.title`, `finding.where.file`, `finding.repro` or `finding.run.url`: these stand in a line of
    their own in the target, a second line would be a heading or a checkbox there. `refused/` holds one document per

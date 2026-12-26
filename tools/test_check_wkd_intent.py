@@ -58,6 +58,42 @@ class SharedRefusals(unittest.TestCase):
                 self.assertIn(f"finding.{field} has a line break", intent.problems(path.read_bytes()))
 
 
+class SharedCharacters(unittest.TestCase):
+    """characters.json: every target refuses and takes the same characters (tasks.nvim reads a copy)."""
+
+    def setUp(self):
+        cases = json.loads((SCHEMA_DIR / "characters.json").read_text(encoding="utf-8"))
+        self.refused = [int(name[2:], 16) for name in cases["refused"]]
+        self.allowed = [int(name[2:], 16) for name in cases["allowed"]]
+
+    def documents(self, char):
+        """The character in a text, in a nested field a later version may add, and in a key."""
+        text = f"a{char}b"
+        for place, put in (
+            ("excerpt", lambda doc: doc["finding"].update(excerpt=text)),
+            ("later", lambda doc: doc.update(later={"x": [text]})),
+            ("key", lambda doc: doc.update(later={text: 1})),
+        ):
+            doc = example("tasks.new")
+            put(doc)
+            yield place, encode(doc)
+
+    def test_refused(self):
+        self.assertTrue(self.refused)
+        for point in self.refused:
+            for place, raw in self.documents(chr(point)):
+                with self.subTest(f"U+{point:04X} in {place}"):
+                    found = intent.problems(raw)
+                    self.assertTrue(any("character" in line for line in found), found)
+
+    def test_allowed(self):
+        self.assertTrue(self.allowed)
+        for point in self.allowed:
+            for place, raw in self.documents(chr(point)):
+                with self.subTest(f"U+{point:04X} in {place}"):
+                    self.assertEqual(intent.problems(raw), [])
+
+
 class Refused(unittest.TestCase):
     def refused(self, doc, needle, accepted=intent.ACTIONS):
         found = intent.problems(encode(doc), accepted)
