@@ -3,8 +3,8 @@
 //!
 //! The person at the PC approves by typing the six digits the phone shows; the hub does not show them before. The
 //! device is added when the phone fetches the approval, so that one that never comes back leaves no device behind.
-//! The phone, for its part, keeps the pairing only once the person there has said that the number was on the PC:
-//! a hub put in between cannot make the own PC show it.
+//! The phone, for its part, keeps the pairing only once the person there has said that their PC accepted the number:
+//! a hub put in between cannot make the own PC accept it.
 //!
 //! Who may call what (the tailnet for the phone, this machine for the decision) is the business of the routes; here
 //! are the limits.
@@ -100,7 +100,7 @@ pub struct Candidate {
 /// What came of an approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Approval<E> {
-    /// The number was the one of this request. It is shown again, for the question the phone asks its person.
+    /// The number was the one of this request. It is shown again as accepted, for the question the phone asks its person.
     Approved { number: String },
     /// Not the number; so many tries are left.
     Wrong { left: u8 },
