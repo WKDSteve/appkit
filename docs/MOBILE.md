@@ -227,10 +227,13 @@ and is revoked there.
 
 The three routes answer through the tailnet name only (not on the PC's loopback, not through an SSH tunnel), need an
 `Origin` and a JSON body, and are counted apart from the other POSTs. At most three requests wait, one per sender (the
-address Serve names; a new one takes the place of its open one), five minutes each, in memory only. A sender whose requests were denied
-three times in ten minutes
-gets none for ten; the PC can lift that, and pairing by code is not touched. A request that came through Funnel is
-refused like every other.
+address Serve names; a new one takes the place of its open one), five minutes each, in memory only. A sender whose
+requests were denied three times in ten minutes gets none for ten; the PC can lift that, and pairing by code is not
+touched. A request that came through Funnel is refused like every other.
+
+What is left: a device of the own tailnet that can also pass itself off as the hub to the phone has to hit the number
+the phone shows with a request of its own. Per pairing attempt that is at most about 8 in 100,000 (three open requests
+plus 15 new ones a minute over five minutes); `ALL_ASKS` (`pair_requests.rs`) is the figure to turn.
 
 ## Losing a phone
 
