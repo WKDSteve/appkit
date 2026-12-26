@@ -204,10 +204,8 @@
   p {
     margin: 0;
   }
-  .result:empty {
-    display: none;
-  }
   .result {
+    min-block-size: 1.5em;
     font-size: 1.35rem;
     font-weight: 600;
     color: var(--bad);

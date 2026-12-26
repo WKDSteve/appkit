@@ -4,6 +4,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubClient } from './client';
+import source from './PairRequests.svelte?raw';
 import PairRequests, { type PairRequestWords } from './PairRequests.svelte';
 
 const words: PairRequestWords = {
@@ -155,5 +156,13 @@ describe('the pairing requests on the PC', () => {
       await unmount(app!);
       app = undefined;
     }
+  });
+});
+
+describe('the place of the message', () => {
+  it('is never taken out of the accessibility tree, so that the first message is announced', () => {
+    // jsdom applies no component styles: the rules themselves are read.
+    const style = source.split('<style>')[1]!;
+    expect(style).not.toMatch(/display:\s*none|visibility:\s*hidden/);
   });
 });

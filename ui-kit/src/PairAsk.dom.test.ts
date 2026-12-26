@@ -3,6 +3,7 @@
 // yes is a pairing.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import source from './PairAsk.svelte?raw';
 import PairAsk, { type PairAsker, type PairAskWords, type PairView } from './PairAsk.svelte';
 
 const words: PairAskWords = {
@@ -104,5 +105,13 @@ describe('pairing without a code on the phone', () => {
     expect(a.calls).toEqual(['check']);
     expect(text()).toContain('The PC said no.');
     expect(document.querySelector('input')).not.toBeNull();
+  });
+});
+
+describe('the place of the message', () => {
+  it('is never taken out of the accessibility tree, so that the first message is announced', () => {
+    // jsdom applies no component styles: the rules themselves are read.
+    const style = source.split('<style>')[1]!;
+    expect(style).not.toMatch(/display:\s*none|visibility:\s*hidden/);
   });
 });

@@ -22,7 +22,7 @@ function box<T>(): { value: T | null; load(): Promise<T | null>; save(r: T): Pro
 
 /** A hub as far as these routes go: it keeps the commitment and computes the number from what is revealed. */
 function phone(start = 1000) {
-  const state = { now: start, status: 'waiting', number: '', commit: '', paths: [] as string[] };
+  const state = { now: start, status: 'waiting', number: '', commit: '', paths: [] as string[], asked: 0, meanwhile: async () => {} };
   const fetchFn = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const path = String(url);
     const body = JSON.parse(String(init?.body)) as Record<string, string>;
@@ -30,7 +30,8 @@ function phone(start = 1000) {
     const reply = (doc: unknown) => new Response(JSON.stringify(doc), { status: 200 });
     if (path === '/auth/device/request') {
       state.commit = body['commit']!;
-      return reply({ request: 'aa'.repeat(16), hub: HUB, r_hub: R_HUB });
+      state.asked += 1;
+      return reply({ request: state.asked.toString(16).padStart(32, '0'), hub: HUB, r_hub: R_HUB });
     }
     if (path === '/auth/device/request/reveal') {
       const offer = { name: body['name']!, key: body['key']!, confirmKey: body['confirm_key']!, rPhone: body['r_phone']! };
@@ -38,7 +39,11 @@ function phone(start = 1000) {
       state.number = await comparisonNumber(subtle, ORIGIN, HUB, offer, R_HUB);
       return reply({ status: 'waiting' });
     }
-    return reply({ status: state.status, device: DEVICE, hub: HUB });
+    const answer = reply({ status: state.status, device: DEVICE, hub: HUB });
+    const meanwhile = state.meanwhile;
+    state.meanwhile = async () => {};
+    await meanwhile();
+    return answer;
   };
   const store = box<DeviceRecord>() satisfies DeviceRecordStore;
   const pending = box<PendingRecord>() satisfies PendingStore;
@@ -91,6 +96,36 @@ describe('pairing without a code in the page', () => {
     await p.page().check();
     await p.page().confirm(false);
     expect(p.store.value).toBe(earlier);
+    expect(p.pending.value).toBeNull();
+  });
+
+  it('changes nothing with the answer to a request given up or begun anew meanwhile', async () => {
+    for (const status of ['approved', 'denied']) {
+      const p = phone();
+      const page = p.page();
+      await page.ask('First');
+      p.state.status = status;
+      p.state.meanwhile = () => page.cancel();
+      expect(await page.check(), status).toEqual({ state: 'none' });
+      expect(p.pending.value, status).toBeNull();
+
+      await page.ask('First');
+      p.state.meanwhile = async () => void (await page.ask('Second'));
+      expect(await page.check(), status).toMatchObject({ state: 'waiting', name: 'Second' });
+      expect(p.pending.value?.name, status).toBe('Second');
+      expect(p.pending.value?.device, status).toBeUndefined();
+    }
+  });
+
+  it('forgets a question left over a device record that is kept already', async () => {
+    const p = phone();
+    await p.page().ask('Fairphone');
+    p.state.status = 'approved';
+    await p.page().check();
+    const left = p.pending.value!;
+    await p.page().confirm(true);
+    p.pending.value = left;
+    expect(await p.page().kept()).toEqual({ state: 'none' });
     expect(p.pending.value).toBeNull();
   });
 

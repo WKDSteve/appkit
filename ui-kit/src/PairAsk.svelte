@@ -176,8 +176,8 @@
   p {
     margin: 0;
   }
-  .note:empty {
-    display: none;
+  .note {
+    min-block-size: 1.5em;
   }
   .number {
     font-family: var(--mono);

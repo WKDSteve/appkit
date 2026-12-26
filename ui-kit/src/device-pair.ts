@@ -111,22 +111,36 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
     number: p.number,
   });
 
+  // The steps on the kept request run one after another, and none waits for the hub while it holds that order: a
+  // cancel or a new request does not wait, and the answer to the old request then changes nothing.
+  let last: Promise<unknown> = Promise.resolve();
+  function inOrder<T>(work: () => Promise<T>): Promise<T> {
+    const next = last.then(work);
+    last = next.catch(() => undefined);
+    return next;
+  }
+  /** Counts the requests begun and given up. */
+  let turn = 0;
+
   async function open(): Promise<PendingRecord | 'gone' | null> {
     const kept = await deps.pending.load();
     if (kept === null) return null;
-    if (now() < kept.until) return kept;
+    // The device record was saved and the question not forgotten (the page ended in between): nothing is left to ask.
+    const settled = kept.device !== undefined && (await deps.store.load())?.id === kept.device;
+    if (!settled && now() < kept.until) return kept;
     await deps.pending.clear();
-    return 'gone';
+    return settled ? null : 'gone';
   }
 
+  const shown = (kept: PendingRecord | 'gone' | null): PairView =>
+    kept === null ? { state: 'none' } : kept === 'gone' ? { state: 'gone' } : view(kept);
+
   return {
-    async kept() {
-      const kept = await open();
-      return kept === null ? { state: 'none' } : kept === 'gone' ? { state: 'gone' } : view(kept);
-    },
+    kept: () => inOrder(async () => shown(await open())),
 
     async ask(name) {
-      await deps.pending.clear();
+      const begun = ++turn;
+      await inOrder(() => deps.pending.clear());
       const origin = canonicalOrigin(deps.origin);
       if (origin === null) throw new ApiError(0, 'bad_origin', 'not an address of a hub');
       const keys = await makeKeys(deps.subtle);
@@ -159,46 +173,56 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
         confirmKeys,
         until: now() + ASK_MS,
       };
-      await deps.pending.save(record);
-      return view(record);
+      return inOrder(async () => {
+        // Given up or begun anew meanwhile.
+        if (turn !== begun) return shown(await open());
+        await deps.pending.save(record);
+        return view(record);
+      });
     },
 
     async check() {
-      const kept = await open();
-      if (kept === null) return { state: 'none' };
-      if (kept === 'gone') return { state: 'gone' };
-      if (kept.device !== undefined) return view(kept);
+      const before = await inOrder(open);
+      if (before === null || before === 'gone' || before.device !== undefined) return shown(before);
       let doc: Record<string, unknown>;
       try {
-        doc = await post('/auth/device/request/status', { request: kept.request });
+        doc = await post('/auth/device/request/status', { request: before.request });
       } catch (error) {
-        if (error instanceof ApiError && error.status === 429) return view(kept);
+        if (error instanceof ApiError && error.status === 429) return view(before);
         throw error;
       }
-      if (doc['status'] === 'waiting') return view(kept);
-      if (doc['status'] === 'approved') {
-        if (doc['hub'] !== kept.hub) {
-          await deps.pending.clear();
-          throw new ApiError(502, 'other_hub', 'another hub');
+      return inOrder(async () => {
+        const kept = await open();
+        if (kept === null || kept === 'gone' || kept.request !== before.request || kept.device !== undefined) return shown(kept);
+        if (doc['status'] === 'waiting') return view(kept);
+        if (doc['status'] === 'approved') {
+          if (doc['hub'] !== kept.hub) {
+            await deps.pending.clear();
+            throw new ApiError(502, 'other_hub', 'another hub');
+          }
+          const approved = { ...kept, device: hex16(doc, 'device'), until: now() + CONFIRM_MS };
+          await deps.pending.save(approved);
+          return view(approved);
         }
-        const approved = { ...kept, device: hex16(doc, 'device'), until: now() + CONFIRM_MS };
-        await deps.pending.save(approved);
-        return view(approved);
-      }
-      if (doc['status'] !== 'denied' && doc['status'] !== 'gone') throw new ApiError(502, 'bad_reply', 'no status');
-      await deps.pending.clear();
-      return { state: doc['status'] };
+        if (doc['status'] !== 'denied' && doc['status'] !== 'gone') throw new ApiError(502, 'bad_reply', 'no status');
+        await deps.pending.clear();
+        return { state: doc['status'] };
+      });
     },
 
-    async confirm(yes) {
-      const kept = await open();
-      if (kept === null || kept === 'gone' || kept.device === undefined) return;
-      // Only yes replaces the keys in use.
-      if (yes) await deps.store.save({ id: kept.device, keys: kept.keys, confirmKeys: kept.confirmKeys });
-      await deps.pending.clear();
-    },
+    confirm: (yes) =>
+      inOrder(async () => {
+        const kept = await open();
+        if (kept === null || kept === 'gone' || kept.device === undefined) return;
+        // Only yes replaces the keys in use.
+        if (yes) await deps.store.save({ id: kept.device, keys: kept.keys, confirmKeys: kept.confirmKeys });
+        await deps.pending.clear();
+      }),
 
-    cancel: () => deps.pending.clear(),
+    cancel: () => {
+      turn += 1;
+      return inOrder(() => deps.pending.clear());
+    },
   };
 }
 
