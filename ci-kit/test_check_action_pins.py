@@ -67,6 +67,32 @@ class Scan(unittest.TestCase):
         self.assertEqual(refused(f"      - {{uses: someone/x@{SHA}, name: y}}"), [])
         self.assertEqual(refused(f"      - {{\n uses: someone/x@{SHA}}}"), [])
 
+    def test_a_quote_that_is_not_closed_on_its_line_is_no_pin(self):
+        for quote in ('"', "'"):
+            with self.subTest(quote):
+                lines = (f"      - uses: {quote}someone/two@v1", f"          {quote}")
+                self.assertEqual([hit[0] for hit in refused(*lines)], [1])
+                below = ("      - uses:", f"          {quote}someone/two@v1", f"          {quote}")
+                self.assertEqual([hit[0] for hit in refused(*below)], [1])
+
+    def test_what_stands_behind_a_closing_quote_is_no_pin(self):
+        for line in (f"      - uses: 'evil/a@{SHA}''x'", f'      - uses: "evil/a@{SHA}"x',
+                     f"      - uses: 'evil/a@{SHA}' x"):
+            with self.subTest(line):
+                self.assertEqual([hit[0] for hit in refused(line)], [1])
+        self.assertEqual(refused(f"      - uses: 'someone/x@{SHA}' # v1"), [])
+        self.assertEqual(refused(f'      - {{uses: "someone/x@{SHA}", name: y}}'), [])
+
+    def test_a_blank_that_yaml_does_not_know_is_part_of_the_reference(self):
+        for blank in ("\u00a0", "\u2003"):
+            with self.subTest(repr(blank)):
+                ref = f"evil/a@{SHA}{blank}"
+                self.assertEqual(refused(f"      - uses: {ref}"), [(1, ref)])
+
+    def test_a_verbatim_tag_with_a_comma_hides_nothing(self):
+        line = "    steps: !<tag:yaml.org,2002:seq> [{uses: someone/x@v1}]"
+        self.assertEqual(refused(line), [(1, "someone/x@v1")])
+
     def test_a_key_behind_an_anchor_or_a_tag_is_read(self):
         cases = {
             "a tag": "      - !!map {uses: someone/x@v1}",

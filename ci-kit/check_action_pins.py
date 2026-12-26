@@ -47,11 +47,15 @@ PROPERTIES = re.compile(r"(?:[&!]\S*\s+)+")
 KEY = re.compile(r"""["']?uses["']?\s*:\s*""")
 INDICATOR = re.compile(r"[|>][+\-0-9]*\s*")
 # A reference is the whole scalar: `#`, `,`, `}` and `]` are part of a plain one outside a flow collection.
-QUOTED = re.compile(r""""([^"]*)"|'([^']*)'""")
-PLAIN = re.compile(r"[^\s\"'#]\S*")
-PLAIN_IN_FLOW = re.compile(r"[^\s\"'#,\[\]{}][^\s,\[\]{}]*")
+# The blanks of YAML are the space and the tab: a no-break space is a character of the reference like any other.
+QUOTED = re.compile(r""""((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'""")
+PLAIN = re.compile(r"[^ \t\"'#][^ \t]*")
+PLAIN_IN_FLOW = re.compile(r"[^ \t\"'#,\[\]{}][^ \t,\[\]{}]*")
 # The look-behind keeps a long line of blanks linear.
-COMMENT = re.compile(r"(?<!\s)\s+#.*$")
+COMMENT = re.compile(r"(?<![ \t])[ \t]+#.*$")
+# What may follow a closing quote: nothing or a comment, and in a flow collection what goes on with it.
+AFTER_QUOTE = re.compile(r"[ \t]*$|[ \t]+#")
+AFTER_QUOTE_IN_FLOW = re.compile(r"[ \t]*[,\]}]")
 
 
 def foreign_and_loose(ref: str) -> bool:
@@ -86,6 +90,9 @@ def key_starts(body: str, depth: int) -> tuple[list[int], int]:
             break
         elif c in "&!" and (prev is None or prev in ":{[,?-"):
             # an anchor or a tag: what stands behind it decides
+            if body.startswith("!<", i) and ">" in body[i:]:
+                # a verbatim tag holds commas (`!<tag:yaml.org,2002:seq>`)
+                i = body.index(">", i)
             while i + 1 < len(body) and body[i + 1] not in " \t,[]{}":
                 i += 1
         elif c in "\"'" and (prev is None or prev in ":{[,?-"):
@@ -116,6 +123,22 @@ def value_below(lines: list[str], n: int, column: int) -> str:
                 return content
             return ""
     return ""
+
+
+def reference(rest: str, flow: bool) -> str:
+    """The reference that starts `rest`. What is no whole scalar on this line comes back with its reason behind it,
+    which no pin matches: a quote that is not closed here (YAML goes on on the next line), or one with more behind it.
+    """
+    if not rest.startswith(('"', "'")):
+        plain = (PLAIN_IN_FLOW if flow else PLAIN).match(rest)
+        return plain[0] if plain else ""
+    quoted = QUOTED.match(rest)
+    if not quoted:
+        return f"{rest} (the quote is not closed on its line)"
+    tail = rest[quoted.end() :]
+    if not (AFTER_QUOTE.match(tail) or flow and AFTER_QUOTE_IN_FLOW.match(tail)):
+        return f"{rest} (more than the quoted reference)"
+    return quoted[1] if quoted[1] is not None else quoted[2].replace("''", "'")
 
 
 def block_column(lead: str, body: str) -> int | None:
@@ -163,12 +186,7 @@ def scan(text: str) -> list[tuple[int, str]]:
             bare = "" if rest.startswith("#") else COMMENT.sub("", rest)
             if not bare or INDICATOR.fullmatch(bare):
                 rest = value_below(lines, n, len(lead) + at)
-            quoted = QUOTED.match(rest)
-            if quoted:
-                ref = quoted[1] if quoted[1] is not None else quoted[2]
-            else:
-                plain = (PLAIN_IN_FLOW if deep or start else PLAIN).match(rest)
-                ref = plain[0] if plain else ""
+            ref = reference(rest, bool(deep or start))
             if ref:
                 found.append((n + 1, ref))
         block = block_column(lead, body)
