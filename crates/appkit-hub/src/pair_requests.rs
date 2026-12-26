@@ -98,7 +98,8 @@ pub struct Candidate {
 /// What came of an approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Approval<E> {
-    /// The number was the one of this request. It is shown again as accepted, for the question the phone asks its person.
+    /// The number was the one of this request. It is shown again as accepted, for the question the phone asks
+    /// its person.
     Approved { number: String },
     /// Not the number; so many tries are left.
     Wrong { left: u8 },
@@ -357,7 +358,8 @@ impl PairRequests {
     }
 
     /// The person at the PC says yes by typing the number the phone shows. `check` says whether such a device
-    /// could be added now, beside those already approved and not fetched yet. An approval closes every other request, so that a second one cannot let in another.
+    /// could be added now, beside those already approved and not fetched yet. An approval
+    /// closes every other request, so that a second one cannot let in another.
     pub fn approve<E>(
         &self,
         id: &str,
