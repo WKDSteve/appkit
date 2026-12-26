@@ -19,6 +19,7 @@ pub mod handles;
 pub mod identity;
 pub mod job;
 pub mod launch;
+pub mod pair_compare;
 pub mod proc;
 pub mod registry;
 

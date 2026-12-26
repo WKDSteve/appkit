@@ -1,0 +1,125 @@
+{
+  "about": "What a phone and its hub compute when a pairing is asked for without a code: the commitment and the six-digit number both sides show. Fixed examples for appkit-core pair_compare.rs and every client; the expected values were computed apart from it. Every field goes into the hash with its length in bytes (u32, big-endian) in front; a missing confirmation key is an empty field. The number is the first 8 bytes of the SHA-256 as a big-endian integer, modulo 1000000, six digits. Changed only together with the number in the first field. The origin goes into the number in its canonical spelling (`origins`: what is written, what it becomes, null when it is refused). The person approves at the PC by typing the number the phone shows.",
+  "cases": [
+    {
+      "origin": "https://pc.example.ts.net",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Fairphone",
+      "key": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "commit": "1d48f995e5d5ecb7f3d36916bb85facbf6f97051b7fcbee75d33b0926343aae6",
+      "number": "558565"
+    },
+    {
+      "origin": "https://pc.example.ts.net",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Fairphone",
+      "key": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "0411111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "commit": "8ed98e712a631f51b5e88599ff57252518c208a3dc81ec54f38acd1ddb5fb40d",
+      "number": "871697"
+    },
+    {
+      "origin": "https://pc.example.ts.net",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Händy 📱",
+      "key": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "commit": "f852ba49e1533152541702f93160011cd3ef53487e19e88feede8f1f22c18228",
+      "number": "028750"
+    },
+    {
+      "origin": "https://pc.example.ts.net:8443",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Fairphone",
+      "key": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "commit": "1d48f995e5d5ecb7f3d36916bb85facbf6f97051b7fcbee75d33b0926343aae6",
+      "number": "525474"
+    },
+    {
+      "origin": "https://pc.example.ts.net",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Fairphone0",
+      "key": "41e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "commit": "ab04381d090b0d6964980b932414ecb8c3cc4de630ef48d996312b41f2b408e4",
+      "number": "801304"
+    },
+    {
+      "origin": "https://pc.example.ts.net",
+      "hub": "00112233445566778899aabbccddeeff",
+      "name": "Fairphone",
+      "key": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+      "confirm_key": "",
+      "r_phone": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "r_hub": "00000000000000000000000000000051",
+      "commit": "1d48f995e5d5ecb7f3d36916bb85facbf6f97051b7fcbee75d33b0926343aae6",
+      "number": "000503"
+    }
+  ],
+  "origins": [
+    {
+      "written": "https://pc.example.ts.net",
+      "canonical": "https://pc.example.ts.net"
+    },
+    {
+      "written": "HTTPS://PC.Example.TS.net./",
+      "canonical": "https://pc.example.ts.net"
+    },
+    {
+      "written": "https://pc.example.ts.net:443",
+      "canonical": "https://pc.example.ts.net"
+    },
+    {
+      "written": "https://pc.example.ts.net:8443",
+      "canonical": "https://pc.example.ts.net:8443"
+    },
+    {
+      "written": "http://127.0.0.1:80",
+      "canonical": "http://127.0.0.1"
+    },
+    {
+      "written": "http://[::1]:17615",
+      "canonical": "http://[::1]:17615"
+    },
+    {
+      "written": "https://pc.example.ts.net/m/",
+      "canonical": null
+    },
+    {
+      "written": "https://user@pc.example.ts.net",
+      "canonical": null
+    },
+    {
+      "written": "https://pc.example.ts.net..",
+      "canonical": null
+    },
+    {
+      "written": "https://pc.example.ts.net:0",
+      "canonical": null
+    },
+    {
+      "written": "https://pc.example.ts.net:+443",
+      "canonical": null
+    },
+    {
+      "written": "ftp://pc.example.ts.net",
+      "canonical": null
+    },
+    {
+      "written": "pc.example.ts.net",
+      "canonical": null
+    }
+  ]
+}
