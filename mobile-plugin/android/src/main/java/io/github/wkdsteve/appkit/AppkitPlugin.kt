@@ -16,6 +16,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -102,6 +103,7 @@ private const val PREFS = "appkit-mobile"
 private const val TREE = "tree"
 private const val MAX_ENTRIES = 2000
 private const val MAX_DEPTH = 8
+private const val MAX_CLIPBOARD = 512
 
 @TauriPlugin
 class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
@@ -124,6 +126,24 @@ class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             ScreenProtection.apply(activity)
             invoke.resolve(JSObject().put("on", on))
+        }
+    }
+
+    // ── clipboard ──────────────────────────────────────────────────────────
+
+    /** The plain text on the clipboard, for a tap on "paste"; none when there is no text or it is longer than a link
+     *  can be. Nothing but text is read (no URI is opened), and nothing of it is logged. */
+    @Command
+    fun clipboardText(invoke: Invoke) {
+        activity.runOnUiThread {
+            val text = try {
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+                    ?.takeIf { it.length <= MAX_CLIPBOARD }?.toString()
+            } catch (e: Exception) {
+                null
+            }
+            invoke.resolve(JSObject().put("text", text))
         }
     }
 

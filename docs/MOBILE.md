@@ -48,7 +48,8 @@ page (Svelte)  --ipcFetch-->  shell (Rust, appkit-mobile)  --HTTPS or tunnel--> 
   dark on light and light on dark alike, since a dark terminal shows the hub's code inverted), the
   folder of a cloned vault (Storage Access Framework, read only, bounded), and UnifiedPush (the endpoint of a distributor
   app, a notice with the words the app gave, never the content of a message). The page reaches none of it: the shell
-  calls it from Rust. Screen protection: `ScreenProtection.apply(this)` in the `onCreate` of the app's
+  calls it from Rust. `Platform::clipboard_text` is what a "paste" button beside "scan" calls (text only, at most
+  512 characters, only on the tap, never logged). Screen protection: `ScreenProtection.apply(this)` in the `onCreate` of the app's
   activity, before `super.onCreate`, and `Platform::screen_protection` / `set_screen_protection` behind a switch in the
   app's settings. On unless switched off, also when the choice cannot be read; a change acts at once.
 - `appkit-ui/mobile` (TypeScript): `ipcFetch(bridge)` makes a `fetch` out of the bridge to the shell, so the client of

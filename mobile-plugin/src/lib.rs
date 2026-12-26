@@ -8,6 +8,7 @@
 //!   read only and bounded.
 //! - [`Platform::screen_protection`], [`Platform::set_screen_protection`]: whether the screen can be captured. The
 //!   activity of the app applies the kept choice itself, before the first frame (`ScreenProtection.apply`).
+//! - [`Platform::clipboard_text`]: the text on the clipboard, for a tap on "paste" only.
 //! - [`Platform::push_register`], [`Platform::push_state`], [`Platform::push_unregister`]: UnifiedPush.
 //! - [`Platform::installed`], [`Platform::package_at`], [`Platform::may_install`], [`Platform::ask_to_install`],
 //!   [`Platform::install`]: the packages of an update from inside the app. An app that uses them asks for
@@ -366,6 +367,17 @@ impl<R: Runtime> Platform<R> {
     pub fn set_screen_protection(&self, on: bool) -> Result<(), Refused> {
         self.call::<ProtectAnswer>("setScreenProtection", ProtectArgs { on })
             .map(|_| ())
+    }
+
+    /// The text on the clipboard, at most 512 characters; `None` when there is no text or it is longer. Only for a
+    /// tap of the person, never at the start or in the background, and never written to a log.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, `failed`.
+    pub fn clipboard_text(&self) -> Result<Option<String>, Refused> {
+        self.call::<ScanAnswer>("clipboardText", serde_json::json!({}))
+            .map(|a| a.text.filter(|t| !t.is_empty()))
     }
 
     /// Register with the UnifiedPush distributor for the hub's VAPID key; the notice shows `title` and `text`.
