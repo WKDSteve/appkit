@@ -59,12 +59,14 @@ def pick(
     is_descendant: Callable[[str, str], bool],
     requested: str | None = None,
     open_runs: Iterable[str] = (),
+    lacks: bool = False,
 ) -> tuple[str | None, str]:
     """The commit to build, or None, and why.
 
     commits: the branch, newest first. green: commits whose CI run succeeded. built: the commit of the
     `latest` that is up now (None: there is none). is_descendant(a, b): b is a or has a as an ancestor.
     requested: a commit named by hand; it must be green and on the branch, and it may rebuild `built`.
+    lacks: the build that is up is incomplete (see `incomplete`), so `built` is built again.
     open_runs: commits whose CI run is not completed yet. A descendant of the target among them makes this run
     build nothing (the target is not requested by hand): the descendant's CI ends in a rolling run of its own,
     which builds the descendant when green and, when red, this target again as the newest green commit.
@@ -92,6 +94,8 @@ def pick(
     if target == built:
         if requested:
             return target, f"{target[:7]} is built again by hand"
+        if lacks:
+            return target, f"{target[:7]} is built again: the build that is up lacks a system"
         return None, f"{target[:7]} is the newest green commit and is built already"
     if not is_descendant(built, target):
         return None, f"{target[:7]} is not a descendant of the built {built[:7]}: latest only moves forward"
@@ -103,6 +107,7 @@ def pick_nightly(
     built: str | None,
     is_descendant: Callable[[str, str], bool],
     requested: str | None = None,
+    lacks: bool = False,
 ) -> tuple[str | None, str]:
     """`nightly`: the tip of the branch (or the commit named by hand), green or not, only forward."""
     commits = list(commits)
@@ -111,7 +116,7 @@ def pick_nightly(
     target = requested or commits[0]
     if target not in commits:
         return None, f"{target[:7]} is not among the newest {len(commits)} commits of the branch"
-    return _forward(target, built, is_descendant, bool(requested))
+    return _forward(target, built, is_descendant, bool(requested), lacks)
 
 
 def pick_stable(
@@ -152,12 +157,15 @@ def pick_stable(
     return _forward(commit, built, is_descendant, False)
 
 
-def _forward(target: str, built: str | None, is_descendant: Callable[[str, str], bool], by_hand: bool):
+def _forward(target: str, built: str | None, is_descendant: Callable[[str, str], bool], by_hand: bool,
+             lacks: bool = False):
     if built is None:
         return target, f"no build yet: {target[:7]}"
     if target == built:
         if by_hand:
             return target, f"{target[:7]} is built again by hand"
+        if lacks:
+            return target, f"{target[:7]} is built again: the build that is up lacks a system"
         return None, f"{target[:7]} is built already"
     if not is_descendant(built, target):
         return None, f"{target[:7]} is not a descendant of the built {built[:7]}: the channel only moves forward"
@@ -230,6 +238,18 @@ def built_commit(doc: dict | None) -> str | None:
     return None
 
 
+def incomplete(doc: dict | None) -> bool:
+    """Whether the build of `version.json` lacks a file of its commit: one kept from an earlier build, or none."""
+    if not doc:
+        return False
+    if doc.get("missing"):
+        return True
+    files = doc.get("files")
+    return isinstance(files, dict) and any(
+        isinstance(f, dict) and f.get("commit") != doc.get("commit") for f in files.values()
+    )
+
+
 def parse_time(text: str) -> datetime | None:
     try:
         return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -283,7 +303,8 @@ def main(argv: list[str]) -> int:
             raise
         return status in ("ahead", "identical")
 
-    built = built_commit(release_version(repo, args.channel))  # None: nothing to compare with
+    up = release_version(repo, args.channel)
+    built = built_commit(up)  # None: nothing to compare with
     requested = args.requested or None
     if args.channel == "latest":
         # The run that started this one is completed, whatever the list of runs says a moment after it ended.
@@ -292,9 +313,9 @@ def main(argv: list[str]) -> int:
         green = ci_runs("success", "head_sha")
         if finished and args.finished_conclusion == "success":
             green.append(finished)
-        target, reason = pick(commits, green, built, is_descendant, requested, waiting_for)
+        target, reason = pick(commits, green, built, is_descendant, requested, waiting_for, incomplete(up))
     elif args.channel == "nightly":
-        target, reason = pick_nightly(commits, built, is_descendant, requested)
+        target, reason = pick_nightly(commits, built, is_descendant, requested, incomplete(up))
     else:
         doc = release_version(repo, "latest")
         latest = None

@@ -50,6 +50,21 @@ release), and carry their name in `version.json` (`"channel": "nightly"`) and in
   not reach it. The job that decides needs `issues: read` for it (a private repository refuses the list without it,
   and the run is red); a repository with issues switched off skips the check.
 
+### A system that could not be built: `keep`
+
+GitHub sometimes has no Mac to give: the job ends cancelled, without a runner and without a step. The other systems
+still go up, and the macOS file of the build before stays: the app names it in `keep` of `publish` (and counts
+`expect` without it). Only this case: a job that ran and is not green stops the publish, which the app's workflow
+decides (reference: `tools/rolling-files.py` of `testing-desktop`). `publish` reads the kept file back from the
+release, lists it in `SHA256SUMS` again, and `version.json` (`files`) and the page name the commit it was built
+from. It does so only when the build that is up tells that commit for exactly these bytes; otherwise the run is
+red and nothing is changed. A release has no `keep`. This is the one case where the files of a channel are not all
+of one commit.
+
+Such a build is incomplete, so its commit is built again, by the next run that picks a commit while it is still the
+newest green one (the next completed CI run, or a start by hand). Until a system is back, `install.sh` says that the
+build has no package for it (when there was nothing to keep). No file ever moves back.
+
 An app names the channels it has switched on in one line, the `channels` input of `prepare`
 (`channels: latest nightly stable`, default `latest`); a run for another channel builds nothing and says so.
 The decision of every channel is `pick_target.py` (tests: `test_pick_target.py`). A `gh` call of it that fails
@@ -84,6 +99,8 @@ with it, instead of reading the release API of each app:
   refuses a different `version` input; the rolling build has `null` unless the app passes `version:`
   (read it from `Cargo.toml` or `package.json` in the workflow).
 - `commit` is the commit of the files (`null` on a release), `date` is when the build was published (UTC).
+- `files` (rolling builds only) gives each built file its `commit` and `sha256`; they differ from `commit` for a
+  file kept from the build before (`keep`, above). A rolling build moves forward by `commit`.
 - A later minor version only adds keys; a reader ignores what it does not know. A file of the name
   `version.json` among the built or extra files is refused: the name is the kit's.
 

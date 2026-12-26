@@ -15,6 +15,12 @@
 #                again), the files and the checksums are attached, and it stays a draft for a person
 #                to open.
 #
+#   KEEP         names of files (one per line, rolling builds only) that this build does not have and that stay
+#                from the build that is up: an app names its macOS file here when GitHub had no Mac for the job,
+#                and only then (a job that ran and failed stops the publish in the app's workflow). The file is
+#                read back from the release, listed in SHA256SUMS again, and version.json and the page name the
+#                commit it was built from. A release has no earlier build to keep anything of.
+#
 #   STEP=all     (the default) both halves in one call.
 #   STEP=stage   only the first half: the files, the stamped scripts and version.json go into the folder STAGE and
 #                their checksums into STAGE.sums; nothing is sent. Between the two halves the action attests exactly
@@ -42,6 +48,7 @@ VERSION="${VERSION:-}"
 PYTHON="${PYTHON:-python3}"
 STEP="${STEP:-all}"
 STAGE="${STAGE:-}"
+KEEP="${KEEP:-}"
 case "$STEP" in
     all | stage | upload) ;;
     *) fail "step must be all, stage or upload, got '$STEP'" ;;
@@ -94,6 +101,7 @@ case "$TAG" in
         ;;
     *) fail "tag must be latest, nightly, stable or vX.Y.Z, got '$TAG'" ;;
 esac
+[ -z "$KEEP" ] || [ -n "${LABEL:-}" ] || fail "keep is for a rolling build: a release holds what was built for it"
 # The title of a release page (a rolling build names its commit itself).
 TITLE="${TITLE:-$TAG}"
 [[ "$TITLE" != *$'\n'* ]] || fail "title must be one line"
@@ -192,18 +200,67 @@ if [ -n "${UNIX_KIND:-}" ] || [ -n "${MACOS_KIND:-}" ]; then
         --macos-release-asset "${MACOS_RELEASE_ASSET:-}" --macos-rolling-asset "${MACOS_ROLLING_ASSET:-}"
 fi
 
+# The files that stay from the build that is up (KEEP).
+local -a recorded=() kept=() gone=()
+if [ -n "${LABEL:-}" ]; then
+    for name in "${built[@]}"; do
+        recorded+=(--file "$stage/$name")
+    done
+fi
+if [ -n "$KEEP" ]; then
+    local earlier present
+    earlier="$(mktemp -d)"
+    present=""
+    if release_there "$TAG"; then
+        present="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+    fi
+    while IFS= read -r name; do
+        name="${name%$'\r'}"
+        [ -n "$name" ] || continue
+        [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || fail "the file name $name to keep is not a plain word"
+        case "$name" in
+            SHA256SUMS | version.json) fail "$name is made here and cannot be kept" ;;
+        esac
+        [ ! -e "$stage/$name" ] || fail "$name is part of this build and cannot be kept from the earlier one"
+        if ! printf '%s\n' "$present" | grep -Fxq -- "$name"; then
+            printf '::warning::release-kit publish: nothing to keep, %s has no file %s\n' "$TAG" "$name" >&2
+            gone+=(--missing "$name")
+            continue
+        fi
+        gh_retry gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$earlier" --clobber
+        kept+=(--kept "$earlier/$name")
+    done <<< "$KEEP"
+    if [ "${#kept[@]}" -gt 0 ]; then
+        printf '%s\n' "$present" | grep -Fxq version.json ||
+            fail "the build that is up has no version.json: the commit of the file to keep is not known"
+        gh_retry gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern version.json --dir "$earlier" --clobber
+        kept+=(--previous "$earlier/version.json")
+        # Gone while a publish is under way, or after one that stopped: version.json alone then has to tell.
+        if printf '%s\n' "$present" | grep -Fxq SHA256SUMS; then
+            gh_retry gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$earlier" --clobber
+            kept+=(--previous-sums "$earlier/SHA256SUMS")
+        fi
+    fi
+fi
+
 # version.json: what a hub reads to tell that this build is newer than the installed one. A built or
 # extra file of that name would be shadowed by it, so the name is the kit's.
 [ ! -e "$stage/version.json" ] || fail "two files are called version.json (it is made here, not given)"
 "$PYTHON" "$KIT/version_json.py" "$stage/version.json" --app "$APP" --channel "$TAG" \
-    --version "$VERSION" --commit "$SHA" ||
+    --version "$VERSION" --commit "$SHA" \
+    ${recorded[@]+"${recorded[@]}"} ${kept[@]+"${kept[@]}"} ${gone[@]+"${gone[@]}"} --kept-out "$stage.kept" ||
     fail "cannot write version.json"
+[ -z "${earlier:-}" ] || rm -rf "$earlier"
 
 mapfile -t names < <(find "$stage" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
 # "<hash>  <name>" everywhere (sha256sum of Git Bash marks binary mode with "<hash> *<name>").
 (cd "$stage" && sha256sum "${names[@]}") | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' > "$stage.sums"
 say "files of $TAG:"
 cat "$stage.sums"
+if [ -s "$stage.kept" ]; then
+    say "kept from the earlier build:"
+    cat "$stage.kept"
+fi
 }
 
 if [ "$STEP" = upload ]; then
@@ -230,6 +287,12 @@ notes() {
     fi
 }
 
+# "<name> <commit> <sha256>" of every file that stays from the earlier build.
+kept_names=()
+if [ -s "$stage.kept" ]; then
+    mapfile -t kept_names < <(cut -d' ' -f1 "$stage.kept")
+fi
+
 if [ -n "${LABEL:-}" ]; then
     if ! release_there "$TAG"; then
         gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$SHA" \
@@ -244,12 +307,18 @@ if [ -n "${LABEL:-}" ]; then
     while IFS= read -r old; do
         [ -n "$old" ] || continue
         [ "$old" = "SHA256SUMS" ] && continue
-        if ! printf '%s\n' "${names[@]}" | grep -Fxq -- "$old"; then
+        if ! printf '%s\n' "${names[@]}" ${kept_names[@]+"${kept_names[@]}"} | grep -Fxq -- "$old"; then
             say "removing $old (not part of this build)"
             gh release delete-asset "$TAG" "$old" --repo "$GITHUB_REPOSITORY" --yes
         fi
     done <<< "$present"
-    cp "$stage.sums" "$stage/SHA256SUMS"
+    for old in ${kept_names[@]+"${kept_names[@]}"}; do
+        printf '%s\n' "$present" | grep -Fxq -- "$old" || fail "the file $old to keep is gone from $TAG"
+    done
+    {
+        cat "$stage.sums"
+        [ ! -s "$stage.kept" ] || awk '{ print $3 "  " $1 }' "$stage.kept"
+    } | LC_ALL=C sort -k2 > "$stage/SHA256SUMS"
     (cd "$stage" && gh_retry gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber)
 
     # The words of the page, last: only now does it name this commit. The downloads go by the name
@@ -261,6 +330,8 @@ if [ -n "${LABEL:-}" ]; then
     {
         notes
         printf '\nBuilt from commit %s%s%s.\n' '`' "$SHA" '`'
+        [ ! -s "$stage.kept" ] ||
+            awk '{ print "`" $1 "` was not built this time: it is still the file of commit `" $2 "`." }' "$stage.kept"
     } > "$stage.notes"
     gh_retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
         --title "$LABEL (${SHA:0:7})" --notes-file "$stage.notes"
@@ -283,5 +354,5 @@ else
     cp "$stage.sums" "$stage/SHA256SUMS"
     (cd "$stage" && gh_retry gh release upload "$TAG" "${names[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber)
 fi
-rm -f "$stage.sums" "$stage.notes"
-say "published ${#names[@]} file(s) and SHA256SUMS on $TAG"
+rm -f "$stage.sums" "$stage.notes" "$stage.kept"
+say "published ${#names[@]} file(s) and SHA256SUMS on $TAG (${#kept_names[@]} kept from an earlier build)"

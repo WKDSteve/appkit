@@ -652,6 +652,14 @@ class InstallShTest(unittest.TestCase):
                     self.urls(),
                 )
 
+    def test_a_rolling_build_without_the_package_of_this_system_says_so(self) -> None:
+        self.fixtures("demo-hub-x86_64-unknown-linux-gnu.tar.gz")
+        script = self.stamped(rolling_asset="demo-hub-{triple}.tar.gz")
+        res = self.download(script, FAKE_SYSTEM="Darwin", FAKE_MACHINE="arm64")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("has no package for this system", res.stderr)
+        self.assertNotIn("GH_TOKEN", res.stderr)
+
     def test_the_rolling_build_of_linux_is_not_installed_on_a_mac(self) -> None:
         self.fixtures("demo-hub-linux-x86_64.tar.gz")
         res = self.download(self.stamped(rolling_asset="demo-hub-linux-x86_64.tar.gz"),
@@ -1752,6 +1760,18 @@ if [ "$1 $2" = "release upload" ] && [ -n "${GH_FAIL_UPLOADS:-}" ]; then
 fi
 case "$1 $2" in
   "release create") : > "$GH_LOG.created" ;;
+  "release download")
+    # The assets of the build that is up lie in GH_ASSET_DIR.
+    pattern="" dir=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --pattern) pattern="$2"; shift ;;
+        --dir) dir="$2"; shift ;;
+      esac
+      shift
+    done
+    cp "$GH_ASSET_DIR/$pattern" "$dir/$pattern" || exit 1
+    ;;
   "release view")
     # No release until one is made.
     if [ -n "${GH_NO_RELEASE:-}" ] && [ ! -e "$GH_LOG.created" ]; then echo "release not found" >&2; exit 1; fi
@@ -2361,6 +2381,138 @@ class PublishTest(unittest.TestCase):
         self.assertIn("is not empty", res.stderr)
 
 
+@unittest.skipUnless(BASH_EXE and shutil.which("python3" if not WINDOWS else "python"), "no bash")
+class PublishKeepTest(unittest.TestCase):
+    """KEEP: a system this run could not build keeps the file of the build that is up (no Mac from GitHub)."""
+
+    OLD = "c" * 40
+    MAC = "demo-hub-aarch64-apple-darwin.tar.gz"
+
+    setUp = PublishTest.setUp
+    publish = PublishTest.publish
+    calls = PublishTest.calls
+    uploads = PublishTest.uploads
+    keep_uploads = PublishTest.keep_uploads
+
+    def up(self, record: bool = True, sums: bool = True, content: bytes = b"old mac") -> dict[str, str]:
+        """The build that is up: the Mac file, its version.json (with or without `files`) and its SHA256SUMS."""
+        folder = self.tmp / "up"
+        folder.mkdir()
+        (folder / self.MAC).write_bytes(content)
+        doc: dict[str, object] = {"schema": "release-kit-version/1", "commit": self.OLD}
+        if record:
+            doc["files"] = {self.MAC: {"commit": self.OLD, "sha256": hashlib.sha256(b"old mac").hexdigest()}}
+        (folder / "version.json").write_text(json.dumps(doc), encoding="utf-8")
+        assets = [self.MAC, "version.json", "old-name.exe"]
+        if sums:
+            (folder / "SHA256SUMS").write_bytes(
+                "".join(f"{sha(folder / n)}  {n}\n" for n in (self.MAC, "version.json")).encode()
+            )
+            assets.append("SHA256SUMS")
+        return dict(KEEP=self.MAC, GH_ASSETS=" ".join(assets), GH_ASSET_DIR=folder.as_posix())
+
+    def doc(self, kept: Path) -> dict:
+        return json.loads((kept / "version.json").read_text(encoding="utf-8"))
+
+    def assert_kept(self, env: dict[str, str]) -> None:
+        kept = self.keep_uploads()
+        res = self.publish(**env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        sums = dict(reversed(line.split("  ", 1)) for line in (kept / "SHA256SUMS").read_text().splitlines())
+        self.assertEqual(sums[self.MAC], hashlib.sha256(b"old mac").hexdigest())
+        self.assertEqual(sums["version.json"], sha(kept / "version.json"))
+        self.assertEqual(list(sums), sorted(sums), "one sorted list")
+        doc = self.doc(kept)
+        self.assertEqual(doc["commit"], "a" * 40)
+        self.assertEqual(doc["files"][self.MAC]["commit"], self.OLD)
+        self.assertEqual(doc["files"]["demo-hub-windows-x86_64.exe"]["commit"], "a" * 40)
+        calls = self.calls()
+        self.assertFalse(any(f"delete-asset latest {self.MAC}" in c for c in calls), calls)
+        self.assertTrue(any("delete-asset latest old-name.exe" in c for c in calls), "what nobody keeps still goes")
+        self.assertFalse(any(self.MAC in c for c in self.uploads()), "the file on the release is left as it is")
+        self.assertIn(f"`{self.MAC}` was not built this time: it is still the file of commit `{self.OLD}`",
+                      self.notes.read_text(encoding="utf-8"))
+
+    def publish(self, **env: str) -> subprocess.CompletedProcess[str]:  # noqa: F811
+        # A copy of the words of the page, which publish.sh removes at its end.
+        gh = self.bin / "gh"
+        self.notes = self.tmp / "page.md"
+        copy = (f'if [ "$1 $2" = "release edit" ]; then while [ "$#" -gt 0 ]; do [ "$1" = "--notes-file" ] && '
+                f'cp "$2" "{self.notes.as_posix()}"; shift; done; fi\n')
+        text = gh.read_text(encoding="utf-8")
+        if copy not in text:
+            gh.write_text(text[: -len("exit 0\n")] + copy + "exit 0\n", encoding="utf-8", newline="\n")
+        return PublishTest.publish(self, **env)
+
+    def test_the_file_of_the_build_that_is_up_stays_with_its_commit(self) -> None:
+        self.assert_kept(self.up())
+
+    def test_a_build_from_before_the_record_tells_by_its_checksums(self) -> None:
+        self.assert_kept(self.up(record=False))
+
+    def test_a_publish_that_stopped_left_no_checksums_and_the_record_still_tells(self) -> None:
+        self.assert_kept(self.up(sums=False))
+
+    def refused(self, env: dict[str, str], said: str) -> None:
+        res = self.publish(**env)
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(said, res.stderr)
+        self.assertEqual(self.uploads(), [], "nothing goes up")
+        self.assertFalse(any("delete-asset" in c for c in self.calls()), "nothing is taken off")
+
+    def test_bytes_the_record_does_not_name_stop_the_publish(self) -> None:
+        self.refused(self.up(content=b"another mac"), "does not tell which commit")
+
+    def test_no_record_and_no_checksums_stop_the_publish(self) -> None:
+        self.refused(self.up(record=False, sums=False), "does not tell which commit")
+
+    def test_a_build_without_version_json_stops_the_publish(self) -> None:
+        env = self.up()
+        env["GH_ASSETS"] = self.MAC
+        self.refused(env, "has no version.json")
+
+    def test_nothing_to_keep_publishes_without_the_file_and_says_so(self) -> None:
+        kept = self.keep_uploads()
+        res = self.publish(KEEP=self.MAC, GH_ASSETS="SHA256SUMS")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("nothing to keep", res.stderr)
+        self.assertNotIn(self.MAC, (kept / "SHA256SUMS").read_text())
+        self.assertEqual(self.doc(kept)["missing"], [self.MAC])
+
+    def test_the_first_build_of_a_channel_has_nothing_to_keep(self) -> None:
+        res = self.publish(KEEP=self.MAC, GH_NO_RELEASE="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_a_file_of_this_build_cannot_be_kept(self) -> None:
+        env = self.up()
+        env["KEEP"] = "demo-hub-windows-x86_64.exe"
+        self.refused(env, "is part of this build")
+
+    def test_what_the_kit_makes_and_a_path_cannot_be_kept(self) -> None:
+        for name, said in (("SHA256SUMS", "cannot be kept"), ("version.json", "is part of this build|cannot be kept"),
+                           ("../x", "not a plain word")):
+            with self.subTest(name=name):
+                res = self.publish(KEEP=name, GH_ASSETS=name)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertRegex(res.stderr, said)
+
+    def test_a_release_keeps_nothing(self) -> None:
+        res = self.publish(TAG="v2.0.1", SHA="", KEEP=self.MAC, GH_NO_RELEASE="1")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("keep is for a rolling build", res.stderr)
+
+    def test_the_two_halves_keep_the_same_file(self) -> None:
+        env = self.up()
+        stage = (self.tmp / "stage").as_posix()
+        res = self.publish(STEP="stage", STAGE=stage, **env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.uploads(), [])
+        self.assertNotIn(self.MAC, Path(stage + ".sums").read_text(), "only what this run built is attested")
+        res = self.publish(STEP="upload", STAGE=stage, **env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 kept from an earlier build", res.stdout)
+
+
 class PublishActionTest(unittest.TestCase):
     """The action attests between the two halves of publish.sh, pinned, and only the staged checksums."""
 
@@ -2373,6 +2525,7 @@ class PublishActionTest(unittest.TestCase):
         self.assertIn("subject-checksums: ${{ runner.temp }}/release-kit-stage.sums", steps)
         self.assertIn("if: inputs.attest == 'true'", steps)
         self.assertEqual(steps.count("STAGE: ${{ runner.temp }}/release-kit-stage"), 4, "every bash step, both systems")
+        self.assertEqual(steps.count("KEEP: ${{ inputs.keep }}"), 2, "read back while staging, on both systems")
 
 
 class PrepareWaitsForDescendantsTest(unittest.TestCase):

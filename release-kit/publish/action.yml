@@ -123,6 +123,10 @@ inputs:
     description: The .app.tar.gz of the rolling build; {triple} is filled in by install.sh.
     required: false
     default: ""
+  keep:
+    description: Files of a rolling build (one name per line) that this run has none of and that stay from the build that is up, for a macOS job that never got a runner and for nothing else. SHA256SUMS lists them again; version.json and the page name their commit.
+    required: false
+    default: ""
   extra:
     description: More files of the repository to attach and check (one path per line).
     required: false
@@ -176,6 +180,7 @@ runs:
         MACOS_PROGRAM: ${{ inputs.macos-program }}
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
+        KEEP: ${{ inputs.keep }}
         EXTRA: ${{ inputs.extra }}
         NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}
@@ -210,6 +215,7 @@ runs:
         MACOS_PROGRAM: ${{ inputs.macos-program }}
         MACOS_RELEASE_ASSET: ${{ inputs.macos-release-asset }}
         MACOS_ROLLING_ASSET: ${{ inputs.macos-rolling-asset }}
+        KEEP: ${{ inputs.keep }}
         EXTRA: ${{ inputs.extra }}
         NOTICES: ${{ inputs.notices }}
         NOTES_FILE: ${{ inputs.notes-file }}

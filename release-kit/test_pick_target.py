@@ -115,6 +115,27 @@ def ago(days: float) -> datetime:
     return NOW - timedelta(days=days)
 
 
+class Incomplete(unittest.TestCase):
+    OLD, NEW = "a" * 40, "b" * 40
+
+    def test_a_kept_or_missing_file_makes_a_build_incomplete(self):
+        whole = {"commit": self.NEW, "files": {"x": {"commit": self.NEW}}}
+        self.assertFalse(pick_target.incomplete(whole))
+        self.assertFalse(pick_target.incomplete({"commit": self.NEW}), "a build from before the record")
+        self.assertFalse(pick_target.incomplete(None))
+        self.assertTrue(pick_target.incomplete({"commit": self.NEW, "files": {"x": {"commit": self.OLD}}}))
+        self.assertTrue(pick_target.incomplete(dict(whole, missing=["mac"])))
+
+    def test_an_incomplete_build_is_built_again_and_still_only_moves_forward(self):
+        same = lambda a, b: a == b
+        args = ([self.NEW], [self.NEW], self.NEW, same)
+        self.assertEqual(pick_target.pick(*args)[0], None)
+        self.assertEqual(pick_target.pick(*args, lacks=True)[0], self.NEW)
+        self.assertEqual(pick_target.pick_nightly([self.NEW], self.NEW, same, lacks=True)[0], self.NEW)
+        older = pick_target.pick([self.NEW, self.OLD], [self.OLD], self.NEW, same, lacks=True)
+        self.assertEqual(older[0], None, "never an older commit")
+
+
 class Nightly(unittest.TestCase):
     def test_builds_the_tip_even_when_it_is_not_green(self):
         target, _ = pick_target.pick_nightly(BRANCH, c(3), descendant)

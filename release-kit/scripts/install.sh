@@ -277,7 +277,14 @@ if [ -z "$FILE" ]; then
 
     BASE="https://github.com/$REPO/releases/download/$CHANNEL"
     say "downloading $NAME ($CHANNEL)"
-    fetch_release_file "$REPO" "$CHANNEL" "$NAME" "$WORK/$NAME" || fail "cannot download $BASE/$NAME (a private repository needs GH_TOKEN)"
+    if ! fetch_release_file "$REPO" "$CHANNEL" "$NAME" "$WORK/$NAME"; then
+        # A rolling build can lack a system (GitHub had no Mac for it): the checksums are there then and do not list it.
+        if is_rolling "$CHANNEL" && fetch_release_file "$REPO" "$CHANNEL" "SHA256SUMS" "$WORK/SHA256SUMS" &&
+            ! grep -Eq "^[0-9a-f]{64}  $(printf '%s' "$NAME" | sed 's/[.]/\\./g')$" "$WORK/SHA256SUMS"; then
+            fail "the build $CHANNEL that is up has no package for this system ($NAME): try again after a later build of the app"
+        fi
+        fail "cannot download $BASE/$NAME (a private repository needs GH_TOKEN)"
+    fi
     if ! fetch_release_file "$REPO" "$CHANNEL" "SHA256SUMS" "$WORK/SHA256SUMS"; then
         # It cannot be told from here whether a build is being published or the last one stopped half way.
         is_rolling "$CHANNEL" && fail "SHA256SUMS of the rolling build is missing: either a build is being published right now (try again in a few minutes), or its last publish failed and the next green build of the app brings them back"
