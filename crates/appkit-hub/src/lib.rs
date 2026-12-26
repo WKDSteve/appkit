@@ -79,6 +79,7 @@ pub mod limits;
 pub mod loginitems;
 pub mod loginstate;
 pub mod pair_requests;
+mod pair_routes;
 pub mod phone;
 pub mod pool;
 pub mod presence;

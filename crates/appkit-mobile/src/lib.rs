@@ -22,6 +22,7 @@
 pub mod cache;
 pub mod link;
 pub mod release;
+pub mod request;
 pub mod state;
 pub mod update;
 pub mod way;

@@ -78,6 +78,27 @@ const FUNNEL_HEADER: &str = "tailscale-funnel-request";
 pub const DEVICE_PAIR_PATH: &str = "/auth/device/pair";
 pub const DEVICE_CHALLENGE_PATH: &str = "/auth/device/challenge";
 pub const DEVICE_SESSION_PATH: &str = "/auth/device/session";
+/// Pairing without a code, the phone's three steps (`pair_requests`). They answer through the tailnet name only.
+pub const DEVICE_REQUEST_PATH: &str = "/auth/device/request";
+pub const DEVICE_REVEAL_PATH: &str = "/auth/device/request/reveal";
+pub const DEVICE_STATUS_PATH: &str = "/auth/device/request/status";
+/// The decision about them for a command on the PC, with the control secret.
+pub const CONTROL_REQUESTS_PATH: &str = "/api/control/pair-requests";
+pub const CONTROL_APPROVE_PATH: &str = "/api/control/pair-approve";
+pub const CONTROL_DENY_PATH: &str = "/api/control/pair-deny";
+pub const CONTROL_RESUME_PATH: &str = "/api/control/pair-resume";
+/// The same for the page on the PC, with its session.
+pub const PAGE_REQUESTS_PATH: &str = "/api/devices/requests";
+pub const PAGE_APPROVE_PATH: &str = "/api/devices/requests/approve";
+pub const PAGE_DENY_PATH: &str = "/api/devices/requests/deny";
+pub const PAGE_RESUME_PATH: &str = "/api/devices/requests/resume";
+
+fn is_request_path(path: &str) -> bool {
+    matches!(
+        path,
+        DEVICE_REQUEST_PATH | DEVICE_REVEAL_PATH | DEVICE_STATUS_PATH
+    )
+}
 /// The routes of the PC for its devices, with the control secret: the list, and revoking one.
 pub const CONTROL_DEVICES_PATH: &str = "/api/control/devices";
 /// Signs the caller out: the session of the token that sends it ends. Below `/api/`, so it needs a session,
@@ -633,8 +654,16 @@ pub fn classify(path: &str, rules: &GuardRules) -> Class {
         {
             Class::Exchange
         }
-        "/api/control/pair" | CONTROL_DEVICES_PATH | CONTROL_REVOKE_PATH | CONTROL_LEVEL_PATH
-        | CONTROL_STOP_PATH => Class::ControlPair,
+        p if is_request_path(p) && rules.devices.is_some() => Class::Exchange,
+        "/api/control/pair"
+        | CONTROL_DEVICES_PATH
+        | CONTROL_REVOKE_PATH
+        | CONTROL_LEVEL_PATH
+        | CONTROL_STOP_PATH
+        | CONTROL_REQUESTS_PATH
+        | CONTROL_APPROVE_PATH
+        | CONTROL_DENY_PATH
+        | CONTROL_RESUME_PATH => Class::ControlPair,
         p if p.starts_with("/api/") => Class::Api,
         _ => Class::Other,
     }
@@ -849,6 +878,15 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
         );
     }
 
+    // Pairing without a code is what a phone asks for: not the PC itself and not a tunnel to its loopback.
+    if !remote && is_request_path(parts.uri.path()) {
+        return error_body(
+            StatusCode::FORBIDDEN,
+            "tailnet_only",
+            "this route is for a phone through the tailnet",
+        );
+    }
+
     // 5. A mutation without an Origin is a program client, never a browser.
     if mutation && origin.is_none() && (fetch_site.is_some() || class == Class::Exchange) {
         return error_body(
@@ -862,7 +900,9 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
     // from a dry run, so the route has a coarse limit here for everything sent to it, and its
     // writes are counted again, strictly, once the handler has read the body.
     if mutation {
-        let limit = if st.guard_rules.is_coarse(parts.uri.path()) {
+        let limit = if is_request_path(parts.uri.path()) {
+            &st.request_limit
+        } else if st.guard_rules.is_coarse(parts.uri.path()) {
             &st.ops_limit
         } else {
             &st.post_limit

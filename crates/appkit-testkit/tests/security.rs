@@ -290,6 +290,15 @@ async fn without_devices_there_are_no_device_routes() {
 }
 
 #[tokio::test]
+async fn a_phone_pairs_without_a_code() {
+    appkit_testkit::security::a_phone_pairs_without_a_code(
+        &appkit_testkit::subjects::DemoDevices::new(),
+        appkit_testkit::subjects::TAILNET_NAME,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn the_tailnet_takes_devices_only() {
     appkit_testkit::security::the_tailnet_takes_devices_only(
         &appkit_testkit::subjects::DemoDevices::new(),

@@ -94,14 +94,14 @@ pub async fn shell<R: Runtime>(
 
 /// The version of the protocol between a phone app and its hub this hub speaks: the routes of pairing and
 /// login and the form of their answers. It is raised when a change would make an older phone app misread an answer.
-pub const PHONE_PROTOCOL: u32 = 1;
+pub const PHONE_PROTOCOL: u32 = 2;
 /// The oldest version of a phone app's protocol this hub takes. A phone app older than this shows "update needed" and
 /// sends nothing.
 pub const PHONE_PROTOCOL_OLDEST: u32 = 1;
 
 /// What `hello` and the challenge of a device say about the protocol: the phone checks it before it sends a key or
 /// signs anything.
-fn phone_protocol() -> serde_json::Value {
+pub(crate) fn phone_protocol() -> serde_json::Value {
     json!({ "version": PHONE_PROTOCOL, "oldest": PHONE_PROTOCOL_OLDEST })
 }
 

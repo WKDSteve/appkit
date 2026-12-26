@@ -375,6 +375,116 @@ async fn post(port: u16, secret: &str, path: &str, body: &str) -> Result<Value, 
     Ok(doc)
 }
 
+/// A pairing a phone asked for without a code, as `<program> phone pending` shows it: without the number, which the
+/// person brings from the phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRequest {
+    pub request: String,
+    pub name: String,
+    /// The address the request came from, when Tailscale Serve names it.
+    pub sender: Option<String>,
+    /// Time left for the decision.
+    pub seconds: u64,
+}
+
+/// What came of [`approve_request`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// The number was right. Show it again: the phone asks its person whether it stood on this PC.
+    Approved { number: String },
+    /// Not the number; so many tries are left.
+    Wrong { left: u64 },
+    /// Wrong once too often: the request is gone.
+    Closed,
+}
+
+/// The waiting requests and, when new ones are refused after too many denials, for how long.
+///
+/// # Errors
+///
+/// No hub is running, it keeps no devices, it is older, or it refused.
+pub async fn pending_requests(
+    dir: &Path,
+    identity: &AppIdentity,
+) -> Result<(Vec<PendingRequest>, Option<u64>), String> {
+    let doc = ask_hub(dir, identity, crate::guard::CONTROL_REQUESTS_PATH, "{}").await?;
+    let requests = doc["requests"]
+        .as_array()
+        .ok_or("the hub gave no list")?
+        .iter()
+        .filter_map(|r| {
+            Some(PendingRequest {
+                request: r["request"].as_str()?.to_owned(),
+                name: r["name"].as_str()?.to_owned(),
+                sender: r["sender"].as_str().map(str::to_owned),
+                seconds: r["seconds"].as_u64()?,
+            })
+        })
+        .collect();
+    Ok((requests, doc["paused_seconds"].as_u64()))
+}
+
+/// Approve a request with the six digits its phone shows.
+///
+/// # Errors
+///
+/// As [`pending_requests`]; also an unknown request and a device that cannot be added.
+pub async fn approve_request(
+    dir: &Path,
+    identity: &AppIdentity,
+    request: &str,
+    number: &str,
+) -> Result<Decision, String> {
+    let body = serde_json::json!({ "request": request, "number": number }).to_string();
+    let doc = ask_hub(dir, identity, crate::guard::CONTROL_APPROVE_PATH, &body).await?;
+    decision(&doc)
+}
+
+fn decision(doc: &Value) -> Result<Decision, String> {
+    match doc["status"].as_str() {
+        Some("approved") => doc["number"].as_str().map(|number| Decision::Approved {
+            number: number.to_owned(),
+        }),
+        Some("wrong") => doc["left"].as_u64().map(|left| Decision::Wrong { left }),
+        Some("closed") => Some(Decision::Closed),
+        _ => None,
+    }
+    .ok_or_else(|| "the hub gave no answer".to_owned())
+}
+
+/// Say no to a request.
+///
+/// # Errors
+///
+/// As [`pending_requests`]; also an unknown request.
+pub async fn deny_request(dir: &Path, identity: &AppIdentity, request: &str) -> Result<(), String> {
+    let body = serde_json::json!({ "request": request }).to_string();
+    ask_hub(dir, identity, crate::guard::CONTROL_DENY_PATH, &body)
+        .await
+        .map(drop)
+}
+
+/// Take requests again after too many denials.
+///
+/// # Errors
+///
+/// As [`pending_requests`].
+pub async fn resume_requests(dir: &Path, identity: &AppIdentity) -> Result<(), String> {
+    ask_hub(dir, identity, crate::guard::CONTROL_RESUME_PATH, "{}")
+        .await
+        .map(drop)
+}
+
+async fn ask_hub(
+    dir: &Path,
+    identity: &AppIdentity,
+    path: &str,
+    body: &str,
+) -> Result<Value, String> {
+    let (port, secret) = control(dir, identity).await?;
+    post(port, &secret, path, body).await
+}
+
 /// A one-time pairing link for a phone, from the running hub.
 ///
 /// # Errors
@@ -513,6 +623,27 @@ mod tests {
     use super::*;
 
     const CODE: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_answer_to_an_approval_is_read_strictly() {
+        let read = |doc| decision(&doc);
+        assert_eq!(
+            read(serde_json::json!({ "status": "approved", "number": "012345" })),
+            Ok(Decision::Approved {
+                number: "012345".to_owned()
+            })
+        );
+        assert_eq!(
+            read(serde_json::json!({ "status": "wrong", "left": 2 })),
+            Ok(Decision::Wrong { left: 2 })
+        );
+        assert_eq!(
+            read(serde_json::json!({ "status": "closed" })),
+            Ok(Decision::Closed)
+        );
+        assert!(read(serde_json::json!({ "status": "approved" })).is_err());
+        assert!(read(serde_json::json!({})).is_err());
+    }
 
     #[test]
     fn the_minutes_of_a_code_are_one_to_five() {

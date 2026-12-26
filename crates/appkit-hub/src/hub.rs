@@ -60,6 +60,10 @@ pub struct Core<R: Runtime> {
     pub post_limit: RateLimiter,
     pub ops_limit: RateLimiter,
     pub exchange_limit: RateLimiter,
+    /// The POSTs of pairing without a code, apart from the others.
+    pub request_limit: RateLimiter,
+    /// The open pairing requests of phones.
+    pub pair_requests: crate::pair_requests::PairRequests,
     pub limits: Limits,
     /// Changes with every start.
     pub instance: String,
@@ -245,6 +249,8 @@ where
             limits.post_window,
         ),
         ops_limit: RateLimiter::new(Arc::clone(&parts.clock), limits.ops_max, limits.ops_window),
+        request_limit: RateLimiter::new(Arc::clone(&parts.clock), 120, Duration::from_secs(60)),
+        pair_requests: crate::pair_requests::PairRequests::new(Arc::clone(&parts.clock)),
         exchange_limit: RateLimiter::new(parts.clock, limits.exchange_max, limits.exchange_window),
         limits: limits.clone(),
         instance: instance.clone(),
@@ -378,7 +384,42 @@ fn device_routes<R: Runtime>(core: &Arc<Core<R>>) -> Router<Arc<Core<R>>> {
             CONTROL_LEVEL_PATH,
             post(control_level::<R>).layer(DefaultBodyLimit::max(small)),
         )
+        .merge(request_routes(core))
         .merge(push_routes(core))
+}
+
+/// The routes of pairing without a code.
+fn request_routes<R: Runtime>(core: &Arc<Core<R>>) -> Router<Arc<Core<R>>> {
+    use crate::guard::*;
+    use crate::pair_routes as pair;
+    let small = DefaultBodyLimit::max(core.limits.small_body_bytes);
+    Router::new()
+        .route(DEVICE_REQUEST_PATH, post(pair::request::<R>).layer(small))
+        .route(DEVICE_REVEAL_PATH, post(pair::reveal::<R>).layer(small))
+        .route(DEVICE_STATUS_PATH, post(pair::status::<R>).layer(small))
+        .route(
+            CONTROL_REQUESTS_PATH,
+            post(pair::control_list::<R>).layer(small),
+        )
+        .route(
+            CONTROL_APPROVE_PATH,
+            post(pair::control_approve::<R>).layer(small),
+        )
+        .route(
+            CONTROL_DENY_PATH,
+            post(pair::control_deny::<R>).layer(small),
+        )
+        .route(
+            CONTROL_RESUME_PATH,
+            post(pair::control_resume::<R>).layer(small),
+        )
+        .route(PAGE_REQUESTS_PATH, get(pair::page_list::<R>))
+        .route(
+            PAGE_APPROVE_PATH,
+            post(pair::page_approve::<R>).layer(small),
+        )
+        .route(PAGE_DENY_PATH, post(pair::page_deny::<R>).layer(small))
+        .route(PAGE_RESUME_PATH, post(pair::page_resume::<R>).layer(small))
 }
 
 /// The routes of push, when the app has it.
@@ -571,6 +612,8 @@ mod tests {
             control: Secret::generate(TOKEN_BYTES).unwrap(),
             post_limit: RateLimiter::new(Arc::clone(&clock), 10, ttl),
             ops_limit: RateLimiter::new(Arc::clone(&clock), 10, ttl),
+            request_limit: RateLimiter::new(Arc::clone(&clock), 120, ttl),
+            pair_requests: crate::pair_requests::PairRequests::new(Arc::clone(&clock)),
             exchange_limit: RateLimiter::new(clock, 10, ttl),
             limits: Limits::default(),
             instance: Secret::generate(CODE_BYTES).unwrap().to_hex(),

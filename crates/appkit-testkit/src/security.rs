@@ -2660,6 +2660,153 @@ async fn through_tailnet(
     send(h.addr(), request(method, path, &headers, body.as_bytes())).await
 }
 
+/// Pairing without a code: the phone asks through the tailnet, the PC types the number the phone shows, and the
+/// device is there when the phone fetches the answer. Neither the PC's own loopback nor a page without an origin may
+/// ask; the decision is not to be had through the tailnet.
+pub async fn a_phone_pairs_without_a_code(s: &dyn Subject, tailnet: &str) {
+    use appkit_core::pair_compare::{commitment, number, Offer};
+    use appkit_hub::guard::{
+        CONTROL_APPROVE_PATH, CONTROL_REQUESTS_PATH, DEVICE_REQUEST_PATH, DEVICE_REVEAL_PATH,
+        DEVICE_STATUS_PATH, PAGE_APPROVE_PATH, PAGE_REQUESTS_PATH,
+    };
+
+    let h = Harness::new(s).await;
+    let origin = format!("https://{tailnet}");
+    let with_origin = [("Origin", origin.as_str())];
+    let device = TestDevice::new(9);
+    let key = device.public();
+    let offer = Offer {
+        name: "Fairphone",
+        key: &key,
+        confirm_key: None,
+        r_phone: "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    };
+    let ask = serde_json::json!({ "commit": commitment(&offer) }).to_string();
+
+    // Not from the PC itself, and not without an origin.
+    let own = h.origin();
+    let r = post(&h, DEVICE_REQUEST_PATH, &[("Origin", &own)], &ask).await;
+    assert_eq!(r.status, 403, "{r:?}");
+    assert!(r.body.contains("tailnet_only"), "{r:?}");
+    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &[], &ask).await;
+    assert_eq!(r.status, 403, "{r:?}");
+    assert!(r.body.contains("origin_required"), "{r:?}");
+
+    let sender = [
+        ("Origin", origin.as_str()),
+        ("X-Forwarded-For", "100.64.0.7"),
+    ];
+    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &sender, &ask).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let asked = r.json();
+    let request = asked["request"].as_str().expect("an id").to_owned();
+    let hub = asked["hub"].as_str().expect("the hub").to_owned();
+    let r_hub = asked["r_hub"].as_str().expect("its value").to_owned();
+    // One open request per sender.
+    let r = through_tailnet(&h, tailnet, "POST", DEVICE_REQUEST_PATH, &sender, &ask).await;
+    assert_eq!(r.status, 409, "{r:?}");
+
+    let shown = serde_json::json!({
+        "request": request, "name": offer.name, "key": key, "r_phone": offer.r_phone,
+    })
+    .to_string();
+    let r = through_tailnet(
+        &h,
+        tailnet,
+        "POST",
+        DEVICE_REVEAL_PATH,
+        &with_origin,
+        &shown,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{r:?}");
+    let right = number(&origin, &hub, &offer, &r_hub);
+    let wrong = if right == "000000" {
+        "000001"
+    } else {
+        "000000"
+    };
+
+    // The PC sees the name, not the number.
+    let auth = bearer(&h.control);
+    let control = [("Authorization", auth.as_str())];
+    let r = post(&h, CONTROL_REQUESTS_PATH, &control, "{}").await;
+    assert_eq!(r.status, 200, "{r:?}");
+    assert_eq!(r.json()["requests"][0]["name"], "Fairphone", "{r:?}");
+    assert_eq!(r.json()["requests"][0]["sender"], "100.64.0.7", "{r:?}");
+    assert!(!r.body.contains(&right), "{r:?}");
+    let page = bearer(&session(&h).await);
+    let r = get(&h, PAGE_REQUESTS_PATH, &[("Authorization", &page)]).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    assert_eq!(
+        r.json()["requests"][0]["request"],
+        request.as_str(),
+        "{r:?}"
+    );
+
+    // Through the tailnet nobody decides.
+    let approve =
+        |typed: &str| serde_json::json!({ "request": request, "number": typed }).to_string();
+    for (path, credential) in [
+        (CONTROL_APPROVE_PATH, auth.as_str()),
+        (PAGE_APPROVE_PATH, page.as_str()),
+    ] {
+        let extra = [("Origin", origin.as_str()), ("Authorization", credential)];
+        let r = through_tailnet(&h, tailnet, "POST", path, &extra, &approve(&right)).await;
+        assert_eq!(r.status, 403, "{path}: {r:?}");
+    }
+
+    let status = serde_json::json!({ "request": request }).to_string();
+    let r = through_tailnet(
+        &h,
+        tailnet,
+        "POST",
+        DEVICE_STATUS_PATH,
+        &with_origin,
+        &status,
+    )
+    .await;
+    assert_eq!(r.json()["status"], "waiting", "{r:?}");
+
+    let r = post(&h, CONTROL_APPROVE_PATH, &control, &approve(wrong)).await;
+    assert_eq!(r.json()["status"], "wrong", "{r:?}");
+    let r = post(&h, CONTROL_APPROVE_PATH, &control, &approve(&right)).await;
+    assert_eq!(r.json()["status"], "approved", "{r:?}");
+    assert_eq!(r.json()["number"], right.as_str(), "{r:?}");
+
+    h.clock.advance(Duration::from_secs(2));
+    let r = through_tailnet(
+        &h,
+        tailnet,
+        "POST",
+        DEVICE_STATUS_PATH,
+        &with_origin,
+        &status,
+    )
+    .await;
+    assert_eq!(r.json()["status"], "approved", "{r:?}");
+    let id = r.json()["device"].as_str().expect("a device id").to_owned();
+    let r = device_login(&h, &device, &id, &h.origin()).await;
+    assert_eq!(r.status, 200, "{r:?}");
+
+    // The questions of the phone are counted apart: pairing by code still works.
+    for _ in 0..30 {
+        let r = through_tailnet(
+            &h,
+            tailnet,
+            "POST",
+            DEVICE_STATUS_PATH,
+            &with_origin,
+            &status,
+        )
+        .await;
+        assert_eq!(r.status, 429, "{r:?}");
+    }
+    let code = mint_code(&h).await;
+    let r = exchange(&h, &code).await;
+    assert_eq!(r.status, 200, "{r:?}");
+}
+
 /// A request through the tailnet (`GuardRules::with_tailnet_name`): the `Host` is the tailnet name and the origin its
 /// `https` form. A device pairs and logs in there and uses its session; the control secret, a pairing code exchanged for
 /// a session and a session that is not a device's are refused; a name close to the tailnet name is no host of ours.
