@@ -183,6 +183,7 @@ export {
   poolTexts,
   poolUnreachable,
   type PoolAnswer,
+  type PoolUnread,
   type PoolKey,
   type PoolMachine,
   type PoolResult,

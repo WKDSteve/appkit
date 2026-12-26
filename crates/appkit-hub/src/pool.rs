@@ -26,6 +26,10 @@
 //! document, or no machine and a complaint: its list is broken). `fetched` is when the held list was read, in seconds
 //! since 1970; `again` is in seconds.
 //!
+//! Where the engine could not read all of the list, the answer also has `unread`: `{ "list": bool, "entries": n }`, the
+//! list as a whole or that many entries of it. An engine that does not say it is an older one, not a fault. With no
+//! machine beside it the status is `failed`, never `empty`.
+//!
 //! Several apps at once each ask the engine themselves, so what they show differs by [`AGAIN`] at most. No app holds a
 //! place on a machine: the lock is on the machine, and this module starts nothing there.
 
@@ -144,12 +148,28 @@ impl Default for PoolTimes {
     }
 }
 
+/// What the engine could not read of the list of machines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Unread {
+    /// The list as a whole.
+    list: bool,
+    /// How many of its entries were left out.
+    entries: u64,
+}
+
+/// The document of the engine, cut to what is passed on.
+#[derive(Debug, PartialEq)]
+struct Listed {
+    machines: Vec<Value>,
+    unread: Option<Unread>,
+}
+
 /// A list that was read, and when.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Held {
     at: Instant,
     unix: u64,
-    machines: Vec<Value>,
+    listed: Listed,
 }
 
 /// The last good list, and why the last start gave none (with when).
@@ -237,13 +257,13 @@ impl Pool {
         let now = Instant::now();
         let mut known = self.known();
         match read {
-            Ok(machines) => {
+            Ok(listed) => {
                 known.held = Some(Held {
                     at: now,
                     unix: SystemTime::now()
                         .duration_since(UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs()),
-                    machines,
+                    listed,
                 });
                 known.failed = None;
                 document(known.held.as_ref(), None, self.again_after(None))
@@ -259,7 +279,7 @@ impl Pool {
         }
     }
 
-    async fn read(&self) -> Result<Vec<Value>, Problem> {
+    async fn read(&self) -> Result<Listed, Problem> {
         let find = Arc::clone(&self.find);
         let program = tokio::task::spawn_blocking(move || find())
             .await
@@ -302,9 +322,13 @@ impl Pool {
         })?;
         let said = complaint(&out.stderr);
         let mut parsed = parse(&out.stdout, out.code);
-        // A list the engine cannot read is no machine and exit 0; why stands on stderr. Nobody set up a pool is the
-        // same without a word there.
-        if parsed.as_ref().is_ok_and(Vec::is_empty) && !said.is_empty() {
+        // An older engine says of a list it cannot read only no machine and exit 0; why stands on stderr. Nobody set up a
+        // pool is the same without a word there.
+        if parsed
+            .as_ref()
+            .is_ok_and(|l| l.machines.is_empty() && l.unread.is_none())
+            && !said.is_empty()
+        {
             parsed = Err(Problem::Failed);
         }
         if parsed == Err(Problem::Failed) {
@@ -349,12 +373,14 @@ fn work_folder(home: Option<PathBuf>, program: &Path) -> Option<PathBuf> {
 
 /// The answer for a page; `again` is when it is to ask again.
 fn document(held: Option<&Held>, problem: Option<Problem>, again: Duration) -> Value {
-    let status = match (problem, held) {
+    let listed = held.map(|h| &h.listed);
+    let status = match (problem, listed) {
         (Some(problem), _) => problem.word(),
-        (None, Some(h)) if h.machines.is_empty() => "empty",
+        (None, Some(l)) if l.machines.is_empty() && l.unread.is_some() => Problem::Failed.word(),
+        (None, Some(l)) if l.machines.is_empty() => "empty",
         (None, _) => "ok",
     };
-    json!({
+    let mut answer = json!({
         "schema": 1,
         "kind": "hub.pool",
         "status": status,
@@ -362,8 +388,19 @@ fn document(held: Option<&Held>, problem: Option<Problem>, again: Duration) -> V
         "fetched": held.map(|h| h.unix),
         // rounded up: a page that comes then never comes too early
         "again": again.as_millis().div_ceil(1000) as u64,
-        "machines": held.map(|h| h.machines.clone()).unwrap_or_default(),
-    })
+        "machines": listed.map(|l| l.machines.clone()).unwrap_or_default(),
+    });
+    if let Some(unread) = listed.and_then(|l| l.unread) {
+        answer["unread"] = json!({ "list": unread.list, "entries": unread.entries });
+    }
+    answer
+}
+
+/// What the document says was not read of the list; `None` where it says nothing was, or nothing at all.
+fn unread(raw: &Value) -> Option<Unread> {
+    let list = raw["list"].as_bool().unwrap_or(false);
+    let entries = count(&raw["entries"]).unwrap_or(0);
+    (list || entries > 0).then_some(Unread { list, entries })
 }
 
 /// What a run is, without what else the engine wrote about it (`land 0123abc on origin/main (x.nvim)`).
@@ -419,7 +456,7 @@ fn complaint(stderr: &[u8]) -> String {
 /// The machines in what the command printed: the whole text is the document, or its last line. `Unsupported` is only
 /// the wrong use of an engine that does not know the command: exit 2 (its usage on stderr) and nothing on stdout. Any
 /// other end without a document (a Lua error, a broken list of machines) is `Failed`.
-fn parse(out: &[u8], code: Option<i32>) -> Result<Vec<Value>, Problem> {
+fn parse(out: &[u8], code: Option<i32>) -> Result<Listed, Problem> {
     let text = std::str::from_utf8(out).map_err(|_| Problem::Failed)?;
     let doc = serde_json::from_str::<Value>(text.trim()).or_else(|_| {
         let line = text.lines().rev().find(|l| !l.trim().is_empty());
@@ -438,7 +475,7 @@ fn parse(out: &[u8], code: Option<i32>) -> Result<Vec<Value>, Problem> {
     let list = doc["machines"].as_array().ok_or(Problem::Failed)?;
     // An id names a machine once: a second one of the same (also after the cut to MAX_TEXT) is left out.
     let mut seen = std::collections::HashSet::new();
-    Ok(list
+    let machines = list
         .iter()
         .take(MAX_MACHINES)
         .filter_map(machine)
@@ -447,7 +484,11 @@ fn parse(out: &[u8], code: Option<i32>) -> Result<Vec<Value>, Problem> {
                 .as_str()
                 .is_some_and(|id| seen.insert(id.to_owned()))
         })
-        .collect())
+        .collect();
+    Ok(Listed {
+        machines,
+        unread: unread(&doc["unread"]),
+    })
 }
 
 /// A text of the contract: one line, printable, cut. `None` for what is no text or is empty.
@@ -549,7 +590,7 @@ mod tests {
     use super::*;
 
     fn doc(text: &str) -> Result<Vec<Value>, Problem> {
-        parse(text.as_bytes(), Some(0))
+        parse(text.as_bytes(), Some(0)).map(|listed| listed.machines)
     }
 
     #[test]
@@ -600,11 +641,11 @@ mod tests {
             serde_json::from_str(include_str!("../../../ui-kit/src/pool.golden.json"))
                 .expect("the example is JSON");
         let engine = json!({ "schema": SCHEMA, "machines": golden["machines"] });
-        let list = parse(engine.to_string().as_bytes(), Some(0)).expect("a list");
+        let listed = parse(engine.to_string().as_bytes(), Some(0)).expect("a list");
         let held = Held {
             at: Instant::now(),
             unix: golden["fetched"].as_u64().expect("a time"),
-            machines: list,
+            listed,
         };
         assert_eq!(document(Some(&held), None, AGAIN), golden);
     }
@@ -659,6 +700,32 @@ mod tests {
             doc("a note\n{\"schema\":\"testing-machines/1\",\"machines\":[]}\n"),
             Ok(vec![])
         );
+    }
+
+    #[test]
+    fn what_was_not_read_of_the_list_is_passed_on_as_two_words_of_the_contract() {
+        let said = |unread: &str| {
+            let text = format!(r#"{{"schema":"testing-machines/1","machines":[]{unread}}}"#);
+            parse(text.as_bytes(), Some(0)).expect("a list").unread
+        };
+        let one = |list, entries| Some(Unread { list, entries });
+        assert_eq!(
+            said(r#","unread":{"list":true,"path":"secret"}"#),
+            one(true, 0)
+        );
+        assert_eq!(
+            said(r#","unread":{"list":false,"entries":2}"#),
+            one(false, 2)
+        );
+        // an older engine, one with nothing to say, and words that are none
+        for nothing in [
+            "",
+            r#","unread":{"list":false,"entries":0}"#,
+            r#","unread":{"list":"yes","entries":-1}"#,
+            r#","unread":7"#,
+        ] {
+            assert_eq!(said(nothing), None, "{nothing}");
+        }
     }
 
     #[test]

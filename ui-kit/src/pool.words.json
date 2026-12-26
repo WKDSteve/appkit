@@ -79,7 +79,9 @@
       "kit.pool.status.unsupported": "The testing.nvim on this computer is too old to list the machines.",
       "kit.pool.status.timeout": "The machines took too long to answer.",
       "kit.pool.status.failed": "testing.nvim gave no list of machines.",
-      "kit.pool.status.unreachable": "The app does not answer."
+      "kit.pool.status.unreachable": "The app does not answer.",
+      "kit.pool.unread.list": "Your list of machines could not be read.",
+      "kit.pool.unread.entries": "Entries of your list of machines that could not be read: {n}."
     },
     "de": {
       "kit.pool.title": "Rechner",
@@ -120,7 +122,9 @@
       "kit.pool.status.unsupported": "Das testing.nvim auf diesem Rechner ist zu alt, um die Rechner aufzulisten.",
       "kit.pool.status.timeout": "Die Rechner haben zu lange nicht geantwortet.",
       "kit.pool.status.failed": "testing.nvim gab keine Liste der Rechner.",
-      "kit.pool.status.unreachable": "Die App antwortet nicht."
+      "kit.pool.status.unreachable": "Die App antwortet nicht.",
+      "kit.pool.unread.list": "Deine Rechnerliste ließ sich nicht lesen.",
+      "kit.pool.unread.entries": "Nicht lesbare Einträge deiner Rechnerliste: {n}."
     }
   },
   "ago": {

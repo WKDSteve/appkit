@@ -48,6 +48,13 @@ export interface PoolMachine {
   green7d?: number;
 }
 
+export interface PoolUnread {
+  /** The list as a whole. */
+  list: boolean;
+  /** How many of its entries were left out. */
+  entries: number;
+}
+
 export interface PoolAnswer {
   status: PoolStatus;
   /** The machines are those of an earlier answer. */
@@ -57,6 +64,8 @@ export interface PoolAnswer {
   /** When a new ask is worth it (seconds). */
   again: number;
   machines: readonly PoolMachine[];
+  /** What the engine could not read of the list of machines; missing: nothing, or an engine that does not say it. */
+  unread?: PoolUnread;
 }
 
 const STATES: readonly PoolState[] = ['online', 'asleep', 'offline', 'unknown'];
@@ -124,7 +133,10 @@ export function poolFrom(value: unknown): PoolAnswer | null {
   if (doc['kind'] !== 'hub.pool' || doc['schema'] !== 1) return null;
   const seen = new Set<string>();
   const fetched = count(doc['fetched']);
+  const unreadRaw = raw(doc['unread']);
+  const unread: PoolUnread = { list: unreadRaw['list'] === true, entries: count(unreadRaw['entries']) ?? 0 };
   return {
+    ...(unread.list || unread.entries > 0 ? { unread } : {}),
     status: STATUSES.find((s) => s === doc['status']) ?? 'failed',
     stale: doc['stale'] === true,
     fetched: fetched === undefined ? null : fetched * 1000,
@@ -145,6 +157,7 @@ export function poolUnreachable(before: PoolAnswer | null): PoolAnswer {
     status: 'unreachable',
     stale: machines.length > 0,
     fetched: before?.fetched ?? null,
+    ...(before?.unread === undefined ? {} : { unread: before.unread }),
     again: AGAIN.unreachable,
     machines,
   };
@@ -243,7 +256,14 @@ export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: n
 
 /** What is said above the list; '' when all is well. */
 export function poolNote(answer: PoolAnswer, t: PoolText): string {
-  if (answer.status === 'ok') return '';
-  const why = t(`kit.pool.status.${answer.status}`);
-  return answer.stale ? `${why} ${t('kit.pool.stale')}` : why;
+  const { status, unread } = answer;
+  const lost =
+    unread === undefined
+      ? ''
+      : unread.list
+        ? t('kit.pool.unread.list')
+        : t('kit.pool.unread.entries', { n: unread.entries });
+  // A broken list says it better than "no list": there is one, and it is the person's to mend.
+  const why = status === 'ok' || (status === 'failed' && lost !== '') ? '' : t(`kit.pool.status.${status}`);
+  return [why, answer.stale ? t('kit.pool.stale') : '', lost].filter((part) => part !== '').join(' ');
 }
