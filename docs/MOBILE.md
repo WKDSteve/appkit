@@ -228,7 +228,7 @@ For a phone that cannot scan the PC's screen. It asks, the PC decides:
 
 A phone app has `appkit_mobile::pairing` for this: it keeps the request over restarts (never a key), makes the new keys
 in the slot the pairing in use does not have, and takes them over only on yes. The shell of such an app therefore takes
-the slot from `StateFile::keys_slot()` wherever it signs, and deletes the keys of both slots when it unpairs. What the person types as the PC's name goes through `HubAddress::typed`; its `None` is the
+the slot from `StateFile::keys_slot()` wherever it signs, and deletes the keys of both slots when it unpairs. Before it pairs by code it calls `Pairing::cancel`, so that no open request stays beside the new pairing. What the person types as the PC's name goes through `HubAddress::typed`; its `None` is the
 page's `bad_address`, a hub that does not answer is `unreachable`.
 
 If the person at the phone says no although the request was approved, the device is in the list on the PC all the same

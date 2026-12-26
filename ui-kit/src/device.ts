@@ -103,7 +103,12 @@ export interface DeviceDeps {
   origin: string;
   /** Where the hub is, empty for the page's own origin. */
   base?: string;
+  /** What orders the tabs of this origin; `navigator.locks` when not given. */
+  locks?: Pick<LockManager, 'request'>;
 }
+
+/** The lock under which the device record and an open pairing request (`device-pair.ts`) change. */
+export const DEVICE_LOCK = 'appkit-device-pending';
 
 /**
  * Pair this device with a one-time code: a new key pair, the public half and `name` to the hub, the id and the keys
@@ -118,7 +123,10 @@ export async function pairDevice(deps: DeviceDeps, code: string, name: string): 
   const id = doc['device'];
   if (typeof id !== 'string' || !ID.test(id)) throw new ApiError(502, 'bad_reply', 'no device id');
   const token = tokenOf(doc);
-  await deps.store.save({ id, keys, confirmKeys });
+  // In order with the steps of a pairing without a code: a yes that is being kept does not overwrite this.
+  const save = () => deps.store.save({ id, keys, confirmKeys });
+  const locks = deps.locks ?? globalThis.navigator?.locks;
+  await (locks ? locks.request(DEVICE_LOCK, save) : save());
   return token;
 }
 

@@ -4,7 +4,7 @@
 // are non-extractable; what is kept over a reload is them, the id of the request and the number.
 
 import { ApiError, failure, PLAIN } from './client';
-import { makeKeys, publicKeyHex, type DeviceDeps } from './device';
+import { DEVICE_LOCK, makeKeys, publicKeyHex, type DeviceDeps } from './device';
 import type { PairAsker, PairView } from './PairAsk.svelte';
 
 /** An open request as it is kept. */
@@ -85,8 +85,6 @@ export async function comparisonNumber(subtle: SubtleCrypto, origin: string, hub
 
 export interface PairAskDeps extends DeviceDeps {
   pending: PendingStore;
-  /** What orders the tabs of this origin; `navigator.locks` when not given. */
-  locks?: Pick<LockManager, 'request'>;
   now?: () => number;
 }
 
@@ -122,7 +120,7 @@ export function browserPairAsker(deps: PairAskDeps): PairAsker {
   const locks = deps.locks ?? globalThis.navigator?.locks;
   let last: Promise<unknown> = Promise.resolve();
   function inOrder<T>(work: () => Promise<T>): Promise<T> {
-    if (locks) return locks.request('appkit-device-pending', work) as Promise<T>;
+    if (locks) return locks.request(DEVICE_LOCK, work) as Promise<T>;
     const next = last.then(work);
     last = next.catch(() => undefined);
     return next;

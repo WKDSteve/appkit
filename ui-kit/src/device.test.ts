@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import golden from './device-login.golden.json';
-import { canConfirm, confirmHeader, confirmMessage, deviceLogin, loginMessage, NoConfirmKey, pairDevice, publicKeyHex, signLogin, type DeviceDeps, type DeviceRecord, type DeviceRecordStore } from './device';
+import { DEVICE_LOCK, canConfirm, confirmHeader, confirmMessage, deviceLogin, loginMessage, NoConfirmKey, pairDevice, publicKeyHex, signLogin, type DeviceDeps, type DeviceRecord, type DeviceRecordStore } from './device';
 
 // Node's WebCrypto, the same API as the browser's.
 const subtle = globalThis.crypto.subtle;
@@ -220,5 +220,31 @@ describe('the confirmation of a trigger', () => {
     expect(confirmMessage('http://127.0.0.1:1', 'd', 'c', 'POST', '/p?q=1', 'h')).toBe(
       'appkit-device-confirm/1\nhttp://127.0.0.1:1\nd\nc\nPOST /p?q=1\nh',
     );
+  });
+});
+
+describe('pairing by code beside pairing without one', () => {
+  it('keeps the record under the lock of the open request', async () => {
+    let held = '';
+    let savedUnder = '';
+    const store = memory();
+    const save = store.save;
+    store.save = async (r) => {
+      savedUnder = held;
+      await save(r);
+    };
+    const locks = {
+      request: async (name: string, work: () => Promise<unknown>) => {
+        held = name;
+        try {
+          return await work();
+        } finally {
+          held = '';
+        }
+      },
+    } as unknown as Pick<LockManager, 'request'>;
+    const hub = fakeHub();
+    await pairDevice({ fetchFn: hub.fetchFn, subtle, store, origin: ORIGIN, locks }, 'c'.repeat(32), 'Phone');
+    expect(savedUnder).toBe(DEVICE_LOCK);
   });
 });
