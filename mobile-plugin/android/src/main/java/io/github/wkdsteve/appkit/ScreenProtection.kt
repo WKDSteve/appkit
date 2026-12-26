@@ -35,7 +35,13 @@ object ScreenProtection {
         }
     }
 
-    /** Keep the choice; false when it could not be written. The window follows with [apply]. */
-    fun keep(context: Context, on: Boolean): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).commit()
+    /** Keep the choice; false when it could not be written, and then the old choice stays in force (a failed commit
+     *  has already changed the value in memory). The window follows with [apply]. */
+    fun keep(context: Context, on: Boolean): Boolean {
+        val before = isOn(context)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.edit().putBoolean(KEY, on).commit()) return true
+        prefs.edit().putBoolean(KEY, before).apply()
+        return false
+    }
 }
