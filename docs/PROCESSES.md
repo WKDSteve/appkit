@@ -166,9 +166,12 @@ runs `install` in a terminal sees it there.
   of the child on Linux or macOS, `run` and `run_lines` with `Leftovers::End` answer when the child has
   ended and nothing came for two seconds (the time `on_line` takes does not count), with what was
   written until then. When it goes on writing, the call ends with its time, as an error. On Windows
-  it holds the call until the time is over.
-- With `Leftovers::Keep`, a process the child left running that holds one of the child's pipes
-  keeps the call waiting until the time is over.
+  with `Leftovers::End` it holds the call until the time is over.
+- With `Leftovers::Keep`, a process the child left running that holds one of the child's pipes does
+  not hold the call either, on every system: it answers after the same two seconds without output,
+  and the process lives on (a later write of it to that pipe fails). On Windows the read that waits
+  on the pipe is cancelled (`CancelIoEx`), so no thread of the runtime and no handle stays behind.
+  When the process goes on writing, the call ends with its time, as an error.
 
 ### The folder dialog
 
