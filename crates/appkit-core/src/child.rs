@@ -45,14 +45,14 @@
 //!   watcher: a crash of the app leaves the group there.
 //! - macOS has no `pipe2`: the watcher's pipe gets close-on-exec right after it is made, and a
 //!   child another thread starts in that moment holds its write end until it ends.
-//! - A process that leaves its group (`setsid`) or its job on purpose is not ended. One that holds
-//!   a pipe of the child does not hold the call on Linux and macOS ([`Leftovers::End`]): when the
-//!   child has ended and nothing came for two seconds, the call answers with what was written
-//!   until then. When it goes on writing, the call ends with its time, as an error: what the child
-//!   wrote cannot be told from the rest. On Windows such a process (it left its job, or was
-//!   started before the child was in it) holds the call until the time is over.
-//! - With [`Leftovers::Keep`], a process the child left running that holds one of the child's
-//!   pipes keeps the call waiting until the time is over.
+//! - A process that leaves its group (`setsid`) or its job on purpose is not ended, and with
+//!   [`Leftovers::Keep`] no process the child left running is. One that holds a pipe of the child
+//!   does not hold the call on Linux and macOS: when the child has ended and nothing came for two
+//!   seconds, the call answers with what was written until then, and the pipe is closed (a later
+//!   write of that process fails). When it goes on writing, the call ends with its time, as an
+//!   error: what the child wrote cannot be told from the rest. On Windows such a process (with
+//!   [`Leftovers::End`]: one that left its job, or was started before the child was in it) holds the
+//!   call until the time is over.
 //! - Windows gives a console program a console also without a window, so a `conhost.exe`
 //!   runs beside such a child and ends with it.
 
@@ -774,11 +774,10 @@ async fn finish(
     let done = match ended {
         Ok(status) if read => Ok(status),
         Ok(status) => {
-            let gives_up = GIVES_UP && leftovers == Leftovers::End;
             let exited = tokio::time::Instant::now();
             loop {
                 let silent = last.at().max(exited) + SILENCE;
-                let until = if gives_up {
+                let until = if GIVES_UP {
                     deadline.min(silent)
                 } else {
                     deadline

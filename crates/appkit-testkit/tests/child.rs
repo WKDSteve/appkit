@@ -400,6 +400,24 @@ async fn what_a_call_left_running_on_purpose_stays() {
     assert!(stops(&file).await);
 }
 
+/// The same with a process that is to live on: it holds the pipes, and the call does not wait for it either.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_kept_process_that_holds_the_output_does_not_hold_the_call() {
+    let dir = Scratch::new("child-kept-holding");
+    let file = dir.join("beat");
+    let mut run = call(probe(&["detach", text(&file)]));
+    run.leftovers = Leftovers::Keep;
+    let start = Instant::now();
+    let out = child::run(run).await.unwrap();
+    assert_eq!(out.code, Some(0));
+    assert_eq!(lines(&out.stdout), ["answer", "tail"]);
+    assert!(start.elapsed() < Duration::from_secs(20), "held");
+    assert!(beats(&file).await, "the kept process was ended");
+    std::fs::write(dir.join("beat.stop"), "").unwrap();
+    assert!(stops(&file).await);
+}
+
 #[tokio::test]
 async fn dropping_the_child_ends_it_with_what_it_started() {
     let dir = Scratch::new("child-drop");
