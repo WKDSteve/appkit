@@ -48,6 +48,7 @@
     "./rovingToolbar": "./src/rovingToolbar.ts",
     "./pair": "./src/pair.ts",
     "./pair-requests": "./src/pair-requests.ts",
+    "./PairAsk.svelte": "./src/PairAsk.svelte",
     "./PairRequests.svelte": "./src/PairRequests.svelte",
     "./pointerDrag": "./src/pointerDrag.ts",
     "./pool": "./src/pool.ts",

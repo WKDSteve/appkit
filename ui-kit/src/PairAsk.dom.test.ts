@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+// Pairing without a code on the phone: the number beside where it goes, and after the approval two equal answers; only
+// yes is a pairing.
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import PairAsk, { type PairAsker, type PairAskWords, type PairView } from './PairAsk.svelte';
+
+const words: PairAskWords = {
+  title: 'Ask to be paired',
+  nameLabel: 'Name of this phone',
+  ask: 'Ask',
+  numberTitle: 'Type this on your PC',
+  where: 'App, Settings, Devices',
+  command: 'testing phone pending',
+  cancel: 'Cancel',
+  question: 'Did your PC accept this number?',
+  yes: 'Yes',
+  no: 'No',
+  refused: 'Not paired. Remove the device on the PC.',
+  denied: 'The PC said no.',
+  gone: 'The request is over.',
+  failed: 'Not reached.',
+};
+
+const open = { name: 'Fairphone', number: '012345' };
+
+function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }) {
+  const calls: string[] = [];
+  const it: PairAsker = {
+    kept: async () => kept,
+    ask: async (name) => {
+      calls.push(`ask ${name}`);
+      return { state: 'waiting', ...open };
+    },
+    check: async () => {
+      calls.push('check');
+      return answers.shift() ?? { state: 'waiting', ...open };
+    },
+    confirm: async (yes) => void calls.push(`confirm ${yes}`),
+    cancel: async () => void calls.push('cancel'),
+  };
+  return { it, calls };
+}
+
+let app: ReturnType<typeof mount> | undefined;
+afterEach(async () => {
+  if (app) await unmount(app);
+  app = undefined;
+  document.body.innerHTML = '';
+  vi.useRealTimers();
+});
+
+async function tick(ms = 0): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms);
+  flushSync();
+}
+
+async function build(a: ReturnType<typeof asker>) {
+  vi.useFakeTimers();
+  const onpaired = vi.fn();
+  app = mount(PairAsk, { target: document.body, props: { asker: a.it, words, interval: 1000, onpaired, name: 'Fairphone' } });
+  await tick();
+  return onpaired;
+}
+
+const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
+const text = () => document.body.textContent ?? '';
+
+describe('pairing without a code on the phone', () => {
+  it('shows the number with its leading zero and where it goes, then asks the question', async () => {
+    const a = asker([{ state: 'confirm', ...open }]);
+    const onpaired = await build(a);
+    button('Ask').closest('form')!.requestSubmit();
+    await tick();
+    expect(a.calls).toEqual(['ask Fairphone']);
+    expect(text()).toContain('012 345');
+    expect(text()).toContain('App, Settings, Devices');
+    expect(text()).toContain('testing phone pending');
+
+    await tick(1000);
+    expect(text()).toContain('Did your PC accept this number?');
+    expect(onpaired).not.toHaveBeenCalled();
+    button('Yes').click();
+    await tick();
+    expect(a.calls.at(-1)).toBe('confirm true');
+    expect(onpaired).toHaveBeenCalledOnce();
+  });
+
+  it('says after no what is left to do, and pairs nothing', async () => {
+    const a = asker([], { state: 'confirm', ...open });
+    const onpaired = await build(a);
+    button('No').click();
+    await tick();
+    expect(a.calls).toEqual(['confirm false']);
+    expect(text()).toContain('Remove the device on the PC.');
+    expect(onpaired).not.toHaveBeenCalled();
+  });
+
+  it('asks on only while a request waits, and says when the PC said no', async () => {
+    const a = asker([{ state: 'denied' }], { state: 'waiting', ...open });
+    await build(a);
+    await tick();
+    await tick(5000);
+    expect(a.calls).toEqual(['check']);
+    expect(text()).toContain('The PC said no.');
+    expect(document.querySelector('input')).not.toBeNull();
+  });
+});
