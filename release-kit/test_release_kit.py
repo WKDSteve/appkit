@@ -1754,7 +1754,16 @@ case "$1 $2" in
   "release create") : > "$GH_LOG.created" ;;
   "release view")
     # No release until one is made.
-    if [ -n "${GH_NO_RELEASE:-}" ] && [ ! -e "$GH_LOG.created" ]; then exit 1; fi
+    if [ -n "${GH_NO_RELEASE:-}" ] && [ ! -e "$GH_LOG.created" ]; then echo "release not found" >&2; exit 1; fi
+    # The first GH_FAIL_VIEWS questions fail with GH_VIEW_MESSAGE.
+    if [ -n "${GH_FAIL_VIEWS:-}" ]; then
+      n="$(cat "$GH_LOG.views" 2>/dev/null || echo 0)"
+      if [ "$n" -lt "$GH_FAIL_VIEWS" ]; then
+        echo "$((n + 1))" > "$GH_LOG.views"
+        echo "${GH_VIEW_MESSAGE:-HTTP 504: Gateway Timeout}" >&2
+        exit 1
+      fi
+    fi
     case " $* " in
       *" isDraft "*) printf '%s\n' "${GH_DRAFT:-true}" ;;
       *" assets "*) printf '%s\n' ${GH_ASSETS:-} ;;
@@ -1891,6 +1900,22 @@ class PublishTest(unittest.TestCase):
         self.assertIn("install.sh", calls[upload])
         self.assertIn("SHA256SUMS", res.stdout + "".join(calls))
         self.assertIn("install.ps1", res.stdout)
+
+    def test_a_passing_error_on_the_question_is_asked_again_and_creates_nothing(self) -> None:
+        res = self.publish(GH_FAIL_VIEWS="1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("gh release create", "\n".join(self.calls()))
+
+    def test_a_failed_question_is_no_missing_release(self) -> None:
+        for tag, title in (("latest", ""), ("v1.2.3", "demo v1.2.3")):
+            with self.subTest(tag=tag):
+                self.log.unlink(missing_ok=True)
+                Path(f"{self.log}.views").unlink(missing_ok=True)
+                res = self.publish(TAG=tag, TITLE=title, GH_FAIL_VIEWS="9", GH_VIEW_MESSAGE="HTTP 401: Bad credentials")
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertIn("HTTP 401: Bad credentials", res.stderr)
+                sent = [c for c in self.calls() if not c.startswith("gh release view")]
+                self.assertEqual(sent, [])
 
     WRAPPED = 'powershell -ExecutionPolicy Bypass -c "irm https://github.com/Owner/demo/releases/download/{tag}/install.ps1 | iex"\n'
 
