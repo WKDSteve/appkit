@@ -27,10 +27,13 @@ const open = { name: 'Fairphone', number: '012345' };
 
 function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }, taken = true) {
   const calls: string[] = [];
+  const refuse: string[] = [];
   const it: PairAsker = {
     kept: async () => kept,
-    ask: async (name) => {
-      calls.push(`ask ${name}`);
+    ask: async (name, address) => {
+      calls.push(address === undefined ? `ask ${name}` : `ask ${name} @ ${address}`);
+      const kind = refuse.shift();
+      if (kind) throw Object.assign(new Error(kind), { kind });
       return { state: 'waiting', ...open };
     },
     check: async () => {
@@ -45,7 +48,7 @@ function asker(answers: PairView[] = [], kept: PairView = { state: 'none' }, tak
     },
     cancel: async () => void calls.push('cancel'),
   };
-  return { it, calls };
+  return { it, calls, refuse };
 }
 
 let app: ReturnType<typeof mount> | undefined;
@@ -61,10 +64,19 @@ async function tick(ms = 0): Promise<void> {
   flushSync();
 }
 
-async function build(a: ReturnType<typeof asker>) {
+const address = {
+  initial: '',
+  label: 'Name of your PC',
+  example: 'my-pc.tailnet.ts.net',
+  hint: 'In the Tailscale app, in the list of devices.',
+  bad: 'That is not a tailnet name.',
+  unreachable: 'Nothing answers there.',
+};
+
+async function build(a: ReturnType<typeof asker>, field?: typeof address) {
   vi.useFakeTimers();
   const onpaired = vi.fn();
-  app = mount(PairAsk, { target: document.body, props: { asker: a.it, words, interval: 1000, onpaired, name: 'Fairphone' } });
+  app = mount(PairAsk, { target: document.body, props: { asker: a.it, words, interval: 1000, onpaired, name: 'Fairphone', address: field } });
   await tick();
   return onpaired;
 }
@@ -90,6 +102,32 @@ describe('pairing without a code on the phone', () => {
     await tick();
     expect(a.calls.at(-1)).toBe('confirm true 012345');
     expect(onpaired).toHaveBeenCalledOnce();
+  });
+
+  it('asks for the PC name only when the app wants it, and tells a wrong one from one that does not answer', async () => {
+    const a = asker();
+    a.refuse.push('bad_address', 'unreachable');
+    await build(a, { ...address, initial: 'old.example.ts.net' });
+    const field = document.querySelector<HTMLInputElement>('input[placeholder="my-pc.tailnet.ts.net"]')!;
+    expect(field.value).toBe('old.example.ts.net');
+    for (const said of ['That is not a tailnet name.', 'Nothing answers there.']) {
+      button('Ask').closest('form')!.requestSubmit();
+      await tick();
+      expect(text()).toContain(said);
+      expect(field.getAttribute('aria-invalid')).toBe('true');
+      const described = field.getAttribute('aria-describedby')!.split(' ')[0]!;
+      expect(document.getElementById(described)?.textContent).toBe(said);
+      expect(document.activeElement).toBe(field);
+    }
+    button('Ask').closest('form')!.requestSubmit();
+    await tick();
+    expect(a.calls.at(-1)).toBe('ask Fairphone @ old.example.ts.net');
+    expect(text()).toContain('012 345');
+  });
+
+  it('has no field for it without that', async () => {
+    await build(asker());
+    expect(document.querySelectorAll('input')).toHaveLength(1);
   });
 
   it('says after no what is left to do, and pairs nothing', async () => {

@@ -118,6 +118,16 @@ impl HubAddress {
         })
     }
 
+    /// [`HubAddress::tailnet`] for what a person typed or pasted: spaces around it, `https://` in front, a slash or a
+    /// dot at the end and capital letters (a phone keyboard starts with one) are taken off.
+    #[must_use]
+    pub fn typed(text: &str) -> Option<Self> {
+        let lower = text.trim().to_ascii_lowercase();
+        let name = lower.strip_prefix("https://").unwrap_or(&lower);
+        let name = name.strip_suffix('/').unwrap_or(name);
+        Self::tailnet(name.strip_suffix('.').unwrap_or(name))
+    }
+
     /// The hub at the phone's loopback `port`, where an SSH tunnel ends. The tunnel must use the hub's own port on
     /// both ends: the guard takes `127.0.0.1:<its port>` as the host. `None` for port 0.
     #[must_use]
@@ -228,6 +238,27 @@ mod tests {
     use super::*;
 
     const CODE: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_typed_name_loses_what_a_person_adds_and_nothing_else() {
+        let want = HubAddress::tailnet("pc.example.ts.net");
+        for typed in [
+            "pc.example.ts.net",
+            " PC.Example.ts.net. ",
+            "https://pc.example.ts.net/",
+        ] {
+            assert_eq!(HubAddress::typed(typed), want, "{typed}");
+        }
+        for bad in [
+            "",
+            "http://pc.example.ts.net",
+            "pc.example.ts.net/x",
+            "pc example",
+            "user@pc",
+        ] {
+            assert_eq!(HubAddress::typed(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn a_tailnet_name_is_a_plain_host_and_a_tunnel_a_loopback_port() {

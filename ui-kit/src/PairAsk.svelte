@@ -8,8 +8,12 @@
   export interface PairAsker {
     /** What is open, without asking the hub: after a restart. */
     kept(): Promise<PairView>;
-    /** Ask the hub to pair this phone under `name`. */
-    ask(name: string): Promise<PairView>;
+    /**
+     * Ask the hub to pair this phone under `name`; `address` is what was typed, when the view asks for one. It rejects
+     * with `{ kind: 'bad_address' }` for a text that is no tailnet name (`HubAddress::typed` of appkit-mobile) and
+     * `{ kind: 'unreachable' }` when nothing answers there.
+     */
+    ask(name: string, address?: string): Promise<PairView>;
     /** How the open request stands. */
     check(): Promise<PairView>;
     /**
@@ -18,6 +22,21 @@
      */
     confirm(yes: boolean, number: string): Promise<boolean>;
     cancel(): Promise<void>;
+  }
+
+  /** The field for the PC's name, for an app: a page asks the hub it came from and has none. */
+  export interface PairAddress {
+    /** The address of an earlier pairing, else empty. */
+    initial: string;
+    label: string;
+    /** An example, shown in the empty field. */
+    example: string;
+    /** Where the name is found: the Tailscale app on the phone, in its list of devices. */
+    hint: string;
+    /** Not a tailnet name. */
+    bad: string;
+    /** A name, but nothing answers there. */
+    unreachable: string;
   }
 
   /** The words of the view, from the app's dictionary. */
@@ -47,12 +66,13 @@
 <script lang="ts">
   // Pairing without a code on the phone: ask, show the number, and after the approval ask the person whether their PC
   // accepted it. Only their yes keeps the pairing.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   let {
     asker,
     words,
     name = '',
+    address,
     interval = 2500,
     onpaired,
   }: {
@@ -60,6 +80,8 @@
     words: PairAskWords;
     /** What the name field starts with. */
     name?: string;
+    /** Given: the view asks for the PC's name. */
+    address?: PairAddress;
     /** How often an open request is asked about, in milliseconds (the hub takes two seconds at least). */
     interval?: number;
     /** The pairing is kept: the app goes on. */
@@ -70,6 +92,9 @@
 
   let view = $state<PairView>({ state: 'none' });
   let typed = $state('');
+  let where = $state('');
+  let addressError = $state('');
+  let addressField = $state<HTMLInputElement>();
   let note = $state('');
   let busy = $state(false);
 
@@ -100,6 +125,7 @@
   onMount(() => {
     alive = true;
     typed = name;
+    where = address?.initial ?? '';
     void act(async () => show(await asker.kept())).then(() => poll());
     return () => {
       alive = false;
@@ -124,7 +150,19 @@
     event.preventDefault();
     const given = typed.trim();
     if (given === '') return;
-    void act(async () => show(await asker.ask(given)));
+    void act(async () => {
+      addressError = '';
+      try {
+        show(await asker.ask(given, address ? where.trim() : undefined));
+      } catch (error) {
+        const kind = (error as { kind?: unknown } | null)?.kind;
+        if (!address || (kind !== 'bad_address' && kind !== 'unreachable')) throw error;
+        addressError = kind === 'bad_address' ? address.bad : address.unreachable;
+        // The field's error is read where the focus lands.
+        await tick();
+        addressField?.focus();
+      }
+    });
   }
 
   function answer(yes: boolean, number: string): void {
@@ -165,6 +203,29 @@
     </div>
   {:else}
     <form onsubmit={ask}>
+      {#if address}
+        <label for="{uid}-address">{address.label}</label>
+        <input
+          id="{uid}-address"
+          type="text"
+          inputmode="url"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          maxlength="260"
+          required
+          placeholder={address.example}
+          aria-invalid={addressError !== ''}
+          aria-describedby={addressError === '' ? `${uid}-hint` : `${uid}-error ${uid}-hint`}
+          bind:this={addressField}
+          bind:value={where}
+          oninput={() => (addressError = '')}
+        />
+        {#if addressError !== ''}
+          <p id="{uid}-error" class="error">{addressError}</p>
+        {/if}
+        <p id="{uid}-hint" class="hint">{address.hint}</p>
+      {/if}
       <label for="{uid}-name">{words.nameLabel}</label>
       <input id="{uid}-name" type="text" maxlength="40" required autocomplete="off" bind:value={typed} />
       <button type="submit" disabled={busy}>{words.ask}</button>
@@ -190,6 +251,15 @@
     font-size: 2.5rem;
     font-weight: 600;
     letter-spacing: 0.1em;
+  }
+  .hint {
+    color: var(--muted);
+  }
+  .error {
+    color: var(--bad);
+  }
+  input[aria-invalid='true'] {
+    border-color: var(--bad);
   }
   .command {
     font-family: var(--mono);
