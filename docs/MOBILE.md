@@ -225,6 +225,9 @@ For a phone that cannot scan the PC's screen. It asks, the PC decides:
    device. It keeps the pairing only once its person has confirmed that this number stood on their PC, and replaces an
    earlier pairing only then.
 
+If the person at the phone says no although the request was approved, the device is in the list on the PC all the same
+and is revoked there.
+
 The three routes answer through the tailnet name only (not on the PC's loopback, not through an SSH tunnel), need an
 `Origin` and a JSON body, and are counted apart from the other POSTs. At most three requests wait, one per sender (the
 address Serve names), five minutes each, in memory only. A sender whose requests were denied three times in ten minutes
