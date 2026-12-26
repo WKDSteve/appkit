@@ -260,8 +260,22 @@ notes() {
     fi
 }
 
+# Is the release there? 0 yes, 1 no. A question that failed is no "no": a create after it ran into the release that
+# was there ("HTTP 422: tag_name already exists", 2026-12-26), and for a published release it would have made a second
+# draft. Only gh's "release not found" says no; anything else ends the publish with gh's own words.
+release_there() {
+    local said
+    if said="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft 2>&1 >/dev/null)"; then
+        return 0
+    fi
+    case "$said" in
+        *"release not found"*) return 1 ;;
+    esac
+    fail "cannot tell whether the release $TAG is there: $said"
+}
+
 if [ -n "${LABEL:-}" ]; then
-    if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+    if ! release_there; then
         gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$SHA" \
             --title "$LABEL (starting)" --notes "The first build of this channel is being made."
     fi
@@ -295,7 +309,8 @@ if [ -n "${LABEL:-}" ]; then
     gh_retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
         --title "$LABEL (${SHA:0:7})" --notes-file "$stage.notes"
 else
-    if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+    if release_there; then
+        draft="$(gh_retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
         [ "$draft" = "true" ] || fail "the release $TAG is published: it is never cut again, make a patch release"
         # A draft of an earlier cut (the tag was set again) gets the words of this one.
         if [ -n "$NOTES_FILE" ]; then
