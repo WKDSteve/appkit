@@ -249,9 +249,9 @@ touched by tabs). What limits this:
 protected by the rights of your account:
 
 * Unix: mode `0600`, set when the file is created and again afterwards.
-* Windows: every inherited right is removed and the file is given to the current user alone
-  (`icacls /inheritance:r`). The inherited list of a folder is not trusted. If the rights cannot be
-  set, the hub does not start.
+* Windows: the file is created with a protected access list whose only entry gives the current user
+  full control (through the security API of the system, no `icacls.exe`). The inherited list of the
+  folder is not trusted. If the rights cannot be set, the hub does not start.
 
 `hub.json` (app, port, process id, version, instance id) holds no secret. A program believes it only
 when the app is its own and the program on the port answers with the same instance id, so a stale

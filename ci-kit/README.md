@@ -170,5 +170,5 @@ python -m unittest discover -s ci-kit -p "test_*.py" -v
 ```
 
 The tests run the guard against a workflow and take one rule away at a time (`test_ci_kit.py`), and the lean checkout
-against repositories in a temp folder (`test_checkout.py`); the reference
-workflow of tasks-desktop passes the guard except for the job `plan`, which it still writes inline.
+against repositories in a temp folder (`test_checkout.py`). The reference
+workflow is the one of tasks-desktop, which takes `plan/` and `check/` from the kit.
