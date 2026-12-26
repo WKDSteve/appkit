@@ -27,7 +27,7 @@ fn main() {
         return;
     }
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
-    let tests: [(&str, fn()); 7] = [
+    let tests: [(&str, fn()); 8] = [
         (
             "the_account_and_its_repositories",
             the_account_and_its_repositories,
@@ -55,6 +55,10 @@ fn main() {
         (
             "a_clone_that_is_given_up_leaves_nothing",
             a_clone_that_is_given_up_leaves_nothing,
+        ),
+        (
+            "a_clone_given_up_while_it_is_checked_leaves_nothing",
+            a_clone_given_up_while_it_is_checked_leaves_nothing,
         ),
     ];
     for (name, test) in tests {
@@ -426,6 +430,35 @@ fn a_clone_that_is_given_up_leaves_nothing() {
             done = clone => panic!("it ended by itself: {done:?}"),
             () = started => {}
         }
+    });
+    let end = Instant::now() + Duration::from_secs(20);
+    while !names(&into).is_empty() {
+        assert!(Instant::now() < end, "left behind: {:?}", names(&into));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The check runs on a thread of its own, which dropping the future does not stop: it must not give the clone its name.
+fn a_clone_given_up_while_it_is_checked_leaves_nothing() {
+    let dir = Scratch::new("gh-given-up-late");
+    let into = dir.path().join("mine");
+    std::fs::create_dir(&into).unwrap();
+    repository(&dir.path().join("hub"));
+    let github = Github::with_programs(None, Some(git()), &dir.path().join("hub"));
+    let (checking, is_checking) = tokio::sync::oneshot::channel();
+    let (go_on, may_go_on) = std::sync::mpsc::channel::<()>();
+    wait(async {
+        let to = address("me/notes");
+        let clone = github.clone_into(&to, &into, move |_: &Path| {
+            checking.send(()).unwrap();
+            may_go_on.recv().map_err(|_| "no word")
+        });
+        tokio::select! {
+            done = clone => panic!("it ended by itself: {done:?}"),
+            said = is_checking => said.unwrap(),
+        }
+        // the future is gone now; the check is still under way
+        go_on.send(()).unwrap();
     });
     let end = Instant::now() + Duration::from_secs(20);
     while !names(&into).is_empty() {

@@ -59,6 +59,27 @@ class Scan(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(refused(line), [(1, ref)])
 
+    def test_what_yaml_reads_as_part_of_the_reference_is_no_pin(self):
+        for tail in ("#main", ",v1", "}x", "]x"):
+            with self.subTest(tail):
+                self.assertEqual(refused(f"      - uses: evil/a@{SHA}{tail}"), [(1, f"evil/a@{SHA}{tail}")])
+        # in a flow collection these characters end the reference
+        self.assertEqual(refused(f"      - {{uses: someone/x@{SHA}, name: y}}"), [])
+        self.assertEqual(refused(f"      - {{\n uses: someone/x@{SHA}}}"), [])
+
+    def test_a_key_behind_an_anchor_or_a_tag_is_read(self):
+        cases = {
+            "a tag": "      - !!map {uses: someone/x@v1}",
+            "a tag before the key": "      - !!str uses: someone/x@v1",
+            "an anchor before a collection": "      - &step {uses: someone/x@v1}",
+            "an anchor behind a key": "    step: &s {uses: someone/x@v1}",
+            "an anchor and a tag": "      - &step !t uses: someone/x@v1",
+        }
+        for name, line in cases.items():
+            with self.subTest(name):
+                self.assertEqual(refused(line), [(1, "someone/x@v1")])
+        self.assertEqual(refused(f"      - uses: &pin someone/x@{SHA}"), [])
+
     def test_what_is_pinned_ours_local_or_text_is_left_alone(self):
         cases = {
             "pinned": f"      - uses: someone/x@{SHA} # v1",

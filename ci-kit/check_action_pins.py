@@ -42,10 +42,14 @@ TEST_DATA = {"testdata", "fixtures"}
 PINNED = re.compile(r"[^@]+@[0-9a-fA-F]{40}")
 PINNED_IMAGE = re.compile(r"docker://.+@sha256:[0-9a-fA-F]{64}")
 LEAD = re.compile(r"[\s\-]*")
-ANCHOR = re.compile(r"&\S+\s+")
+# anchors and tags in front of a key or a value (`- &step uses:`, `!!str`)
+PROPERTIES = re.compile(r"(?:[&!]\S*\s+)+")
 KEY = re.compile(r"""["']?uses["']?\s*:\s*""")
 INDICATOR = re.compile(r"[|>][+\-0-9]*\s*")
-REF = re.compile(r"""["']?([^\s"'#,}\]]+)""")
+# A reference is the whole scalar: `#`, `,`, `}` and `]` are part of a plain one outside a flow collection.
+QUOTED = re.compile(r""""([^"]*)"|'([^']*)'""")
+PLAIN = re.compile(r"[^\s\"'#]\S*")
+PLAIN_IN_FLOW = re.compile(r"[^\s\"'#,\[\]{}][^\s,\[\]{}]*")
 # The look-behind keeps a long line of blanks linear.
 COMMENT = re.compile(r"(?<!\s)\s+#.*$")
 
@@ -80,6 +84,10 @@ def key_starts(body: str, depth: int) -> tuple[list[int], int]:
                 quote, prev = None, c
         elif c == "#" and (i == 0 or body[i - 1].isspace()):
             break
+        elif c in "&!" and (prev is None or prev in ":{[,?-"):
+            # an anchor or a tag: what stands behind it decides
+            while i + 1 < len(body) and body[i + 1] not in " \t,[]{}":
+                i += 1
         elif c in "\"'" and (prev is None or prev in ":{[,?-"):
             quote = c
         elif c in "{[" and (depth > 0 or prev is None or (prev == ":" and colons == 1)):
@@ -138,22 +146,31 @@ def scan(text: str) -> list[tuple[int, str]]:
         # the blanks alone decide: a line of a script may start with a dash
         if block is not None and (not line.strip() or len(line) - len(line.lstrip()) > block):
             continue
+        deep = depth > 0
         starts, depth = key_starts(body, depth)
         for start in starts:
             at = len(body) - len(body[start:].lstrip())
-            anchor = ANCHOR.match(body, at)  # `- &step uses:`
-            if anchor:
-                at = anchor.end()
+            properties = PROPERTIES.match(body, at)
+            if properties:
+                at = properties.end()
             key = KEY.match(body, at)
             if not key:
                 continue
             rest = body[key.end() :]
+            value_properties = PROPERTIES.match(rest)
+            if value_properties:
+                rest = rest[value_properties.end() :]
             bare = "" if rest.startswith("#") else COMMENT.sub("", rest)
             if not bare or INDICATOR.fullmatch(bare):
                 rest = value_below(lines, n, len(lead) + at)
-            ref = REF.match(rest)
+            quoted = QUOTED.match(rest)
+            if quoted:
+                ref = quoted[1] if quoted[1] is not None else quoted[2]
+            else:
+                plain = (PLAIN_IN_FLOW if deep or start else PLAIN).match(rest)
+                ref = plain[0] if plain else ""
             if ref:
-                found.append((n + 1, ref[1]))
+                found.append((n + 1, ref))
         block = block_column(lead, body)
     return found
 

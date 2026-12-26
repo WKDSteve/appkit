@@ -23,6 +23,8 @@
     "a/..",
     "../a",
     "a/.git",
+    "a/.GIT",
+    "https://github.com/a/.Git",
     "-a/b",
     "--upload-pack=x/b",
     "a b/c",

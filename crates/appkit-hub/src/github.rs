@@ -19,7 +19,8 @@ pub use choice::{Choice, Choices, Progress, Step};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use appkit_core::child::{self, Environment, Leftovers, Output, Run, Start};
@@ -134,7 +135,9 @@ fn is_account(name: &str) -> bool {
 
 fn is_repo(name: &str) -> bool {
     (1..=100).contains(&name.len())
-        && !matches!(name, "." | ".." | ".git")
+        && !matches!(name, "." | "..")
+        // Windows does not tell the case apart: a folder ".GIT" is ".git"
+        && !name.eq_ignore_ascii_case(".git")
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
@@ -364,10 +367,17 @@ impl Github {
             staging.remove().await;
             return Err(problem.into());
         }
+        // The check runs on a thread that dropping this future does not stop; it learns of it here.
+        let given_up = Arc::new(AtomicBool::new(false));
+        let _on_drop = SetOnDrop(Arc::clone(&given_up));
         blocking(move || {
             if let Err(why) = check(&staging.0) {
                 staging.remove_now();
                 return Err(CloneError::Refused(why));
+            }
+            if given_up.load(Ordering::SeqCst) {
+                staging.remove_now();
+                return Err(CloneError::Problem(Problem::Failed));
             }
             staging.become_folder(&target)?;
             Ok(target)
@@ -580,6 +590,15 @@ fn patiently(mut work: impl FnMut() -> bool) -> bool {
 
 /// The folder a clone is made in: new, ours, and gone when it did not get its name.
 struct Staging(PathBuf);
+
+/// Raises its flag when it is dropped, with the future that holds it.
+struct SetOnDrop(Arc<AtomicBool>);
+
+impl Drop for SetOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
 
 impl Staging {
     fn new(parent: &Path, name: &str) -> Option<Self> {

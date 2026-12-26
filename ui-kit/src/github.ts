@@ -151,7 +151,7 @@ export function parseRepoAddress(text: string): string | null {
     path = path.slice(HOST.length).replace(/\/$/, '').replace(/\.git$/, '');
   }
   const match = /^([A-Za-z0-9_][A-Za-z0-9_-]{0,99})\/([A-Za-z0-9._-]{1,100})$/.exec(path);
-  return match && !['.', '..', '.git'].includes(match[2] ?? '') ? path : null;
+  return match && !['.', '..', '.git'].includes((match[2] ?? '').toLowerCase()) ? path : null;
 }
 
 /** The repositories with every word of the query in their name or description, those with it in the name first. */
