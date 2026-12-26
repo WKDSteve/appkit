@@ -133,7 +133,8 @@ struct Decided {
     /// What the phone is still to fetch, when the answer was yes.
     candidate: Option<Candidate>,
     device: Option<String>,
-    born: Duration,
+    /// When the PC decided: the phone has [`LIFETIME`] from then to fetch the answer, also after a late decision.
+    since: Duration,
     asked: Option<Duration>,
 }
 
@@ -157,7 +158,7 @@ impl State {
             age < LIFETIME && (r.revealed.is_some() || age < REVEAL_TIME)
         });
         self.decided
-            .retain(|d| now.saturating_sub(d.born) < LIFETIME);
+            .retain(|d| now.saturating_sub(d.since) < LIFETIME);
         self.asks
             .retain(|(_, t)| now.saturating_sub(*t) < ASK_WINDOW);
         self.denials
@@ -165,7 +166,7 @@ impl State {
         self.paused.retain(|(_, until)| now < *until);
     }
 
-    fn decide(&mut self, open: Open, candidate: Option<Candidate>) {
+    fn decide(&mut self, open: Open, candidate: Option<Candidate>, now: Duration) {
         if self.decided.len() >= MAX_DECIDED {
             self.decided.remove(0);
         }
@@ -173,7 +174,7 @@ impl State {
             id: open.id,
             candidate,
             device: None,
-            born: open.born,
+            since: now,
             asked: open.asked,
         });
     }
@@ -358,7 +359,7 @@ impl PairRequests {
         typed: &str,
         check: impl FnOnce(&Candidate) -> Result<(), E>,
     ) -> Approval<E> {
-        let (mut state, _) = self.state();
+        let (mut state, now) = self.state();
         let Some(at) = state.waiting_at(id) else {
             return Approval::NotWaiting;
         };
@@ -370,7 +371,7 @@ impl PairRequests {
             let left = TRIES.saturating_sub(revealed.wrong);
             if left == 0 {
                 let closed = state.open.remove(at);
-                state.decide(closed, None);
+                state.decide(closed, None, now);
                 return Approval::Closed;
             }
             return Approval::Wrong { left };
@@ -380,7 +381,7 @@ impl PairRequests {
             return Approval::Refused(e);
         }
         let approved = state.open.remove(at);
-        state.decide(approved, Some(candidate));
+        state.decide(approved, Some(candidate), now);
         state.open.clear();
         Approval::Approved { number }
     }
@@ -393,7 +394,7 @@ impl PairRequests {
         };
         let denied = state.open.remove(at);
         let sender = denied.sender.clone();
-        state.decide(denied, None);
+        state.decide(denied, None, now);
         state.denials.push((sender.clone(), now));
         let theirs = state.denials.iter().filter(|(who, _)| *who == sender);
         if theirs.count() >= DENIALS {
@@ -537,6 +538,29 @@ mod tests {
             }),
             Status::Gone
         );
+    }
+
+    #[test]
+    fn a_late_decision_can_still_be_fetched_for_five_minutes() {
+        let (clock, r) = requests();
+        let yes = waiting(&r, "one");
+        let no = waiting(&r, "two");
+        clock.advance(LIFETIME - STATUS_EVERY);
+        assert!(r.deny(&no));
+        let number = number_of(&r, &yes);
+        assert!(matches!(
+            approve(&r, &yes, &number),
+            Approval::Approved { .. }
+        ));
+        // The phone was in the background while the request's own time ran out.
+        clock.advance(LIFETIME - STATUS_EVERY);
+        assert_eq!(
+            fetch(&r, &yes),
+            Status::Approved {
+                device: "device of one".into()
+            }
+        );
+        assert_eq!(fetch(&r, &no), Status::Denied);
     }
 
     #[test]
