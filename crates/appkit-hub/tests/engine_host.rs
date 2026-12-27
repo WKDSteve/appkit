@@ -127,6 +127,9 @@ fn serve_as_host() {
     if let Some(vault) = std::env::var_os(VAULT_VAR) {
         let vault = Path::new(&vault);
         if vault.join(REFUSE_MARK).exists() {
+            // The output says "no" before the error output says why, as a host that ends can.
+            println!();
+            std::thread::sleep(Duration::from_millis(200));
             eprintln!("cannot load {}", vault.join("engine.lua").display());
             return;
         }

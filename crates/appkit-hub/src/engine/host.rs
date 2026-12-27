@@ -47,6 +47,8 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 const PROTOCOL: &str = "1";
 /// How long a host may take to say `ready`.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a host that closed its output before `ready` may take to finish its error output.
+const LAST_WORDS: Duration = Duration::from_secs(1);
 /// Failures in a row after which the host is left alone for a while.
 const MAX_FAILURES: u32 = 3;
 /// How long it is left alone.
@@ -386,7 +388,7 @@ impl Host {
             return Err("a pipe of the host is missing".to_owned());
         };
         let kept = Arc::new(StdMutex::new(String::new()));
-        tokio::spawn(keep_tail(stderr, Arc::clone(&kept)));
+        let tailing = tokio::spawn(keep_tail(stderr, Arc::clone(&kept)));
         let mut running = Running {
             child,
             stdin,
@@ -406,6 +408,10 @@ impl Host {
         let said = matches!(ready, Ok(Ok(true))) && text.strip_prefix("ready\t") == Some(PROTOCOL);
         if said {
             return Ok(running);
+        }
+        // The host closed its output: what it says about why may still be on its way.
+        if matches!(ready, Ok(Ok(_))) && text.is_empty() {
+            let _ = tokio::time::timeout(LAST_WORDS, tailing).await;
         }
         let tail = running.stderr.lock().map(|s| s.clone()).unwrap_or_default();
         running.child.end().await;
