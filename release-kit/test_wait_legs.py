@@ -140,7 +140,7 @@ class Run(unittest.TestCase):
         code, output, said, waited = self.run_main([[*GREEN, job(MAC, status="in_progress")]])
         self.assertEqual((code, output), (1, ""))
         self.assertIn("no decision after", said)
-        self.assertEqual(waited, timedelta(minutes=100))
+        self.assertEqual(waited, timedelta(minutes=180))
 
 
 if __name__ == "__main__":

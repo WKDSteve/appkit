@@ -130,7 +130,7 @@ def main(argv=None, **hooks) -> int:
     parser.add_argument("--required", action="append", required=True)
     parser.add_argument("--optional", required=True)
     parser.add_argument("--grace", type=float, default=10, help="minutes without a runner after the others")
-    parser.add_argument("--timeout", type=float, default=100, help="minutes in all")
+    parser.add_argument("--timeout", type=float, default=180, help="minutes in all")
     parser.add_argument("--interval", type=float, default=30, help="seconds between two looks")
     args = parser.parse_args(argv)
     verdict, optional, why = wait(args, **hooks)
