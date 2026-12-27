@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 use std::ffi::OsString;
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use appkit_core::child::{self, Environment, Leftovers, Run, Start};
@@ -199,6 +200,45 @@ async fn the_input_of_a_kept_call_still_ends() {
         text.split_whitespace().collect::<Vec<_>>(),
         ["apple", "pear"]
     );
+}
+
+/// The input of a kept call ends also while nothing drives the runtime: a caller that blocks its thread must not
+/// leave the child waiting for more, holding its working folder.
+#[test]
+fn the_input_of_a_kept_call_ends_without_the_runtime() {
+    let scratch = appkit_scratch::Scratch::new("child-keep-input");
+    let system32 = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
+        .join("System32");
+    let call = Run {
+        start: Start::new("proc-tree test", system32.join("sort.exe"))
+            .args(["/o", "sorted.txt"])
+            .cwd(scratch.path()),
+        stdin: b"pear\r\napple\r\n".to_vec(),
+        timeout: Duration::from_secs(60),
+        max_stdout: 1024,
+        max_stderr: 1024,
+        leftovers: Leftovers::Keep,
+    };
+    let runtime = runtime();
+    runtime.block_on(async {
+        let mut call = std::pin::pin!(child::run(call));
+        // One poll starts the child and hands the input over; the thread does nothing else after it.
+        std::future::poll_fn(|cx| {
+            assert!(call.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        let sorted = scratch.path().join("sorted.txt");
+        let waiting = Instant::now();
+        while std::fs::metadata(&sorted).map_or(0, |m| m.len()) == 0 {
+            assert!(
+                waiting.elapsed() < Duration::from_secs(20),
+                "the child did not see the end of its input"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(call.await.expect("the answer").code, Some(0));
+    });
 }
 
 /// A kept process that goes on writing: the call ends with its time, and the job ends that process

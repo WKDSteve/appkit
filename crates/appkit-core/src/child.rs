@@ -632,6 +632,17 @@ async fn write_stdin<W>(
 where
     W: AsyncWriteExt + Unpin,
 {
+    // Input that fits the buffer of the pipe cannot block, so there is nothing to cancel: no handle is held for
+    // it and nothing is flushed. The thread that writes it closes the pipe then, also while nothing drives the
+    // runtime (a caller that blocks its thread would else leave the child waiting for the end of its input).
+    #[cfg(windows)]
+    let held = match held {
+        Some(pipes) if bytes.len() <= PIPE_ROOM => {
+            pipes.input_done();
+            &None
+        }
+        _ => held,
+    };
     let written = async {
         writer.write_all(&bytes).await?;
         if held.is_some() {
@@ -748,6 +759,10 @@ const SILENCE: Duration = Duration::from_secs(2);
 /// reached.
 #[cfg(windows)]
 const CANCEL_AGAIN: Duration = Duration::from_millis(10);
+
+/// The buffer of the pipe the standard library makes for a child (Windows).
+#[cfg(windows)]
+const PIPE_ROOM: usize = 4096;
 
 /// When the last piece of a pipe was dealt with, and whether the pipes were given up.
 struct LastPiece {
