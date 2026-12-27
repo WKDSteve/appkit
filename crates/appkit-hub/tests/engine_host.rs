@@ -149,6 +149,9 @@ fn serve_as_host() {
             .filter(|p| !p.is_empty())
             .and_then(|p| serde_json::from_str(p).ok())
             .unwrap_or(Value::Null);
+        if params.get("end").is_some() {
+            return;
+        }
         if let Some(ms) = params.get("sleep_ms").and_then(Value::as_u64) {
             std::thread::sleep(Duration::from_millis(ms));
         }
@@ -361,11 +364,23 @@ fn ask_a_host_that_does_not_start() {
     println!("{}", dir.path.display());
     runtime().block_on(async {
         let engine = engine(&dir.path, Duration::from_secs(10));
-        for _ in 0..2 {
-            let reply = engine.call(Method::new(&QUICK), None).await.unwrap();
-            let doc: Value = serde_json::from_str(&reply.text).unwrap();
+        let by_process = |reply: Result<appkit_hub::engine::Reply, EngineError>| {
+            let doc: Value = serde_json::from_str(&reply.unwrap().text).unwrap();
             assert_eq!(doc["process"], true, "answered by a process: {doc}");
+        };
+        for _ in 0..2 {
+            by_process(engine.call(Method::new(&QUICK), None).await);
         }
+        // The host comes back, ends again and does not start: the same reason is news again.
+        std::fs::remove_file(dir.path.join(REFUSE_MARK)).unwrap();
+        served_by(engine.call(Method::new(&QUICK), None).await);
+        std::fs::write(dir.path.join(REFUSE_MARK), "").unwrap();
+        by_process(
+            engine
+                .call(Method::new(&SCAN), Some(&json!({ "end": true })))
+                .await,
+        );
+        by_process(engine.call(Method::new(&QUICK), None).await);
     });
 }
 
@@ -381,9 +396,15 @@ fn a_host_that_does_not_start_is_said_why_once() {
         .lines()
         .filter(|l| l.starts_with("engine host: the host ended before it was ready"))
         .collect();
-    assert_eq!(lines.len(), 1, "{said}");
-    assert!(lines[0].contains("cannot load <path>"), "{said}");
-    assert!(!lines[0].contains(&folder), "{said}");
+    assert_eq!(
+        lines.len(),
+        2,
+        "once, and once more after the host was back: {said}"
+    );
+    for line in lines {
+        assert!(line.contains("cannot load <path>"), "{said}");
+        assert!(!line.contains(&folder), "{said}");
+    }
 }
 
 fn heartbeat(dir: &Path) -> String {

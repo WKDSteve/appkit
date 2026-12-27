@@ -205,6 +205,13 @@ impl Inner {
         short
     }
 
+    fn forget_unavailable(&self) {
+        self.last_unavailable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// Say why the host was not used: the same reason is said once, not for every question.
     fn note_unavailable(&self, why: &str) {
         let why = self.scrub(why);
@@ -262,6 +269,8 @@ impl Inner {
                 .await
             {
                 Ok(text) => {
+                    // The host is back: what keeps it away next time is said anew.
+                    self.forget_unavailable();
                     let out = proc::Output {
                         code: Some(0),
                         stdout: text.into_bytes(),
