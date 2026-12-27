@@ -207,12 +207,17 @@ async fn the_input_of_a_kept_call_still_ends() {
 fn a_kept_process_that_goes_on_writing_is_ended_with_the_time() {
     let scratch = appkit_scratch::Scratch::new("child-keep-writes");
     let mut call = leaves_a_holder(scratch.path(), Vec::new());
+    // A pause as long as the silence after which a kept pipe is given up would end the call early,
+    // so the writer starts no process between its lines (a start can take that long on a busy
+    // machine): the inner loop only paces it, to some milliseconds a line. It writes for longer
+    // than the call takes, and its lines must fit in the limit.
     std::fs::write(
         scratch.path().join("holder.bat"),
-        "@for /L %%i in (1,1,20) do @(echo more& ping -n 2 127.0.0.1 >nul)\r\n@echo x> marker.txt\r\n",
+        "@for /L %%i in (1,1,3000) do @(echo more& for /L %%j in (1,1,20) do @set x=)\r\n@echo x> marker.txt\r\n",
     )
     .unwrap();
     call.timeout = Duration::from_secs(5);
+    call.max_stdout = 1 << 20;
     let runtime = runtime();
     let outcome = runtime.block_on(child::run(call));
     drop(runtime);
