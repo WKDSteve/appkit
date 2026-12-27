@@ -1,0 +1,73 @@
+# release-kit/wait-legs: may the rolling build go up now, with or without the leg that may be missing (macOS)?
+#
+# GitHub sometimes has no Mac for a job and gives it up only after up to an hour; a `publish` that `needs` the whole
+# matrix waits that long with Windows and Linux ready. A job of its own runs this beside the matrix instead:
+#
+#   wait:
+#     needs: prepare
+#     if: ${{ needs.prepare.outputs.current == 'true' }}
+#     runs-on: ubuntu-latest
+#     outputs:
+#       optional: ${{ steps.wait.outputs.optional }}
+#     steps:
+#       - id: wait
+#         uses: WKDSteve/appkit/release-kit/wait-legs@<sha> # vX.Y.Z
+#         with:
+#           token: ${{ github.token }}
+#
+# `publish` then needs [prepare, wait] instead of the matrix; release-kit/README.md has the whole wiring. The rules are
+# in release-kit/wait_legs.py. The jobs of a run may be read by anybody on a public repository, so the job needs no
+# rights beyond `contents: read`. Run it on a hosted Linux runner: it holds its runner while it waits, and a single
+# self-hosted runner held here would never build the leg that is waited for.
+
+name: release-kit wait-legs
+description: Wait for the build legs a rolling build needs, and for the optional one only while it can still deliver.
+
+inputs:
+  required:
+    description: The job names of the legs that must be green, one per line.
+    required: false
+    default: |
+      build (windows)
+      build (linux)
+  optional:
+    description: The job name of the leg that may be missing when GitHub has no runner for it.
+    required: false
+    default: build (macos)
+  grace:
+    description: Minutes the optional leg may stay without a runner after the last required one is done.
+    required: false
+    default: "10"
+  timeout:
+    description: Minutes in all; after them the run is red.
+    required: false
+    default: "100"
+  token:
+    description: The token of the workflow.
+    required: true
+
+outputs:
+  optional:
+    description: "true when the optional leg is green and its file is part of this publish, false when it goes without."
+    value: ${{ steps.wait.outputs.optional }}
+
+runs:
+  using: composite
+  steps:
+    - id: wait
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REQUIRED: ${{ inputs.required }}
+        OPTIONAL: ${{ inputs.optional }}
+        GRACE: ${{ inputs.grace }}
+        TIMEOUT: ${{ inputs.timeout }}
+        KIT: ${{ github.action_path }}/..
+      run: |
+        set -eu
+        required=()
+        while IFS= read -r name; do
+          [ -z "$name" ] || required+=(--required "$name")
+        done <<< "$REQUIRED"
+        python3 "$KIT/wait_legs.py" --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
+          "${required[@]}" --optional "$OPTIONAL" --grace "$GRACE" --timeout "$TIMEOUT"
