@@ -49,12 +49,14 @@ inputs:
 outputs:
   optional:
     description: "true when the optional leg is green and its file is part of this publish, false when it goes without."
-    value: ${{ steps.wait.outputs.optional }}
+    value: ${{ steps.wait.outputs.optional || steps.wait_windows.outputs.optional }}
 
 runs:
   using: composite
   steps:
-    - id: wait
+    - name: Wait for the build legs
+      id: wait
+      if: runner.os != 'Windows'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
@@ -63,11 +65,18 @@ runs:
         GRACE: ${{ inputs.grace }}
         TIMEOUT: ${{ inputs.timeout }}
         KIT: ${{ github.action_path }}/..
-      run: |
-        set -eu
-        required=()
-        while IFS= read -r name; do
-          [ -z "$name" ] || required+=(--required "$name")
-        done <<< "$REQUIRED"
-        python3 "$KIT/wait_legs.py" --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
-          "${required[@]}" --optional "$OPTIONAL" --grace "$GRACE" --timeout "$TIMEOUT"
+      run: python3 "$KIT/wait_legs.py" --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --required "$REQUIRED" --optional "$OPTIONAL" --grace "$GRACE" --timeout "$TIMEOUT"
+    # A self-hosted Windows runner: `bash` is the WSL launcher there (see release-kit/prepare). It only suits a
+    # second runner, never the one that builds a leg.
+    - name: Wait for the build legs (Windows)
+      id: wait_windows
+      if: runner.os == 'Windows'
+      shell: C:\PROGRA~1\Git\bin\bash.exe --noprofile --norc -e -o pipefail {0}
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REQUIRED: ${{ inputs.required }}
+        OPTIONAL: ${{ inputs.optional }}
+        GRACE: ${{ inputs.grace }}
+        TIMEOUT: ${{ inputs.timeout }}
+        KIT: ${{ github.action_path }}/..
+      run: python "$(cygpath -u "$KIT")/wait_legs.py" --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --required "$REQUIRED" --optional "$OPTIONAL" --grace "$GRACE" --timeout "$TIMEOUT"

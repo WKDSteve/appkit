@@ -133,6 +133,10 @@ def main(argv=None, **hooks) -> int:
     parser.add_argument("--timeout", type=float, default=180, help="minutes in all")
     parser.add_argument("--interval", type=float, default=30, help="seconds between two looks")
     args = parser.parse_args(argv)
+    # one name a value, or a whole list of lines (the input of the action)
+    args.required = [name.strip() for value in args.required for name in value.splitlines() if name.strip()]
+    if not args.required:
+        parser.error("--required names no job")
     verdict, optional, why = wait(args, **hooks)
     if verdict == "stop":
         print(f"::error::wait-legs: {why}")
