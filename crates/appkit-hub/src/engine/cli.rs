@@ -93,6 +93,8 @@ struct Inner {
     host: Option<Host>,
     /// Calls that may take longer than `cfg.timeout` (`CliEngine::with_call_timeout`).
     call_timeouts: Vec<(Method, Duration)>,
+    /// The last reason said for not using the host (`note_unavailable`).
+    last_unavailable: std::sync::Mutex<String>,
 }
 
 /// A place in the queue. It is given back when the work is finished, not
@@ -203,6 +205,19 @@ impl Inner {
         short
     }
 
+    /// Say why the host was not used: the same reason is said once, not for every question.
+    fn note_unavailable(&self, why: &str) {
+        let why = self.scrub(why);
+        let mut last = self
+            .last_unavailable
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *last != why {
+            eprintln!("engine host: {why} (answering with a process of its own)");
+            *last = why;
+        }
+    }
+
     /// Run the process and judge what it left. Holds the place of the
     /// engine while it runs.
     async fn execute(
@@ -259,7 +274,7 @@ impl Inner {
                 }
                 // Nothing reached the host: the process way is safe for a
                 // read and for a write.
-                Err(Failure::Unavailable(_)) => {}
+                Err(Failure::Unavailable(why)) => self.note_unavailable(&why),
                 // The host ended with the question: a read is asked again, a
                 // write may have been carried out.
                 Err(Failure::Died(why)) if !writes => {
@@ -431,6 +446,7 @@ impl CliEngine {
                 pending: AtomicUsize::new(0),
                 host,
                 call_timeouts: Vec::new(),
+                last_unavailable: std::sync::Mutex::new(String::new()),
             }),
         }
     }

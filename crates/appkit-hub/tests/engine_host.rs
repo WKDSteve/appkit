@@ -23,6 +23,10 @@ const VAULT_VAR: &str = "FAKEHOST_VAULT";
 const PROCESS_MARK: &str = "a-process-ran";
 /// What the host counts up in the vault while it lives.
 const HEARTBEAT: &str = "heartbeat";
+/// A file in the vault: the host ends before it is ready.
+const REFUSE_MARK: &str = "host-does-not-start";
+/// Set for the process that `a_host_that_does_not_start_is_said_why_once` starts.
+const REFUSED_CHILD: &str = "FAKEHOST_REFUSED_CHILD";
 
 static HELLO: MethodSpec = MethodSpec::bare("hello", "fake.hello");
 /// A read that may take its time (`{"sleep_ms": n}`), under the limit the test gives it.
@@ -48,6 +52,10 @@ fn main() {
         serve_as_host();
         return;
     }
+    if std::env::var_os(REFUSED_CHILD).is_some() {
+        ask_a_host_that_does_not_start();
+        return;
+    }
     if args.iter().any(|a| a == "call") {
         // One process per question: what the engine falls back to when the host is gone. The tests
         // tell it by `process`, and by the mark it leaves in the vault.
@@ -64,7 +72,11 @@ fn main() {
     }
     // `cargo test` hands its filter and switches on: a filter runs only the tests whose name holds it.
     let filter = args.iter().skip(1).find(|a| !a.starts_with('-')).cloned();
-    let tests: [(&str, fn()); 5] = [
+    let tests: [(&str, fn()); 6] = [
+        (
+            "a_host_that_does_not_start_is_said_why_once",
+            a_host_that_does_not_start_is_said_why_once,
+        ),
         (
             "a_late_answer_is_thrown_away_and_the_host_is_kept_warm",
             a_late_answer_is_thrown_away_and_the_host_is_kept_warm,
@@ -111,6 +123,13 @@ fn serve_as_host() {
                 std::thread::sleep(Duration::from_millis(30));
             }
         });
+    }
+    if let Some(vault) = std::env::var_os(VAULT_VAR) {
+        let vault = Path::new(&vault);
+        if vault.join(REFUSE_MARK).exists() {
+            eprintln!("cannot load {}", vault.join("engine.lua").display());
+            return;
+        }
     }
     let mut out = std::io::stdout().lock();
     writeln!(out, "ready\t1").unwrap();
@@ -329,6 +348,39 @@ fn a_read_given_up_while_it_waits_for_the_host_is_not_sent() {
             "the first, the late one, this one: the read given up was not sent"
         );
     });
+}
+
+/// Run by `a_host_that_does_not_start_is_said_why_once` in a process of its own, to read what the
+/// engine writes to its error output.
+fn ask_a_host_that_does_not_start() {
+    let dir = Folder::new("refused");
+    std::fs::write(dir.path.join(REFUSE_MARK), "").unwrap();
+    println!("{}", dir.path.display());
+    runtime().block_on(async {
+        let engine = engine(&dir.path, Duration::from_secs(10));
+        for _ in 0..2 {
+            let reply = engine.call(Method::new(&QUICK), None).await.unwrap();
+            let doc: Value = serde_json::from_str(&reply.text).unwrap();
+            assert_eq!(doc["process"], true, "answered by a process: {doc}");
+        }
+    });
+}
+
+fn a_host_that_does_not_start_is_said_why_once() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(REFUSED_CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let folder = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let lines: Vec<&str> = said
+        .lines()
+        .filter(|l| l.starts_with("engine host: the host ended before it was ready"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(lines[0].contains("cannot load <path>"), "{said}");
+    assert!(!lines[0].contains(&folder), "{said}");
 }
 
 fn heartbeat(dir: &Path) -> String {
