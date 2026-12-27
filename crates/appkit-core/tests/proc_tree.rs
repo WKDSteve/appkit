@@ -249,11 +249,14 @@ fn a_kept_process_that_goes_on_writing_is_ended_with_the_time() {
     let mut call = leaves_a_holder(scratch.path(), Vec::new());
     // A pause as long as the silence after which a kept pipe is given up would end the call early,
     // so the writer starts no process between its lines (a start can take that long on a busy
-    // machine): the inner loop only paces it, to some milliseconds a line. It writes for longer
-    // than the call takes, and its lines must fit in the limit.
+    // machine), and a line costs next to nothing: with an inner loop of 400 rounds to pace it, one
+    // line took half a second on a loaded machine and the pause passed. It has to write for much
+    // longer than the call takes, also on a fast machine, and its lines must fit in the limit.
+    // `2>nul`: once the call gave the pipe up, a failing `echo` would else report into the closed
+    // stderr too, and the writer ended by itself, which hid a job that did not end it.
     std::fs::write(
         scratch.path().join("holder.bat"),
-        "@for /L %%i in (1,1,3000) do @(echo more& for /L %%j in (1,1,20) do @set x=)\r\n@echo x> marker.txt\r\n",
+        "@for /L %%i in (1,1,100000) do @(echo more 2>nul& echo x>>beat.txt)\r\n@echo x> marker.txt\r\n",
     )
     .unwrap();
     call.timeout = Duration::from_secs(5);
@@ -266,4 +269,12 @@ fn a_kept_process_that_goes_on_writing_is_ended_with_the_time() {
         !scratch.path().join("marker.txt").exists(),
         "the runtime waited for the writer"
     );
+    // The job ended the writer. The marker alone would not say so: it comes only after the last
+    // line, long after this test. The beat grows with every line.
+    let beat = || std::fs::metadata(scratch.path().join("beat.txt")).map_or(0, |m| m.len());
+    std::thread::sleep(Duration::from_millis(500));
+    let ended_at = beat();
+    assert!(ended_at > 0, "the writer never wrote");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(beat(), ended_at, "the writer goes on after the call");
 }
