@@ -122,6 +122,14 @@ class Run(unittest.TestCase):
         self.assertEqual((code, output), (0, "optional=false\n"))
         self.assertEqual(waited, GRACE)
 
+    def test_takes_the_required_names_as_lines_too(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = wait_legs.main(
+                ["--repo", "o/n", "--run", "1", "--optional", MAC, "--required", "\n".join(REQUIRED) + "\n"],
+                fetch=lambda repo, run: [*GREEN, job(MAC)],
+            )
+        self.assertEqual(code, 0)
+
     def test_writes_true_for_a_green_mac(self):
         code, output, _, _ = self.run_main([[*GREEN, queued(MAC)], [*GREEN, job(MAC)]])
         self.assertEqual((code, output), (0, "optional=true\n"))
