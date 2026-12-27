@@ -7,6 +7,7 @@ install script that installs exactly that build.
 | Part | What it does |
 |---|---|
 | `prepare/` | A GitHub Action: which commit is built: the newest one of `main` with a green CI run (or one named by hand). Makes the pre-release `latest` once. |
+| `wait-legs/` | A GitHub Action: lets `publish` start without waiting for a macOS job that GitHub has no runner for (see "Not waiting for a Mac"). Its rules are `wait_legs.py`. |
 | `publish/` | A GitHub Action: puts the built files, the stamped install scripts and `SHA256SUMS` on `latest` (and moves it) or on a release draft, and attests them (see "Attestation"). Its steps are `publish.sh`. |
 | `scripts/install.ps1` | Windows, for a build machine or a copy you keep: downloads the build (marked as from the internet), checks it against `SHA256SUMS`, installs it for the current user. A person installs from the browser instead (see "How a person installs on Windows"). |
 | `scripts/install.sh` | Linux and macOS: the same. |
@@ -64,6 +65,53 @@ of one commit.
 Such a build is incomplete, so its commit is built again, by the next run that picks a commit while it is still the
 newest green one (the next completed CI run, or a start by hand). Until a system is back, `install.sh` says that the
 build has no package for it (when there was nothing to keep). No file ever moves back.
+
+### Not waiting for a Mac: `wait-legs`
+
+`keep` alone does not help with the time: a `publish` that `needs` the whole matrix starts only when GitHub has given
+the Mac job up, which took between 25 minutes and more than an hour. `wait-legs` runs as a job of its own beside the
+matrix and reads the jobs of the run:
+
+| The macOS job | What happens |
+|---|---|
+| is green | go, with it |
+| ran and is not green (red, or cancelled by its time limit) | nothing is published |
+| has a runner | it is waited for |
+| has no runner 10 minutes (`grace`) after Windows and Linux were done, or was given up | go without it |
+
+A red Windows or Linux job publishes nothing either. When the run goes without macOS, a second publish adds the
+file later if the job gets a runner after all and is green. It is part of the same run, so the concurrency group of
+the workflow keeps a newer build from going up in between: the channel still only moves forward.
+
+```yaml
+  wait:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.current == 'true' }}
+    runs-on: ubuntu-latest        # never the self-hosted runner that builds a leg
+    outputs:
+      optional: ${{ steps.wait.outputs.optional }}
+    steps:
+      - id: wait
+        uses: WKDSteve/appkit/release-kit/wait-legs@<sha> # vX.Y.Z
+        with:
+          token: ${{ github.token }}
+
+  publish:
+    needs: [prepare, wait]
+    steps:
+      # download the artifacts of the legs that are part of it, by name, not by pattern: a Mac job that ends
+      # after the decision must not slip in. Then release-kit/publish with `expect` set to their number and, when
+      # needs.wait.outputs.optional is 'false', `keep:` naming the macOS file.
+
+  publish-optional:
+    needs: [prepare, build, wait, publish]
+    # success() of all of them: `build` is green only when the Mac job is green as well
+    if: ${{ needs.wait.outputs.optional == 'false' }}
+    # the same steps as publish, with every file and without keep
+```
+
+The one case that slips through: a Mac job that gets its runner after the grace and then fails. Windows and Linux are
+up by then, the macOS file is the one kept from before, and the run is red.
 
 An app names the channels it has switched on in one line, the `channels` input of `prepare`
 (`channels: latest nightly stable`, default `latest`); a run for another channel builds nothing and says so.
