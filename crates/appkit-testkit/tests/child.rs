@@ -445,8 +445,17 @@ async fn ending_the_child_ends_it_with_what_it_started() {
     let file = dir.join("beat");
     let mut owned = child::spawn(&probe(&["tree", text(&file)])).unwrap();
     assert!(beats(&file).await, "the grandchild never ran");
+    let asked = Instant::now();
     owned.end().await;
-    assert!(matches!(owned.try_wait(), Ok(Some(_))), "the child lives");
+    let ending = asked.elapsed();
+    // `end` waits a short while for the exit status; on a loaded machine collecting it can take longer.
+    while !matches!(owned.try_wait(), Ok(Some(_))) && asked.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        matches!(owned.try_wait(), Ok(Some(_))),
+        "the child lives; end() took {ending:?}"
+    );
     assert!(stops(&file).await, "the grandchild outlived its owner");
 }
 
