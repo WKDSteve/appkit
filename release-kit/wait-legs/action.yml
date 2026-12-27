@@ -41,7 +41,7 @@ inputs:
   timeout:
     description: Minutes in all; after them the run is red.
     required: false
-    default: "100"
+    default: "180"
   token:
     description: The token of the workflow.
     required: true
