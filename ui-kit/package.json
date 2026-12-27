@@ -33,6 +33,8 @@
     "./handoff": "./src/handoff.ts",
     "./highlight": "./src/highlight.ts",
     "./i18n": "./src/i18n.ts",
+    "./kit-words-de": "./src/kit-words-de.ts",
+    "./kit-words-en": "./src/kit-words-en.ts",
     "./formErrors": "./src/formErrors.ts",
     "./image-url": "./src/image-url.ts",
     "./leaveGuard": "./src/leaveGuard.ts",

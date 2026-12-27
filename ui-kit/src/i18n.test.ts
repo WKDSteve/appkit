@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import enWords from './kit-words-en';
+import deWords from './kit-words-de';
 import { ago, coreTexts, fill, formatNumber, githubTexts, hintOf, kitTexts, repoTexts, labelOf, lookup, pickLang, type AgoKey } from './i18n';
 
 describe('fill', () => {
@@ -89,5 +91,12 @@ describe('kitTexts', () => {
     for (const dict of [kitTexts.en, kitTexts.de]) {
       for (const key of Object.keys(dict)) expect(key.startsWith('kit.')).toBe(true);
     }
+  });
+});
+
+describe('the words of one language', () => {
+  it('are what kitTexts holds of it, so that a page can load one alone', () => {
+    expect(enWords).toEqual(kitTexts.en);
+    expect(deWords).toEqual(kitTexts.de);
   });
 });
