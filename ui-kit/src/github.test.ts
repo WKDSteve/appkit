@@ -1,5 +1,6 @@
 // The part of the choice of a repository that needs no page: the address, the search and the problems.
 import { describe, expect, it, vi } from 'vitest';
+import hubProblems from '../../schemas/github-problems.json';
 import cases from '../../schemas/repo-address.cases.json';
 import { githubHubSource, githubPickerLabels, githubProblem, parseRepoAddress, searchRepos, type GithubRepo } from './github';
 import { githubTexts, lookup } from './i18n';
@@ -118,6 +119,14 @@ describe('githubProblem', () => {
     expect(of('something new').problem).toBe('failed');
     expect(of('toString').problem).toBe('failed');
     expect(githubProblem(null).problem).toBe('failed');
+  });
+
+  it('has a sentence for every word of the hub, in both languages', () => {
+    expect(hubProblems.length).toBeGreaterThan(5);
+    for (const word of hubProblems) {
+      expect(githubProblem({ kind: word }).problem, word).toBe(word);
+      for (const lang of ['en', 'de'] as const) expect(githubTexts[lang], lang).toHaveProperty([`kit.github.problem.${word}`]);
+    }
   });
 
   it('hands on a text only when it is the reason of the app', () => {

@@ -718,6 +718,32 @@ mod tests {
         assert_eq!(RepoAddress::parse(&format!("a/{long}")), None);
     }
 
+    /// The page holds a sentence for each word of the file (`ui-kit/src/github.test.ts`).
+    #[test]
+    fn the_words_of_the_problems_are_those_the_page_has_a_sentence_for() {
+        // A chain, not a list: a new problem does not compile before it has its place here.
+        fn after(problem: Problem) -> Option<Problem> {
+            match problem {
+                Problem::NoGh => Some(Problem::SignedOut),
+                Problem::SignedOut => Some(Problem::Offline),
+                Problem::Offline => Some(Problem::RateLimited),
+                Problem::RateLimited => Some(Problem::Failed),
+                Problem::Failed => Some(Problem::NoGit),
+                Problem::NoGit => Some(Problem::NotFound),
+                Problem::NotFound => Some(Problem::Taken),
+                Problem::Taken => Some(Problem::Folder),
+                Problem::Folder => Some(Problem::Name),
+                Problem::Name => None,
+            }
+        }
+        let words: Vec<&str> = std::iter::successors(Some(Problem::NoGh), |p| after(*p))
+            .map(Problem::word)
+            .collect();
+        let shared: Vec<&str> =
+            serde_json::from_str(include_str!("../../../schemas/github-problems.json")).unwrap();
+        assert_eq!(words, shared);
+    }
+
     #[test]
     fn a_clone_given_up_while_it_is_renamed_does_not_keep_its_name() {
         let dir = Scratch::new("github-renamed-late");

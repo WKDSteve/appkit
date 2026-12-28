@@ -94,6 +94,15 @@ describe('kitTexts', () => {
   });
 });
 
+describe('the holes of a text', () => {
+  it('are the same in both languages: a value the page gives is shown in each', () => {
+    const holes = (text: string) => [...new Set(text.match(/\{\w+\}/g))].sort();
+    const [en, de]: Record<string, string>[] = [kitTexts.en, kitTexts.de];
+    expect(Object.values(en!).filter((text) => holes(text).length > 0).length).toBeGreaterThan(10);
+    for (const key of Object.keys(en!)) expect(holes(de![key]!), key).toEqual(holes(en![key]!));
+  });
+});
+
 describe('the words of one language', () => {
   it('are what kitTexts holds of it, so that a page can load one alone', () => {
     expect(enWords).toEqual(kitTexts.en);
