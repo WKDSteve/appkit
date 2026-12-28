@@ -1,0 +1,380 @@
+/* The shell of an app: seven surfaces (header, rail, side bar, tabs, content, panel on the right, status bar) as a grid
+   that takes one of three forms by its own width, not by the window's: half a window and a foldable are the same to it.
+
+     wide     rail | side bar | tabs over content | panel            status bar
+     medium   rail | tabs over content; side bar and panel lie over the content as drawers
+     narrow   one column; the rail is the bar at the lower edge, a drawer covers the content
+
+   `Shell.svelte` draws it and says what is open (`hidden`); a page without Svelte writes the same classes itself. The
+   form is also a value to read, `--shell-form` on the frame: the two limits stand here and nowhere else.
+
+   An app sets its height (`--shell-height`) and the widths the panels come with (`--shell-side`, `--shell-aside`). */
+.kit-shell {
+  container: kit-shell / inline-size;
+  block-size: var(--shell-height, 100dvh);
+}
+.kit-shell-frame {
+  --shell-form: wide;
+  position: relative;
+  display: grid;
+  block-size: 100%;
+  grid-template:
+    'bar bar bar bar' auto
+    'rail side tabs aside' auto
+    'rail side main aside' minmax(0, 1fr)
+    'status status status status' auto
+    / auto auto minmax(0, 1fr) auto;
+  background: var(--bg);
+  color: var(--text);
+}
+/* A surface that takes the focus itself (F6) shows it inside its own box: outside there is the next surface. */
+.kit-shell-frame > :focus-visible {
+  outline-offset: -2px;
+}
+.kit-shell-frame > [hidden] {
+  display: none;
+}
+
+.kit-shell-skip {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-start: 0.25rem;
+  z-index: 4;
+  padding: 0.4rem 0.8rem;
+  background: var(--surface);
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.kit-shell-skip:not(:focus) {
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.kit-shell-bar {
+  grid-area: bar;
+  min-inline-size: 0;
+  background: var(--surface);
+  border-block-end: 1px solid var(--line);
+}
+.kit-shell-tabs {
+  grid-area: tabs;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-inline-size: 0;
+  padding: 0.25rem 0.5rem;
+  border-block-end: 1px solid var(--line);
+}
+.kit-shell-tabs-in {
+  flex: 1;
+  min-inline-size: 0;
+}
+.kit-shell-main {
+  grid-area: main;
+  min-inline-size: 0;
+  overflow: auto;
+}
+.kit-shell-status {
+  grid-area: status;
+  min-inline-size: 0;
+  background: var(--surface);
+  border-block-start: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+
+/* The rail: an icon over its name; folded, the names go from the eye only. */
+.kit-shell-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.25rem;
+  min-block-size: 0;
+  overflow: auto;
+  padding: 0.35rem;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--line);
+}
+.kit-shell-rail ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kit-shell-rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  inline-size: 100%;
+  min-inline-size: 4rem;
+  min-block-size: 2.25rem;
+  padding: 0.35rem 0.25rem;
+  background: none;
+  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.kit-shell-rail-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+/* Not by the colour alone: the bar at its edge. */
+.kit-shell-rail-item[aria-current] {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.kit-shell-icon {
+  display: grid;
+  place-items: center;
+  min-block-size: 1.25rem;
+}
+/* The two panels. The widths a person chose are capped by the shell's own, so that the content keeps room. */
+.kit-shell-panel {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  background: var(--surface);
+}
+.kit-shell-side {
+  grid-area: side;
+  inline-size: min(var(--shell-side-size, var(--shell-side, 13rem)), 25cqi);
+  border-inline-end: 1px solid var(--line);
+}
+.kit-shell-aside {
+  grid-area: aside;
+  inline-size: min(var(--shell-aside-size, var(--shell-aside, 21.5rem)), 40cqi);
+  border-inline-start: 1px solid var(--line);
+}
+.kit-shell-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.75rem;
+}
+.kit-shell-panel-head h2 {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+.kit-shell-aside .kit-shell-panel-head {
+  border-block-end: 1px solid var(--line);
+}
+.kit-shell-panel-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+}
+.kit-shell-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-block-size: 24px;
+  padding: 0.25rem 0.75rem;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.kit-shell-section > summary::-webkit-details-marker {
+  display: none;
+}
+.kit-shell-section > summary::before {
+  content: '';
+  flex: none;
+  inline-size: 0.4rem;
+  block-size: 0.4rem;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.kit-shell-section[open] > summary::before {
+  transform: translateY(-0.1rem) rotate(45deg);
+}
+.kit-shell-section > summary:hover {
+  background: var(--surface-2);
+}
+.kit-shell-section > summary:focus-visible {
+  outline-offset: -2px;
+}
+.kit-shell-section-name {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.kit-shell-count {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.kit-shell-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.kit-shell-button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* What lies under an open drawer: seen, not used (`inert`), and a press on it closes the drawer. */
+.kit-shell-shade {
+  grid-row: tabs / main;
+  grid-column: tabs;
+  z-index: 1;
+  background: var(--backdrop);
+}
+
+@container kit-shell (inline-size >= 40rem) {
+  .kit-shell-rail.icons .kit-shell-rail-item {
+    min-inline-size: 2.25rem;
+  }
+  .kit-shell-rail.icons .kit-shell-rail-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container kit-shell (inline-size < 72rem) {
+  .kit-shell-frame {
+    --shell-form: medium;
+    grid-template:
+      'bar bar' auto
+      'rail tabs' auto
+      'rail main' minmax(0, 1fr)
+      'status status' auto
+      / auto minmax(0, 1fr);
+  }
+  .kit-shell-panel {
+    grid-row: tabs / main;
+    grid-column: tabs;
+    z-index: 2;
+    box-shadow: var(--shadow);
+  }
+  .kit-shell-side {
+    justify-self: start;
+    inline-size: min(var(--shell-side-size, var(--shell-side, 16rem)), 100cqi - 6rem);
+  }
+  .kit-shell-aside {
+    justify-self: end;
+    inline-size: min(var(--shell-aside-size, var(--shell-aside, 21.5rem)), 100cqi - 6rem);
+  }
+}
+
+@container kit-shell (inline-size < 40rem) {
+  .kit-shell-frame {
+    --shell-form: narrow;
+    grid-template:
+      'bar' auto
+      'tabs' auto
+      'main' minmax(0, 1fr)
+      'status' auto
+      'rail' auto
+      / minmax(0, 1fr);
+  }
+  .kit-shell-side {
+    inline-size: min(20rem, 100cqi - 3rem);
+  }
+  /* The next level, not a drawer beside the content: there is no room left for both. */
+  .kit-shell-aside {
+    inline-size: 100%;
+    border-inline-start: 0;
+  }
+  .kit-shell-rail {
+    flex-direction: row;
+    justify-content: flex-start;
+    overflow: auto hidden;
+    padding: 0.25rem max(0.25rem, env(safe-area-inset-right, 0px)) max(0.25rem, env(safe-area-inset-bottom, 0px))
+      max(0.25rem, env(safe-area-inset-left, 0px));
+    border-inline-end: 0;
+    border-block-start: 1px solid var(--line);
+  }
+  .kit-shell-rail ul {
+    flex: 1 0 auto;
+    flex-direction: row;
+  }
+  .kit-shell-rail ul + ul {
+    flex: none;
+  }
+  .kit-shell-rail li {
+    flex: 1 0 auto;
+  }
+  .kit-shell-rail-item {
+    min-inline-size: 3rem;
+    min-block-size: 44px;
+  }
+  .kit-shell-rail-item[aria-current] {
+    box-shadow: inset 0 3px 0 var(--accent);
+  }
+  /* The bar at the lower edge has one form, with the names. */
+  .kit-shell-rail-fold {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .kit-shell-button {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+  .kit-shell-rail-item,
+  .kit-shell-section > summary {
+    min-block-size: 44px;
+  }
+}
+
+/* A drawer slides in; the panels of the wide form are just there. */
+@media (prefers-reduced-motion: no-preference) {
+  @container kit-shell (inline-size < 72rem) {
+    .kit-shell-side {
+      animation: kit-shell-from-start 160ms ease-out;
+    }
+    .kit-shell-aside {
+      animation: kit-shell-from-end 160ms ease-out;
+    }
+  }
+}
+@keyframes kit-shell-from-start {
+  from {
+    transform: translateX(-1.5rem);
+    opacity: 0;
+  }
+}
+@keyframes kit-shell-from-end {
+  from {
+    transform: translateX(1.5rem);
+    opacity: 0;
+  }
+}

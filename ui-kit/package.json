@@ -65,6 +65,8 @@
     "./session": "./src/session.svelte.ts",
     "./unsaved": "./src/unsaved.ts",
     "./signout": "./src/signout.ts",
+    "./shell": "./src/shellState.svelte.ts",
+    "./shell.css": "./src/shell.css",
     "./shell-check": "./src/shell-check.js",
     "./shell.golden.json": "./src/shell.golden.json",
     "./sse": "./src/sse.ts",
