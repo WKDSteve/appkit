@@ -78,11 +78,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "appkit-embed"
+version = "0.0.0"
+dependencies = [
+ "appkit-scratch",
+ "flate2",
+]
+
+[[package]]
 name = "appkit-hub"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
  "appkit-core",
+ "appkit-embed",
  "appkit-scratch",
  "axum",
  "futures-core",
@@ -148,6 +157,7 @@ name = "appkit-testkit"
 version = "0.0.0"
 dependencies = [
  "appkit-core",
+ "appkit-embed",
  "appkit-hub",
  "appkit-scratch",
  "axum",

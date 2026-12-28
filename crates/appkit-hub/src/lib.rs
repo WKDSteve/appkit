@@ -78,6 +78,7 @@ pub use appkit_core::launch;
 pub mod limits;
 pub mod loginitems;
 pub mod loginstate;
+pub mod pages;
 pub mod pair_requests;
 mod pair_routes;
 pub mod phone;

@@ -1,0 +1,1 @@
+{ "name": "demo", "start_url": "/m/", "display": "standalone", "icons": [{ "src": "/m/icons/icon.svg", "sizes": "any" }] }

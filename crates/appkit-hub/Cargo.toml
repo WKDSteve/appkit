@@ -17,6 +17,8 @@ push-net = ["dep:reqwest"]
 
 [dependencies]
 appkit-core = { path = "../appkit-core" }
+# What may be a name and a type in the table of the page (src/pages.rs): one rule for the build and the hub.
+appkit-embed = { path = "../appkit-embed" }
 futures-core = { version = "0.3", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server"] }

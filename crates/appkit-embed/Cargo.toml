@@ -1,0 +1,21 @@
+[package]
+name = "appkit-embed"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The build script of an app with a page: puts the built page into the program as a table of names (read by appkit_hub::pages), and the icon"
+
+[lints]
+workspace = true
+
+[features]
+# Gzip versions of a page that crosses a network (`Folder::gzip`), made when the program is built.
+gzip = ["dep:flate2"]
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
+
+[dev-dependencies]
+appkit-scratch = { path = "../appkit-scratch" }

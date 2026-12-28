@@ -3,7 +3,8 @@
 mod demo;
 
 pub use self::demo::{
-    Demo, DemoCapturing, DemoDevices, DemoInstallable, DemoInstallableRecording, DemoLong,
-    DemoPlaying, DemoWide, SentPushes, CLASSIFIED, IDENTITY as DEMO_IDENTITY, INSTALLABLE_PREFIX,
-    INSTALLABLE_WORKER_POLICY, TAILNET_NAME, WIDE_ORIGIN,
+    example_page, Demo, DemoCapturing, DemoDevices, DemoEmbedded, DemoInstallable,
+    DemoInstallableRecording, DemoLong, DemoPlaying, DemoWide, SentPushes, CLASSIFIED,
+    IDENTITY as DEMO_IDENTITY, INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY, TAILNET_NAME,
+    WIDE_ORIGIN,
 };

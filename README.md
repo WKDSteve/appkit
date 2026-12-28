@@ -26,6 +26,7 @@ and the same tests. It knows no app: an app brings its names, its routes and its
 | `appkit-install` | `<app> install` (Windows for the shortcut and the entry, the file part is portable): the counterpart of `appkit-uninstall`. It checks a release folder before anything is written, swaps the files in all-or-nothing (`.new` then `.old`), makes the Start menu and optional desktop shortcut through the shell and writes the Settings > Apps entry (the values of `uninstall-entry.ps1`, running `<program> --uninstall`); a step that fails takes back the steps before it. An app gives a `Product` and calls `install` with a `System` (`Native`, or a stand-in in a test). Rust 1.90 like `appkit-uninstall`. The three tests that touch HKCU and the shell are `#[ignore]`d: run them by hand with `cargo test -p appkit-install -- --ignored`. |
 | `appkit-cli-entry` | The command of an app in the terminal: `cli_entry` writes a small starter (`<app>.cmd` and a shell script) into the `bin` of the family folder and puts that folder on the `PATH` of the user once; `uninstall` takes the starter back, and the folder and its `PATH` entry with the last one. With it the pieces it stands on: `env`, `fs` (a file replaced in one step), `winreg` and `family_dir`. A test gives an `Env` and a `UserPath` of its own and never writes the registry. Rust 1.90 like `appkit-uninstall`, so takt takes it too; an app on `appkit-core` takes the modules as `appkit_core::cli_entry`, `env`, `fs`, `winreg` and `family`. |
 | `appkit-check-start` | `<app> --check-start`: would the app start, without a window and without the work of its engine (its configuration reads, its embedded assets are there, its engine and the WebView2 runtime are found); one line `appkit-check-start/1` (`schemas/appkit-check-start/1`), exit 0, 1 or 2. Rust 1.90 like `appkit-uninstall`, so takt takes it too; an app on `appkit-core` takes it as `appkit_core::check_start`. |
+| `appkit-embed` | For the build script of an app with a page: `Pages::new("../../ui").folder(Folder::new("dist")).write()` puts the built page into the program as a table of names (`Folder::phone` the installable page under `/m/`, `gzip` versions made at the build, `required_by` for releases) and tells cargo what to watch; `program_icon` the icon. The hub reads the table with `appkit_hub::embedded_pages!()` |
 | `ui-kit` (`appkit-ui`) | The browser side, Svelte 5 and TypeScript source: the design tokens and base rules, the menu bar, the multi-select, the info button, the markdown reader, the hint popup, the event-stream reader, the pairing code, the hidden-character guard, and for a phone app the bridge to its shell (`ipcFetch`) and the queue of its writes. See [ui-kit/README.md](ui-kit/README.md). |
 | `web-kit` (`appkit-web`) | The parts of an app's web variant (one HTML file opened from disk, no server) that know no app: packing the page into one file with the parts and the policy the app names, and the check that its shell loads nothing; the folder the page works in (picker, folder input, the folders used before in an IndexedDB of the app's own name), the look at the folder, the cache kept per folder, the engine of a plugin in a Lua VM in the page (the bundle of its sources, the vim shim, the VM), and the browser-test watch on requests and policy violations. Plain JavaScript with types. See [web-kit/README.md](web-kit/README.md). |
 | `release-kit` | How an app is published: GitHub Actions for the rolling build `latest` and the release drafts, and the install scripts (`install.ps1`, `install.sh`) every release carries, stamped with its channel. Any native app can use it, also one without the crates. See [release-kit/README.md](release-kit/README.md). |
@@ -171,6 +172,29 @@ is installed (`has_viewer`); the answer says which viewer it was and whether it 
 in `%LOCALAPPDATA%\takt\bin` (Windows only; elsewhere the answer is no). `takt::open(file, roots, at_ms, env)` opens a
 video below one of the folders the app gives (`..` and links resolved, on this machine only) in takt at `at_ms` whole
 milliseconds, in the takt window that is open or in a new one; the contract is `docs/AUFRUF.md` of takt.
+
+## The page in the program
+
+The built page of an app is part of its program, and **a request never opens a path on the disk**: it is answered from a table
+of names or not at all. The build script writes the table (`appkit-embed`), the hub reads it:
+
+```toml
+[build-dependencies]
+appkit-embed = { git = "https://github.com/WKDSteve/appkit", tag = "vX.Y.Z" }   # features = ["gzip"] for a phone page
+```
+
+```rust
+// build.rs
+appkit_embed::Pages::new("../../ui").folder(appkit_embed::Folder::new("dist")).write();
+appkit_embed::program_icon("../../assets/tasks-desktop.res");
+
+// the hub: `ui` of `ServeParts`
+let ui = appkit_hub::embedded_pages!();                 // a program built without the page: the placeholder of the kit
+let ui = appkit_hub::pages::UiFiles::load(&folder)?;    // for development: a folder, read once at the start
+```
+
+In the table are `index.html` and the files directly in `assets/` (for a phone page also its manifest, its worker and `icons/`),
+with a plain name (letters, digits, `.`, `_`, `-`, not hidden), a type a page has a use for, and at most 4 MiB each.
 
 ## The pool of machines
 

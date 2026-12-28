@@ -37,6 +37,9 @@ path = "src/bin/hub-probe.rs"
 name = "window-probe"
 path = "src/bin/window-probe.rs"
 
+[build-dependencies]
+appkit-embed = { path = "../appkit-embed", features = ["gzip"] }
+
 [dependencies]
 appkit-core = { path = "../appkit-core" }
 appkit-hub = { path = "../appkit-hub" }

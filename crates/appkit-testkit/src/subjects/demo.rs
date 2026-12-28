@@ -424,6 +424,33 @@ impl Subject for DemoDevices {
     }
 }
 
+/// The page of `DemoEmbedded`: `page/` of this crate, embedded by its build script as an app embeds its built page.
+#[must_use]
+pub fn example_page() -> appkit_hub::pages::UiFiles {
+    appkit_hub::embedded_pages!()
+}
+
+/// `Demo` with a page that is part of the program, for the desktop and for a phone.
+pub struct DemoEmbedded;
+
+impl Subject for DemoEmbedded {
+    fn identity(&self) -> &'static AppIdentity {
+        &IDENTITY
+    }
+
+    fn start(&self, cfg: StartConfig) -> BoxFuture<'_, std::io::Result<RunningServer>> {
+        start_with_pages(
+            cfg,
+            rules().with_installable_page(INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY),
+            Arc::new(example_page()),
+        )
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        vec!["items", "item", "ops"]
+    }
+}
+
 impl Subject for DemoInstallable {
     fn identity(&self) -> &'static AppIdentity {
         &IDENTITY
