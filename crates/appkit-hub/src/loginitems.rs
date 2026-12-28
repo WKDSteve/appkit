@@ -75,7 +75,8 @@ pub fn desktop_entry(app: &LoginApp<'_>, exe: &Path, args: &str, autostart: bool
     let mut text = format!(
         "[Desktop Entry]\nType=Application\nName={}\nComment={}: {}\n\
          Exec={} {}\nTerminal=false\nCategories=Office;\n",
-        app.identity.title,
+        // the name of the app, as its command and its links on Windows
+        app.identity.app,
         app.identity.app,
         app.summary,
         exec_quote(&exe.to_string_lossy()),
@@ -207,7 +208,7 @@ pub fn login_entry(
     }
 }
 
-/// A launcher entry (named by the title of the app) that starts the hub and opens the page.
+/// A launcher entry (named after the app) that starts the hub and opens the page.
 ///
 /// # Errors
 ///
@@ -225,7 +226,7 @@ pub fn launcher(
             write(&file, &desktop_entry(app, exe, "start --open", false))?;
             Ok(format!(
                 "a launcher \"{}\" is in {}\n",
-                app.identity.title,
+                app.identity.app,
                 file.display()
             ))
         }
@@ -309,7 +310,7 @@ mod tests {
         let exe = Path::new("/x/rules-hub");
         login_entry(Platform::Linux, Action::On, exe, &env).unwrap();
         let said = launcher(Platform::Linux, exe, &env).unwrap();
-        assert!(said.contains("\"Rules\""), "{said}");
+        assert!(said.contains("\"rules-desktop\""), "{said}");
         let entry = std::fs::read_to_string(
             home.join(".config")
                 .join("autostart")
@@ -317,7 +318,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            entry.contains("Name=Rules\nComment=rules-desktop: the rule overview\n"),
+            entry.contains("Name=rules-desktop\nComment=rules-desktop: the rule overview\n"),
             "{entry}"
         );
         let plist = launch_agent(&APP, exe);
