@@ -1,5 +1,6 @@
 {
   "palette": "Mod+K",
+  "integration": "Mod+I",
   "chord": { "prefix": "g", "timeoutMs": 1500, "targets": {} },
   "keys": {
     "Enter": "open",

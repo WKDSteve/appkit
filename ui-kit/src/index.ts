@@ -257,6 +257,17 @@ export {
   type ContextProvider,
   type ContextTarget,
 } from './contextmenu';
+export {
+  Integration,
+  INTEGRATION_MODES,
+  type IntegrationAction,
+  type IntegrationChoice,
+  type IntegrationMenuOptions,
+  type IntegrationMode,
+  type IntegrationOffer,
+  type IntegrationOptions,
+  type IntegrationProvider,
+} from './integration.svelte';
 export { closeOnBackdrop, isOutside, type BackdropOptions, type Rect } from './backdrop';
 export { hasHidden, markHidden } from './text';
 export { folderLabel, pageTitle } from './title';

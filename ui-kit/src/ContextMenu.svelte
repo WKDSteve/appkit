@@ -28,7 +28,27 @@
     selection?: () => readonly ContextTarget[];
   } = $props();
 
-  let shown = $state<{ x: number; y: number; items: PlainItem[]; back: HTMLElement | null; placed: boolean } | null>(null);
+  /** How the page opens the menu itself, without a pointer (`open`). */
+  interface OpenOptions {
+    /** The name of the menu for a screen reader; by default that of the context menu. */
+    label?: string;
+    /** Where the menu opens (below it) and where the focus goes back to; by default the element with the focus. */
+    back?: HTMLElement | null;
+    /** The menu is closed, by a choice or without one. */
+    onclose?: () => void;
+  }
+
+  let shown = $state<{
+    x: number;
+    y: number;
+    items: PlainItem[];
+    back: HTMLElement | null;
+    placed: boolean;
+    label: string;
+    onclose?: () => void;
+  } | null>(null);
+  // The point of the menu an entry was just chosen in: a second step that entry opens goes to the same place.
+  let chosenAt: { x: number; y: number } | null = null;
   let menu: HTMLElement | undefined = $state();
   // A list longer than the window scrolls inside itself; a scroll box needs a way in for the keyboard (WCAG 2.1.1).
   let scrolls = $state(false);
@@ -49,9 +69,15 @@
    * Show `items` at a point. The menu is drawn once out of sight at the corner of the window, where it has its natural
    * width (a box at the right edge would be squeezed), measured, and then put where it fits.
    */
-  async function show(items: MenuItem[], at: { x: number; y: number }, back: HTMLElement | null): Promise<void> {
+  async function show(
+    items: MenuItem[],
+    at: { x: number; y: number },
+    back: HTMLElement | null,
+    options: OpenOptions = {},
+  ): Promise<void> {
+    shown?.onclose?.();
     // A submenu does not open here: its items stand in the list under its label.
-    shown = { x: 0, y: 0, items: flatItems(items), back, placed: false };
+    shown = { x: 0, y: 0, items: flatItems(items), back, placed: false, label: options.label ?? label, onclose: options.onclose };
     anchor = back && { el: back, box: back.getBoundingClientRect() };
     await tick();
     if (menu) {
@@ -91,9 +117,23 @@
   }
 
   function close(restore: boolean): void {
-    const back = shown?.back ?? null;
+    const was = shown;
     shown = null;
-    if (restore && back && back.isConnected) back.focus();
+    if (restore && was?.back?.isConnected) was.back.focus();
+    was?.onclose?.();
+  }
+
+  /**
+   * Open the menu with these items from the page: a button that shows a menu, or the second step of an entry that was
+   * just chosen (it opens where the first one stood). Nothing to choose opens nothing; says whether it opened.
+   */
+  export function open(items: MenuItem[], options: OpenOptions = {}): boolean {
+    if (toBlocks(items).length === 0) return false;
+    const active = document.activeElement;
+    const back = options.back ?? (active instanceof HTMLElement ? active : null);
+    const box = back?.getBoundingClientRect();
+    void show(items, chosenAt ?? { x: box?.left ?? 0, y: box?.bottom ?? 0 }, back, options);
+    return true;
   }
 
   function onContextMenu(event: MouseEvent): void {
@@ -173,8 +213,14 @@
   function pick(item: PlainItem): void {
     if (item.kind === 'info' || item.kind === 'section' || item.kind === 'separator') return;
     if ((item.kind === 'action' || item.kind === 'radio') && item.disabled) return;
+    const at = shown && { x: shown.x, y: shown.y };
     close(true);
-    item.onselect();
+    chosenAt = at;
+    try {
+      item.onselect();
+    } finally {
+      chosenAt = null;
+    }
   }
 </script>
 
@@ -223,7 +269,7 @@
   <div
     class="cm-popup"
     role="menu"
-    aria-label={label}
+    aria-label={shown.label}
     bind:this={menu}
     use:inDialogOf={shown.back}
     tabindex={scrolls ? 0 : undefined}

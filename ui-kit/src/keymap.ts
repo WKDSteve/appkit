@@ -8,6 +8,11 @@ import base from './keymap.json';
 export interface Keymap {
   /** The binding that opens the palette, `Mod+K` (`Mod` is Ctrl, or Cmd on a Mac). It works in a field too. */
   palette: string;
+  /**
+   * The binding that opens the integration menu on the target with the focus (`Integration.openMenu`), `Mod+I`. Not in a
+   * field, where a Markdown text takes it for italics, and not with Shift (Ctrl+Shift+I is the browser's).
+   */
+  integration?: string;
   chord: {
     /** The key that starts a chord. */
     prefix: string;
@@ -82,6 +87,9 @@ export function resolveKey(map: Keymap, press: KeyPress, chord: ChordState, now:
   // The palette opens in a field too, and with the single keys off.
   if (matches(map.palette, press)) {
     return { command: { name: 'palette' }, chord: null };
+  }
+  if (map.integration !== undefined && !press.typing && !press.shiftKey && matches(map.integration, press)) {
+    return { command: { name: 'integration' }, chord: null };
   }
   // A modifier on its own is no key yet: a chord waits through it.
   if (MODIFIERS.has(press.key)) return { command: null, chord };

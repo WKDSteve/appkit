@@ -9,6 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ChoiceMenu from './ChoiceMenu.svelte';
 import CodePlaces from './CodePlaces.svelte';
 import ContextMenu from './ContextMenu.svelte';
+import IntegrationButton from './IntegrationButton.svelte';
+import { Integration } from './integration.svelte';
+import type { MenuItem } from './menu';
 import EmojiPicker from './EmojiPicker.svelte';
 import MenuBar from './MenuBar.svelte';
 import MultiSelect from './MultiSelect.svelte';
@@ -17,7 +20,7 @@ import VideoFloat from './VideoFloat.svelte';
 import { videoFloatLabels } from './video-time';
 import { contextTarget, ContextRegistry } from './contextmenu';
 import { emojiPickerLabels, loadEmojis } from './emoji';
-import { kitTexts, lookup } from './i18n';
+import { coreTexts, kitTexts, lookup } from './i18n';
 import type { Menu } from './menu';
 import { installTooltips, TIP_ID } from './tooltip';
 
@@ -108,6 +111,28 @@ describe('axe on the widgets', () => {
     await settle();
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+  });
+
+  it('IntegrationButton, off and with its menu open', async () => {
+    document.body.innerHTML = '<button id="card">Card</button>';
+    const registry = new ContextRegistry();
+    contextTarget(document.getElementById('card')!, { kind: 'tile', id: 't1' });
+    const t = (key: string) => lookup(coreTexts.en, key);
+    let menu: { open: (items: MenuItem[], options: object) => boolean } | undefined;
+    const integration = new Integration({ registry, t, name: () => 'Tile t1', send: noop, open: (items, o) => menu?.open(items, o) });
+    integration.provide('tile', () => [{ id: 'tasks.new', label: 'Create a task', modes: ['form', 'agent'] }]);
+    const button = mount(IntegrationButton, { target: document.body, props: { integration, t } });
+    app = mount(ContextMenu, { target: document.body, props: { registry, label: 'Context menu' } });
+    menu = app as unknown as typeof menu;
+    flushSync();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+    document.getElementById('card')?.focus();
+    flushSync();
+    document.querySelector<HTMLButtonElement>('[data-integration-button]')?.click();
+    await settle();
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    for (const theme of themes) expect(await violations(theme), theme).toEqual([]);
+    await unmount(button);
   });
 
   it('Tooltip, shown on a button', async () => {

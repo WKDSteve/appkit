@@ -56,6 +56,13 @@ describe('the keys of the page', () => {
     expect(run([['K', 0, { ctrlKey: true, shiftKey: true }]])).toEqual(['palette']);
   });
 
+  it('opens the integration menu with Ctrl or Cmd and I, but not in a field (italics) and not with Shift (the browser)', () => {
+    expect(run([['i', 0, { ctrlKey: true }], ['I', 1, { metaKey: true }]], false)).toEqual(['integration', 'integration']);
+    expect(run([['i', 0, { ctrlKey: true, typing: true }], ['I', 1, { ctrlKey: true, shiftKey: true }], ['i', 2]])).toEqual([null, null, null]);
+    // A map of an app that names no binding has none.
+    expect(run([['i', 0, { ctrlKey: true }]], true, { ...map, integration: undefined })).toEqual([null]);
+  });
+
   it('leaves a field and a modified key alone', () => {
     expect(run([['j', 0, { typing: true }], ['Enter', 1, { typing: true }], ['Escape', 2, { typing: true }]])).toEqual([null, null, null]);
     expect(run([['j', 0, { ctrlKey: true }], ['g', 1, { altKey: true }], ['h', 2]])).toEqual([null, null, null]);

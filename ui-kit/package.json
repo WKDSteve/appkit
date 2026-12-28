@@ -34,6 +34,7 @@
     "./handoff": "./src/handoff.ts",
     "./highlight": "./src/highlight.ts",
     "./i18n": "./src/i18n.ts",
+    "./integration": "./src/integration.svelte.ts",
     "./kit-words-de": "./src/kit-words-de.ts",
     "./kit-words-en": "./src/kit-words-en.ts",
     "./formErrors": "./src/formErrors.ts",
