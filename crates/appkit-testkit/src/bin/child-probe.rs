@@ -154,7 +154,18 @@ fn machines_engine(dir: &std::path::Path, words: &[String]) {
         .append(true)
         .open(dir.join("asked.txt"))
         .expect("open asked.txt");
-    writeln!(asked, "{} priority={priority}", words.join(" ")).expect("write asked.txt");
+    // In one write: the engine is started twice at a time.
+    let line = format!("{} priority={priority}\n", words.join(" "));
+    asked.write_all(line.as_bytes()).expect("write asked.txt");
+    if words.first().is_some_and(|w| w == "ci") {
+        // The list of commits that wait to land; an engine without `train.json` does not know the command.
+        let Ok(train) = std::fs::read_to_string(dir.join("train.json")) else {
+            eprintln!("testing ci: unknown argument train");
+            std::process::exit(2);
+        };
+        println!("{train}");
+        return;
+    }
     let cwd = std::env::current_dir().expect("a working folder");
     std::fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
     match std::fs::read_to_string(dir.join("mode.txt"))

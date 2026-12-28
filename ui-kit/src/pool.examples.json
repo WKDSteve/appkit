@@ -197,5 +197,15 @@
     {"name": "entries of the list could not be read", "status": "ok", "stale": false, "unread": {"list": false, "entries": 2}, "note": {"en": "Entries of your list of machines that could not be read: 2.", "de": "Nicht lesbare Einträge deiner Rechnerliste: 2."}},
     {"name": "the list as a whole could not be read and no machine is left", "status": "failed", "stale": false, "unread": {"list": true, "entries": 0}, "note": {"en": "Your list of machines could not be read.", "de": "Deine Rechnerliste ließ sich nicht lesen."}},
     {"name": "a status this version does not know", "status": "daydream", "stale": false, "note": {"en": "testing.nvim gave no list of machines.", "de": "testing.nvim gab keine Liste der Rechner."}}
+  ],
+  "landings": [
+    {"name": "waits, with a reason", "landing": {"state": "waiting", "risk": "high", "repo": "example.nvim", "sha": "89ab0123cd", "since": "2026-12-25T14:00:00Z", "reason": "one more approval"}, "mark": "◐", "color": "muted", "en": "waiting, example.nvim, 89ab012, high risk, for 2 h, one more approval", "de": "wartet, example.nvim, 89ab012, hohes Risiko, seit 2 Std, one more approval"},
+    {"name": "as a phone gets it", "landing": {"state": "approved", "risk": "low", "since": "2026-12-25T15:59:00Z"}, "mark": "●", "color": "ok", "en": "approved, for 60 s", "de": "freigegeben, seit 60 s"},
+    {"name": "lands", "landing": {"state": "running"}, "mark": "◼", "color": "warn", "en": "landing", "de": "landet gerade"},
+    {"name": "checks failed", "landing": {"state": "red", "reason": "ci: rust"}, "mark": "✕", "color": "bad", "en": "checks failed, ci: rust", "de": "Prüfung rot, ci: rust"},
+    {"name": "conflict", "landing": {"state": "conflict"}, "mark": "✕", "color": "bad", "en": "conflict", "de": "Konflikt"},
+    {"name": "withdrawn", "landing": {"state": "revoked"}, "mark": "✕", "color": "muted", "en": "approval withdrawn", "de": "Freigabe zurückgenommen"},
+    {"name": "not known to the app on the computer", "landing": {"state": "unknown"}, "mark": "?", "color": "muted", "en": "state not known", "de": "Zustand unbekannt"},
+    {"name": "a state this version does not know", "landing": {"state": "parked"}, "mark": "?", "color": "muted", "en": "parked", "de": "parked"}
   ]
 }

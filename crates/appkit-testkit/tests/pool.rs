@@ -55,13 +55,23 @@ impl Engine {
         std::fs::write(self.dir.join("mode.txt"), mode).unwrap();
     }
 
-    /// The words of each start, and the priority the child was told to keep.
+    /// The words of each start for the machines, and the priority the child was told to keep.
     fn asked(&self) -> Vec<String> {
+        self.starts("machines")
+    }
+
+    /// The starts whose first word is `word`.
+    fn starts(&self, word: &str) -> Vec<String> {
         std::fs::read_to_string(self.dir.join("asked.txt"))
             .unwrap_or_default()
             .lines()
+            .filter(|line| line.split(' ').next() == Some(word))
             .map(str::to_owned)
             .collect()
+    }
+
+    fn train(&self, doc: &str) {
+        std::fs::write(self.dir.join("train.json"), doc).unwrap();
     }
 
     fn looked(&self) -> usize {
@@ -95,6 +105,45 @@ async fn pages_that_come_together_or_soon_share_one_start_with_fixed_words() {
     assert!(!one.to_string().contains("192.0.2.10"), "{one}");
     assert_eq!(pool.answer(false).await["fetched"], one["fetched"]);
     assert_eq!(engine.asked(), ["machines --json priority=normal"]);
+    assert_eq!(
+        engine.starts("ci"),
+        ["ci train status --json priority=normal"]
+    );
+    assert!(
+        one.get("landings").is_none(),
+        "an engine without the command: {one}"
+    );
+}
+
+/// The commits that wait to land come with the machines; that they cannot be read takes no machine away.
+#[tokio::test]
+async fn what_waits_to_land_comes_with_the_machines_and_never_instead_of_them() {
+    let engine = Engine::new(DOC);
+    let pool = engine.pool(times(Duration::ZERO, LONG));
+    engine.train(
+        r#"{"schema":"testing-land-train/1","problems":[],"entries":[
+        {"repo":"x.nvim","commit":"0123abcd","state":"waiting","reason":"one approval"},{"state":"landed"}]}"#,
+    );
+    let some = pool.answer(false).await;
+    assert_eq!(
+        some["landings"],
+        json!({ "more": 0, "unread": false, "entries": [
+            { "state": "waiting", "repo": "x.nvim", "sha": "0123abcd", "reason": "one approval" }] }),
+        "{some}"
+    );
+    let phone = body(pool.respond(None, None).await).await;
+    assert_eq!(
+        phone["landings"]["entries"],
+        json!([{ "state": "waiting" }])
+    );
+    engine.train("E5113: Lua chunk: boom");
+    let broken = pool.answer(false).await;
+    assert_eq!(broken["status"], "ok", "{broken}");
+    assert_eq!(broken["machines"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        broken["landings"],
+        json!({ "more": 0, "unread": true, "entries": [] })
+    );
 }
 
 /// The engine starts git, wsl and ssh: it must not stand where others put files.

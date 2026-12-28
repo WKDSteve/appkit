@@ -36,5 +36,13 @@
     { "id": "linux", "label": "Linux here", "kind": "wsl", "state": "online", "capabilities": ["linux"] },
     { "id": "shelf", "label": "Shelf", "kind": "ssh", "state": "asleep", "wake": true, "slots": 1, "capabilities": [] },
     { "id": "cellar", "label": "Cellar", "kind": "ssh", "state": "offline", "slots": 1, "capabilities": [] }
-  ]
+  ],
+  "landings": {
+    "entries": [
+      { "state": "waiting", "risk": "high", "repo": "example.nvim", "sha": "89ab0123", "since": "2026-12-25T14:00:00Z", "reason": "one more approval" },
+      { "state": "running", "risk": "normal", "repo": "other.nvim", "sha": "cdef4567", "since": "2026-12-25T15:40:00Z" }
+    ],
+    "more": 0,
+    "unread": false
+  }
 }

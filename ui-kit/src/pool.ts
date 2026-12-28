@@ -48,6 +48,26 @@ export interface PoolMachine {
   green7d?: number;
 }
 
+/** A commit that waits to land. A phone is not told `repo`, `sha` and `reason`. */
+export interface PoolLanding {
+  /** A state of `pool.words.json` (`landings`), `unknown`, or a word a newer engine says. */
+  state: string;
+  risk?: 'low' | 'normal' | 'high';
+  repo?: string;
+  sha?: string;
+  since?: string;
+  /** What it waits for, or why it did not land: a sentence of the engine, in English. */
+  reason?: string;
+}
+
+export interface PoolLandings {
+  entries: readonly PoolLanding[];
+  /** How many more wait than `entries` has. */
+  more: number;
+  /** The list, or a part of it, could not be read. */
+  unread: boolean;
+}
+
 export interface PoolUnread {
   /** The list as a whole. */
   list: boolean;
@@ -66,6 +86,8 @@ export interface PoolAnswer {
   machines: readonly PoolMachine[];
   /** What the engine could not read of the list of machines; missing: nothing, or an engine that does not say it. */
   unread?: PoolUnread;
+  /** What waits to land; missing: an engine without that list. */
+  landings?: PoolLandings;
 }
 
 const STATES: readonly PoolState[] = ['online', 'asleep', 'offline', 'unknown'];
@@ -127,6 +149,32 @@ function machineOf(value: unknown): PoolMachine | null {
   });
 }
 
+function landingsOf(value: unknown): PoolLandings | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const l = raw(value);
+  return {
+    entries: list(l['entries']).flatMap((entry) => {
+      const e = raw(entry);
+      const state = word(e['state']);
+      const risk = e['risk'];
+      return state === undefined
+        ? []
+        : [
+            present<PoolLanding>({
+              state,
+              risk: risk === 'low' || risk === 'normal' || risk === 'high' ? risk : undefined,
+              repo: word(e['repo']),
+              sha: word(e['sha']),
+              since: word(e['since']),
+              reason: word(e['reason']),
+            }),
+          ];
+    }),
+    more: count(l['more']) ?? 0,
+    unread: l['unread'] === true,
+  };
+}
+
 /** The answer of the route, or `null` when it is none (another program answered, a newer schema). */
 export function poolFrom(value: unknown): PoolAnswer | null {
   const doc = raw(value);
@@ -134,9 +182,11 @@ export function poolFrom(value: unknown): PoolAnswer | null {
   const seen = new Set<string>();
   const fetched = count(doc['fetched']);
   const unreadRaw = raw(doc['unread']);
+  const landings = landingsOf(doc['landings']);
   const unread: PoolUnread = { list: unreadRaw['list'] === true, entries: count(unreadRaw['entries']) ?? 0 };
   return {
     ...(unread.list || unread.entries > 0 ? { unread } : {}),
+    ...(landings === undefined ? {} : { landings }),
     status: STATUSES.find((s) => s === doc['status']) ?? 'failed',
     stale: doc['stale'] === true,
     fetched: fetched === undefined ? null : fetched * 1000,
@@ -158,6 +208,7 @@ export function poolUnreachable(before: PoolAnswer | null): PoolAnswer {
     stale: machines.length > 0,
     fetched: before?.fetched ?? null,
     ...(before?.unread === undefined ? {} : { unread: before.unread }),
+    ...(before?.landings === undefined ? {} : { landings: before.landings }),
     again: AGAIN.unreachable,
     machines,
   };
@@ -209,16 +260,51 @@ export function poolStateWord(machine: PoolMachine, t: PoolText): string {
 
 const joined = (parts: readonly (string | undefined)[]): string => parts.filter((p) => p !== undefined).join(', ');
 
+/** The time since `at`, in a sentence; nothing for a time that is none. */
+function past(
+  key: 'kit.pool.since' | 'kit.pool.ago',
+  at: string | undefined,
+  t: PoolText,
+  now: number,
+): string | undefined {
+  const then = at === undefined ? Number.NaN : Date.parse(at);
+  return Number.isNaN(then) ? undefined : t(key, { ago: ago(t, now - then) });
+}
+
+type LandingState = keyof typeof WORDS.landings;
+const isLandingState = (state: string): state is LandingState => Object.hasOwn(WORDS.landings, state);
+
+/** Whether there is something to show of what waits to land. */
+export function poolLands(answer: PoolAnswer): boolean {
+  const l = answer.landings;
+  return l !== undefined && (l.entries.length > 0 || l.more > 0 || l.unread);
+}
+
+/** Mark, colour (a token, as of a machine) and line of a commit that waits to land. */
+export function poolLandingLine(
+  landing: PoolLanding,
+  t: PoolText,
+  now: number,
+): { mark: string; color: string; text: string } {
+  const { state, repo, sha, risk, since, reason } = landing;
+  const look = isLandingState(state) ? WORDS.landings[state] : WORDS.states.unknown;
+  const said = isLandingState(state) || state === 'unknown' ? t(`kit.pool.landing.${state}`) : state;
+  const text = joined([
+    said,
+    repo,
+    sha?.slice(0, 7),
+    risk === 'high' ? t('kit.pool.landing.high') : undefined,
+    past('kit.pool.since', since, t, now),
+    reason,
+  ]);
+  return { mark: look.mark, color: look.color, text };
+}
+
 /** The lines of a machine, only those there is something to say in, in the order of `rows`; `now` in ms since 1970. */
 export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: number): PoolRow[] {
   const said = new Map<string, PoolRow>();
   const add = (key: PoolRow['key'], value: string): void => {
     if (value !== '') said.set(key, { key, label: t(`kit.pool.${key}`), value });
-  };
-  /** The time since `at`, in a sentence; nothing for a time that is none. */
-  const past = (key: 'kit.pool.since' | 'kit.pool.ago', at: string | undefined): string | undefined => {
-    const then = at === undefined ? Number.NaN : Date.parse(at);
-    return Number.isNaN(then) ? undefined : t(key, { ago: ago(t, now - then) });
   };
   const { free, slots, current, last } = machine;
   if (free !== undefined) {
@@ -230,7 +316,7 @@ export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: n
   if (current !== undefined) {
     const what =
       current.what === 'busy' ? t('kit.pool.running_busy') : current.what === 'chat' ? t('kit.pool.running_chat') : current.what;
-    add('running', joined([what, current.repo, current.sha?.slice(0, 7), past('kit.pool.since', current.since)]));
+    add('running', joined([what, current.repo, current.sha?.slice(0, 7), past('kit.pool.since', current.since, t, now)]));
   }
   add(
     'load',
@@ -243,7 +329,7 @@ export function poolRows(machine: PoolMachine, t: PoolText, lang: string, now: n
   );
   const newest = last[0];
   if (newest !== undefined) {
-    add('last', joined([newest.verdict, newest.repo, newest.sha?.slice(0, 7), past('kit.pool.ago', newest.at)]));
+    add('last', joined([newest.verdict, newest.repo, newest.sha?.slice(0, 7), past('kit.pool.ago', newest.at, t, now)]));
   }
   if (machine.runs7d !== undefined) {
     const runs = machine.runs7d;

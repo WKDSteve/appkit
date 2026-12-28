@@ -21,7 +21,7 @@ const asked: boolean[] = [];
 const say = params.get('say');
 const load = async (refresh: boolean): Promise<unknown> => {
   asked.push(refresh);
-  if (say === 'empty') return { ...golden, status: 'empty', machines: [] };
+  if (say === 'empty') return { ...golden, status: 'empty', machines: [], landings: undefined };
   if (say === 'strange') {
     const [one, ...others] = golden.machines;
     return { ...golden, status: 'daydream', machines: [{ ...one, state: 'dreaming' }, ...others] };

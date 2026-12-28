@@ -6,7 +6,9 @@
     "the parts of a line are joined with a comma and a space; a part that is missing is left out",
     "a sha is cut to 7 characters; of last only the first entry is shown",
     "memory: mem_free_mb / 1024, rounded to one decimal, without a decimal that is 0, in the way of the language",
-    "a time: below 90 s in seconds, below 90 min in minutes, below 48 h in hours, else in days, each rounded; ahead of the clock is 0 s; one that cannot be read is left out"
+    "a time: below 90 s in seconds, below 90 min in minutes, below 48 h in hours, else in days, each rounded; ahead of the clock is 0 s; one that cannot be read is left out",
+    "a commit that waits to land is one line: state, repo, sha, high risk, since when, reason; a state without a word here is shown as it is, with the mark of unknown",
+    "nothing is shown of the landings when there is no entry, no more and nothing unread"
   ],
   "states": {
     "online": {
@@ -27,6 +29,32 @@
     },
     "unknown": {
       "mark": "?",
+      "color": "muted"
+    }
+  },
+  "landings": {
+    "waiting": {
+      "mark": "◐",
+      "color": "muted"
+    },
+    "approved": {
+      "mark": "●",
+      "color": "ok"
+    },
+    "running": {
+      "mark": "◼",
+      "color": "warn"
+    },
+    "red": {
+      "mark": "✕",
+      "color": "bad"
+    },
+    "conflict": {
+      "mark": "✕",
+      "color": "bad"
+    },
+    "revoked": {
+      "mark": "✕",
       "color": "muted"
     }
   },
@@ -81,7 +109,18 @@
       "kit.pool.status.failed": "testing.nvim gave no list of machines.",
       "kit.pool.status.unreachable": "The app does not answer.",
       "kit.pool.unread.list": "Your list of machines could not be read.",
-      "kit.pool.unread.entries": "Entries of your list of machines that could not be read: {n}."
+      "kit.pool.unread.entries": "Entries of your list of machines that could not be read: {n}.",
+      "kit.pool.landings": "Waiting to land",
+      "kit.pool.landings.more": "{n} more",
+      "kit.pool.landings.unread": "The list of what waits to land could not be read, or not all of it.",
+      "kit.pool.landing.waiting": "waiting",
+      "kit.pool.landing.approved": "approved",
+      "kit.pool.landing.running": "landing",
+      "kit.pool.landing.red": "checks failed",
+      "kit.pool.landing.conflict": "conflict",
+      "kit.pool.landing.revoked": "approval withdrawn",
+      "kit.pool.landing.unknown": "state not known",
+      "kit.pool.landing.high": "high risk"
     },
     "de": {
       "kit.pool.title": "Rechner",
@@ -124,7 +163,18 @@
       "kit.pool.status.failed": "testing.nvim gab keine Liste der Rechner.",
       "kit.pool.status.unreachable": "Die App antwortet nicht.",
       "kit.pool.unread.list": "Deine Rechnerliste ließ sich nicht lesen.",
-      "kit.pool.unread.entries": "Nicht lesbare Einträge deiner Rechnerliste: {n}."
+      "kit.pool.unread.entries": "Nicht lesbare Einträge deiner Rechnerliste: {n}.",
+      "kit.pool.landings": "Wartet auf das Landen",
+      "kit.pool.landings.more": "{n} weitere",
+      "kit.pool.landings.unread": "Die Liste der wartenden Landungen ließ sich nicht oder nicht ganz lesen.",
+      "kit.pool.landing.waiting": "wartet",
+      "kit.pool.landing.approved": "freigegeben",
+      "kit.pool.landing.running": "landet gerade",
+      "kit.pool.landing.red": "Prüfung rot",
+      "kit.pool.landing.conflict": "Konflikt",
+      "kit.pool.landing.revoked": "Freigabe zurückgenommen",
+      "kit.pool.landing.unknown": "Zustand unbekannt",
+      "kit.pool.landing.high": "hohes Risiko"
     }
   },
   "ago": {

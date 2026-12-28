@@ -1,6 +1,6 @@
 <script lang="ts">
   // "Machines": the pool of testing.nvim in every app (`pool.ts`): which computers take runs, whether they are awake,
-  // how many places are free and what runs. It shows and starts nothing. The app hands in how its route is asked
+  // how many places are free, what runs and which commits wait to land. It shows and starts nothing. The app hands in how its route is asked
   // (`load`); the panel asks when it opens, again as often as the answer says it is worth it, and only while the page
   // is seen. "Read again" asks at once.
   import { onMount, type Snippet } from 'svelte';
@@ -8,6 +8,8 @@
   import {
     poolColor,
     poolFrom,
+    poolLandingLine,
+    poolLands,
     poolMark,
     poolNote,
     poolRows,
@@ -156,6 +158,28 @@
       {/each}
     </ul>
   {/if}
+  {#if answer?.landings !== undefined && poolLands(answer)}
+    <div class="kit-pool-landings" data-pool-landings data-stale={answer.stale ? '' : undefined}>
+      <svelte:element this={`h${level + 1}`} id={`${id}-landings`} class="kit-pool-name">{t('kit.pool.landings')}</svelte:element>
+      {#if answer.landings.unread}
+        <p class="kit-pool-unread">{t('kit.pool.landings.unread')}</p>
+      {/if}
+      {#if answer.landings.entries.length > 0}
+        <ul aria-labelledby={`${id}-landings`}>
+          {#each answer.landings.entries as landing, i (i)}
+            {@const line = poolLandingLine(landing, t, now)}
+            <li data-landing={landing.state}>
+              <span class="kit-pool-mark" data-color={line.color} aria-hidden="true">{line.mark}</span>
+              <span>{line.text}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if answer.landings.more > 0}
+        <p class="kit-pool-muted">{t('kit.pool.landings.more', { n: answer.landings.more })}</p>
+      {/if}
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -266,6 +290,39 @@
   }
   .kit-pool-mark[data-color='bad'] {
     color: var(--bad);
+  }
+  .kit-pool-landings {
+    display: grid;
+    gap: 0.3rem;
+    padding: 0.7rem 0.85rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    overflow-wrap: anywhere;
+  }
+  .kit-pool-landings[data-stale] {
+    border-style: dashed;
+  }
+  .kit-pool-landings p {
+    margin: 0;
+  }
+  .kit-pool-unread {
+    border-inline-start: 3px solid var(--warn);
+    padding-inline-start: 0.5rem;
+  }
+  .kit-pool-landings ul {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .kit-pool-landings li {
+    display: flex;
+    gap: 0.3rem;
+  }
+  .kit-pool-landings .kit-pool-mark {
+    flex: none;
   }
   dl {
     display: grid;

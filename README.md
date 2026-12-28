@@ -187,9 +187,11 @@ Every new read starts the engine and connects to each machine of the list. So an
 (`again`), a reload or a second window within 15 seconds gets the kept answer, and that there is no engine or one too old
 is kept for 10 minutes; `?refresh=1` asks at once, unless the last read is younger than 5 seconds. A list the engine cannot
 read is `failed`, not `empty`; where the engine says what it could not read (`unread`: the list as a whole or some
-entries), the answer says it too and the panel names it. `id` and `label` go to every page and phone as the person wrote them in that list. A phone
+entries), the answer says it too and the panel names it. With the machines come the commits that wait to land
+(`landings`, from `testing ci train status --json`): the state of each, what it waits for and since when; an engine without
+that list gives none, and the panel then shows nothing of it. `id` and `label` go to every page and phone as the person wrote them in that list. A phone
 gets no name of a repository, no commit and no capabilities, whatever level it has: of a run it gets its kind (`ci commit`, `land`;
-`busy` for one the kit does not know), since when it runs, and the verdicts. An app need not cut that itself. Each app that is open asks for itself, so two of them differ by a
+`busy` for one the kit does not know), since when it runs, and the verdicts; of a commit that waits its state, its risk and since when. An app need not cut that itself. Each app that is open asks for itself, so two of them differ by a
 minute at most; hub-desktop is not needed. The page draws it with `PoolPanel.svelte` of `ui-kit`.
 
 ## A hub in the background ends itself

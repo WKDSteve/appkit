@@ -7,12 +7,16 @@ import {
   isOccupied,
   poolColor,
   poolFrom,
+  poolLandingLine,
+  poolLands,
   poolMark,
   poolNote,
   poolRows,
   poolStateWord,
   poolTexts,
   poolUnreachable,
+  type PoolAnswer,
+  type PoolLanding,
   type PoolMachine,
   type PoolText,
 } from './pool';
@@ -106,6 +110,25 @@ describe('what a machine shows', () => {
   });
 });
 
+describe('what waits to land', () => {
+  it('is missing for an engine without the list, and nothing is shown of an empty one', () => {
+    const none = poolFrom(doc([])) as PoolAnswer;
+    expect('landings' in none).toBe(false);
+    expect(poolLands(none)).toBe(false);
+    const lands = (landings: object) => poolLands(poolFrom(doc([], { landings })) as PoolAnswer);
+    expect(lands({ entries: [], more: 0, unread: false })).toBe(false);
+    expect(lands({ entries: [{ state: 'red' }] })).toBe(true);
+    expect(lands({ entries: [], more: 2 })).toBe(true);
+    expect(lands({ entries: 'no list', unread: true })).toBe(true);
+  });
+
+  it('takes a risk it does not know as none, and stays while the app does not answer', () => {
+    const read = poolFrom(doc([], { landings: { entries: [{ state: 'red', risk: 'odd' }, { repo: 'x' }] } }));
+    expect(read?.landings).toEqual({ entries: [{ state: 'red' }], more: 0, unread: false });
+    expect(poolUnreachable(read).landings).toEqual(read?.landings);
+  });
+});
+
 describe('poolNote', () => {
   it('is quiet when all is well, else says why, and that the list is old', () => {
     const good = poolFrom(golden);
@@ -167,6 +190,17 @@ describe('the files for an app that cannot use this one', () => {
 
   it.each(examples.ago)('time: $seconds s', (example) => {
     for (const lang of ['en', 'de'] as const) expect(ago(inWords(lang), example.seconds * 1000)).toBe(example[lang]);
+  });
+
+  it.each(examples.landings)('landing: $name', ({ landing, mark, color, en, de }) => {
+    const read = poolFrom(doc([], { landings: { entries: [landing] } }))?.landings?.entries[0] as PoolLanding;
+    expect(poolLandingLine(read, inWords('en'), at)).toEqual({ mark, color, text: en });
+    expect(poolLandingLine(read, inWords('de'), at)).toEqual({ mark, color, text: de });
+  });
+
+  it('has an example of every state of a landing', () => {
+    const shown = new Set(examples.landings.map((e) => e.landing.state));
+    expect(Object.keys(WORDS.landings).filter((state) => !shown.has(state))).toEqual([]);
   });
 
   it('has the word of every kind', () => {

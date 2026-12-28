@@ -30,6 +30,12 @@
 //! list as a whole or that many entries of it. An engine that does not say it is an older one, not a fault. With no
 //! machine beside it the status is `failed`, never `empty`.
 //!
+//! Beside the machines the engine is asked for the commits that wait to land (`testing ci train status --json`,
+//! `testing-land-train/1`), at the same time and kept as long. They are `landings`: `{ "entries": [{ "state", "risk",
+//! "repo", "sha", "since", "reason" }], "more": n, "unread": bool }`, without those that landed; `more` counts the ones
+//! past [`MAX_LANDINGS`], `unread` says that the list, or a part of it, could not be read. An engine without the
+//! command: no `landings`, and no word about it. A phone gets of an entry only its state, its risk and since when.
+//!
 //! Several apps at once each ask the engine themselves, so what they show differs by [`AGAIN`] at most. No app holds a
 //! place on a machine: the lock is on the machine, and this module starts nothing there.
 
@@ -47,6 +53,9 @@ use crate::{error_body, json_response, parse_query, Caller};
 
 /// The contract of the document the engine prints.
 pub const SCHEMA: &str = "testing-machines/1";
+
+/// The contract of the list of commits that wait to land.
+pub const LANDINGS_SCHEMA: &str = "testing-land-train/1";
 
 /// How long the command may take: less than the 30 seconds a hub gives a request and the 15 s of a phone's link. The
 /// engine gives each machine 3 s to connect and 8 s in all, side by side.
@@ -68,8 +77,12 @@ pub const GONE: Duration = Duration::from_secs(600);
 const MAX_MACHINES: usize = 32;
 const MAX_LAST: usize = 10;
 const MAX_CAPABILITIES: usize = 16;
+/// The most commits that wait to land; how many more there are is said.
+pub const MAX_LANDINGS: usize = 32;
 /// The longest text of a field.
 const MAX_TEXT: usize = 80;
+/// The longest reason: a sentence.
+const MAX_REASON: usize = 200;
 /// The largest document: far more than a pool of a few machines writes.
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -81,6 +94,13 @@ const KEEP_PRIORITY: (&str, &str) = ("TESTING_PRIORITY", "normal");
 /// run nobody knows more of, and what a phone gets for every other one.
 pub const RUNS: [&str; 6] = ["ci commit", "testing ci", "the suite", "land", "chat", BUSY];
 const BUSY: &str = "busy";
+
+/// The states of a commit on the list that this module knows; a phone gets `unknown` for every other word.
+pub const LANDING_STATES: [&str; 6] = [
+    "waiting", "approved", "running", "red", "conflict", "revoked",
+];
+/// The state of one that is through: it waits for nothing and is left out.
+const LANDED: &str = "landed";
 
 /// The program that answers: Neovim with the engine's script, or a `testing` program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +182,20 @@ struct Unread {
 struct Listed {
     machines: Vec<Value>,
     unread: Option<Unread>,
+    /// `None`: the engine does not know the command.
+    landings: Option<Landings>,
 }
+
+/// The commits that wait to land.
+#[derive(Debug, Default, PartialEq)]
+struct Landings {
+    entries: Vec<Value>,
+    more: usize,
+    unread: bool,
+}
+
+/// How one start of the engine ended.
+type Answered = Result<child::Output, Problem>;
 
 /// A list that was read, and when.
 #[derive(Debug)]
@@ -286,7 +319,7 @@ impl Pool {
             .map_err(|_| Problem::Failed)?
             .ok_or(Problem::Unavailable)?;
         let (name, word) = KEEP_PRIORITY;
-        let env = program
+        let env: Vec<(OsString, OsString)> = program
             .env
             .into_iter()
             .filter(|(n, _)| !n.eq_ignore_ascii_case(name))
@@ -298,28 +331,19 @@ impl Pool {
             );
             return Err(Problem::Failed);
         };
-        let start = Start::as_given("pool machines", &program.program)
-            .args(&program.args)
-            .args(["machines", "--json"])
-            .env(Environment::Only(env))
-            .cwd(folder);
-        let out = child::run(Run {
-            start,
-            stdin: Vec::new(),
-            timeout: self.times.limit,
-            max_stdout: MAX_OUTPUT,
-            max_stderr: MAX_OUTPUT,
-            leftovers: Leftovers::End,
-        })
-        .await
-        .map_err(|error| match error {
-            ProcError::Timeout(_) => Problem::Timeout,
-            ProcError::Spawn(e) => {
-                eprintln!("pool: the engine could not be started: {e}");
-                Problem::Failed
-            }
-            ProcError::TooLarge { .. } | ProcError::Io(_) => Problem::Failed,
-        })?;
+        let ask = |name: &'static str, words: &'static [&'static str]| {
+            let start = Start::as_given(name, &program.program)
+                .args(&program.args)
+                .args(words)
+                .env(Environment::Only(env.clone()))
+                .cwd(folder.clone());
+            run_engine(start, self.times.limit)
+        };
+        let (out, landings) = tokio::join!(
+            ask("pool machines", &["machines", "--json"]),
+            ask("pool landings", &["ci", "train", "status", "--json"]),
+        );
+        let out = out?;
         let said = complaint(&out.stderr);
         let mut parsed = parse(&out.stdout, out.code);
         // An older engine says of a list it cannot read only no machine and exit 0; why stands on stderr. Nobody set up a
@@ -338,7 +362,10 @@ impl Pool {
                 out.code
             );
         }
-        parsed
+        parsed.map(|listed| Listed {
+            landings: landings_of(landings),
+            ..listed
+        })
     }
 
     /// The route of an app, `GET <its path>[?refresh=1]`. Always `200` with a document; why there is no list is in its
@@ -358,6 +385,50 @@ impl Pool {
             cut_for_device(&mut answer);
         }
         json_response(StatusCode::OK, answer.to_string(), None)
+    }
+}
+
+async fn run_engine(start: Start, limit: Duration) -> Answered {
+    child::run(Run {
+        start,
+        stdin: Vec::new(),
+        timeout: limit,
+        max_stdout: MAX_OUTPUT,
+        max_stderr: MAX_OUTPUT,
+        leftovers: Leftovers::End,
+    })
+    .await
+    .map_err(|error| match error {
+        ProcError::Timeout(_) => Problem::Timeout,
+        ProcError::Spawn(e) => {
+            eprintln!("pool: the engine could not be started: {e}");
+            Problem::Failed
+        }
+        ProcError::TooLarge { .. } | ProcError::Io(_) => Problem::Failed,
+    })
+}
+
+/// The commits that wait to land; `None` where the engine does not know the command. That they could not be read never
+/// takes the machines away.
+fn landings_of(answered: Answered) -> Option<Landings> {
+    let read = answered.and_then(|out| {
+        let read = parse_landings(&out.stdout, out.code);
+        if read == Err(Problem::Failed) {
+            eprintln!(
+                "pool: the engine gave no list of landings (exit {:?}): {}",
+                out.code,
+                complaint(&out.stderr)
+            );
+        }
+        read
+    });
+    match read {
+        Ok(landings) => Some(landings),
+        Err(Problem::Unsupported) => None,
+        Err(_) => Some(Landings {
+            unread: true,
+            ..Landings::default()
+        }),
     }
 }
 
@@ -392,6 +463,13 @@ fn document(held: Option<&Held>, problem: Option<Problem>, again: Duration) -> V
     });
     if let Some(unread) = listed.and_then(|l| l.unread) {
         answer["unread"] = json!({ "list": unread.list, "entries": unread.entries });
+    }
+    if let Some(landings) = listed.and_then(|l| l.landings.as_ref()) {
+        answer["landings"] = json!({
+            "entries": landings.entries,
+            "more": landings.more,
+            "unread": landings.unread,
+        });
     }
     answer
 }
@@ -433,6 +511,22 @@ fn cut_for_device(answer: &mut Value) {
             row.remove("sha");
         }
     }
+    let waiting = answer
+        .get_mut("landings")
+        .and_then(|l| l["entries"].as_array_mut());
+    for entry in waiting
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        // The reason is a sentence of the engine or of a person: it may name anything.
+        entry.retain(|key, _| matches!(key.as_str(), "state" | "risk" | "since"));
+        if let Some(state) = entry.get_mut("state")
+            && !LANDING_STATES.contains(&state.as_str().unwrap_or_default())
+        {
+            *state = "unknown".into();
+        }
+    }
 }
 
 /// The first line of what the engine complained about, for the log: short, and without its paths, which name the
@@ -453,10 +547,10 @@ fn complaint(stderr: &[u8]) -> String {
     line.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
-/// The machines in what the command printed: the whole text is the document, or its last line. `Unsupported` is only
-/// the wrong use of an engine that does not know the command: exit 2 (its usage on stderr) and nothing on stdout. Any
-/// other end without a document (a Lua error, a broken list of machines) is `Failed`.
-fn parse(out: &[u8], code: Option<i32>) -> Result<Listed, Problem> {
+/// The document in what a command printed: the whole text, or its last line. `Unsupported` is only the wrong use of an
+/// engine that does not know the command: exit 2 (its usage on stderr) and nothing on stdout. Any other end without a
+/// document of `schema` (a Lua error, a broken list of machines) is `Failed`.
+fn printed(out: &[u8], code: Option<i32>, schema: &str) -> Result<Value, Problem> {
     let text = std::str::from_utf8(out).map_err(|_| Problem::Failed)?;
     let doc = serde_json::from_str::<Value>(text.trim()).or_else(|_| {
         let line = text.lines().rev().find(|l| !l.trim().is_empty());
@@ -469,9 +563,54 @@ fn parse(out: &[u8], code: Option<i32>) -> Result<Listed, Problem> {
             Problem::Failed
         });
     };
-    if doc["schema"] != SCHEMA {
+    if doc["schema"] != schema {
         return Err(Problem::Failed);
     }
+    Ok(doc)
+}
+
+/// The commits that wait to land, in the order of the engine.
+fn parse_landings(out: &[u8], code: Option<i32>) -> Result<Landings, Problem> {
+    let doc = printed(out, code, LANDINGS_SCHEMA)?;
+    let list = doc["entries"].as_array().ok_or(Problem::Failed)?;
+    let mut entries: Vec<Value> = list.iter().filter_map(landing).collect();
+    let more = entries.len().saturating_sub(MAX_LANDINGS);
+    entries.truncate(MAX_LANDINGS);
+    Ok(Landings {
+        entries,
+        more,
+        unread: doc["problems"].as_array().is_some_and(|p| !p.is_empty()),
+    })
+}
+
+/// One commit with the fields that are passed on; `None` for one that landed and for what has no state.
+fn landing(raw: &Value) -> Option<Value> {
+    let state = text(&raw["state"]).filter(|s| s != LANDED)?;
+    let mut out = Map::new();
+    out.insert("state".to_owned(), state.into());
+    if let Some(risk) = raw["risk"]
+        .as_str()
+        .filter(|r| matches!(*r, "low" | "normal" | "high"))
+    {
+        out.insert("risk".to_owned(), risk.into());
+    }
+    let texts = [
+        ("repo", text(&raw["repo"])),
+        ("sha", text(&raw["commit"])),
+        ("since", text(&raw["added"]["at"])),
+        ("reason", text_up_to(&raw["reason"], MAX_REASON)),
+    ];
+    for (key, value) in texts {
+        if let Some(value) = value {
+            out.insert(key.to_owned(), value.into());
+        }
+    }
+    Some(Value::Object(out))
+}
+
+/// The machines in what the command printed ([`printed`]).
+fn parse(out: &[u8], code: Option<i32>) -> Result<Listed, Problem> {
+    let doc = printed(out, code, SCHEMA)?;
     let list = doc["machines"].as_array().ok_or(Problem::Failed)?;
     // An id names a machine once: a second one of the same (also after the cut to MAX_TEXT) is left out.
     let mut seen = std::collections::HashSet::new();
@@ -488,16 +627,21 @@ fn parse(out: &[u8], code: Option<i32>) -> Result<Listed, Problem> {
     Ok(Listed {
         machines,
         unread: unread(&doc["unread"]),
+        landings: None,
     })
 }
 
 /// A text of the contract: one line, printable, cut. `None` for what is no text or is empty.
 fn text(value: &Value) -> Option<String> {
+    text_up_to(value, MAX_TEXT)
+}
+
+fn text_up_to(value: &Value, longest: usize) -> Option<String> {
     let clean: String = value
         .as_str()?
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_TEXT)
+        .take(longest)
         .collect();
     let clean = clean.trim();
     (!clean.is_empty()).then(|| clean.to_owned())
@@ -641,7 +785,16 @@ mod tests {
             serde_json::from_str(include_str!("../../../ui-kit/src/pool.golden.json"))
                 .expect("the example is JSON");
         let engine = json!({ "schema": SCHEMA, "machines": golden["machines"] });
-        let listed = parse(engine.to_string().as_bytes(), Some(0)).expect("a list");
+        let mut listed = parse(engine.to_string().as_bytes(), Some(0)).expect("a list");
+        let entries = golden["landings"]["entries"].as_array().expect("landings");
+        let train = json!({ "schema": LANDINGS_SCHEMA, "problems": [], "entries": entries.iter().map(|e| {
+            let mut e = e.clone();
+            e["commit"] = e["sha"].take();
+            e["added"] = json!({ "at": e["since"].take(), "by": "secret" });
+            e
+        }).collect::<Vec<_>>() });
+        listed.landings =
+            Some(parse_landings(train.to_string().as_bytes(), Some(0)).expect("landings"));
         let held = Held {
             at: Instant::now(),
             unix: golden["fetched"].as_u64().expect("a time"),
@@ -700,6 +853,38 @@ mod tests {
             doc("a note\n{\"schema\":\"testing-machines/1\",\"machines\":[]}\n"),
             Ok(vec![])
         );
+    }
+
+    #[test]
+    fn of_a_commit_that_waits_only_the_fields_of_the_contract_are_passed_on() {
+        let long = "y".repeat(500);
+        let train = format!(
+            r#"{{"schema":"testing-land-train/1","orchestrator_named":true,"problems":["secret"],"entries":[
+            {{"id":"x.nvim-0123","repo":"x.nvim","branch":"main","commit":"0123abcd","risk":"high","state":"waiting",
+              "reason":"{long}","added":{{"at":"2026-12-25T10:00:00Z","by":"secret"}},"note":"secret","agent":"secret",
+              "approvals":[{{"by":"secret","at":"t","orchestrator":true}}]}},
+            {{"repo":"y.nvim","state":"landed"}},{{"repo":"z.nvim"}},{{"state":"parked","risk":"odd"}}]}}"#
+        );
+        // A list with a problem ends with exit 3 and is a document all the same.
+        let read = parse_landings(train.as_bytes(), Some(3)).expect("a list");
+        assert_eq!(
+            read.entries,
+            [
+                json!({ "state": "waiting", "risk": "high", "repo": "x.nvim", "sha": "0123abcd",
+                    "since": "2026-12-25T10:00:00Z", "reason": "y".repeat(MAX_REASON) }),
+                json!({ "state": "parked" })
+            ]
+        );
+        assert_eq!((read.more, read.unread), (0, true));
+    }
+
+    #[test]
+    fn how_many_commits_wait_past_the_most_that_are_passed_on_is_said() {
+        let entries = vec![json!({ "state": "waiting" }); MAX_LANDINGS + 3];
+        let train = json!({ "schema": LANDINGS_SCHEMA, "entries": entries, "problems": [] });
+        let read = parse_landings(train.to_string().as_bytes(), Some(0)).expect("a list");
+        assert_eq!((read.entries.len(), read.more), (MAX_LANDINGS, 3));
+        assert!(!read.unread);
     }
 
     #[test]
@@ -764,6 +949,19 @@ mod tests {
             json!({ "machines": [{ "id": "a", "label": "A", "free": 1,
                 "current": { "what": "ci commit", "since": "s" },
                 "last": [{ "verdict": "CLEAN", "at": "t", "duration_s": 3 }] }] })
+        );
+    }
+
+    #[test]
+    fn a_phone_gets_of_a_commit_that_waits_no_name_and_no_sentence() {
+        let mut answer = json!({ "machines": [], "landings": { "more": 1, "unread": false, "entries": [
+            { "state": "red", "risk": "high", "repo": "x.nvim", "sha": "0123", "since": "s", "reason": "x.nvim is red" },
+            { "state": "held by x.nvim" }] } });
+        cut_for_device(&mut answer);
+        assert_eq!(
+            answer["landings"],
+            json!({ "more": 1, "unread": false, "entries": [
+                { "state": "red", "risk": "high", "since": "s" }, { "state": "unknown" }] })
         );
     }
 

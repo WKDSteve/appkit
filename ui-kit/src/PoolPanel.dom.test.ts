@@ -63,6 +63,34 @@ describe('PoolPanel', () => {
     expect(note().textContent).toBe('');
   });
 
+  it('shows below the machines what waits to land, and what of it could not be read', async () => {
+    const shown = () => document.querySelector('[data-pool-landings]');
+    let landings: object | undefined = golden.landings;
+    await show(async () => answer({ landings }));
+    const list = shown()?.querySelector('ul') as HTMLElement;
+    expect(document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent).toBe('Waiting to land');
+    expect([...list.querySelectorAll('li')].map((li) => li.lastElementChild?.textContent)).toEqual([
+      'waiting, example.nvim, 89ab012, high risk, for 2 h, one more approval',
+      'landing, other.nvim, cdef456, for 20 min',
+    ]);
+    landings = { entries: [], more: 0, unread: true };
+    await pass(60_000);
+    expect(shown()?.querySelector('ul')).toBeNull();
+    expect(shown()?.textContent).toContain('could not be read');
+    for (landings of [undefined, { entries: [], more: 0, unread: false }]) {
+      await pass(60_000);
+      expect(shown()).toBeNull();
+    }
+  });
+
+  it.each(['empty', 'unavailable', 'unsupported'] as const)('without a pool (%s) shows only what to do', async (why) => {
+    await show(async () => answer({ status: why, machines: [], fetched: null, landings: undefined }));
+    expect(note().textContent).toBe(poolTexts.en[`kit.pool.status.${why}`]);
+    expect(document.querySelector('.kit-pool-list, [data-pool-landings]')).toBeNull();
+    const said = (document.querySelector('[data-pool]') as HTMLElement).textContent?.replace(/\s+/g, ' ').trim();
+    expect(said).toBe(`Machines Read again ${note().textContent}`);
+  });
+
   it('asks again as often as the answer says it is worth it', async () => {
     const load = vi.fn<Load>(async () => answer({ status: 'unavailable', machines: [], fetched: null, again: 600 }));
     await show(load);
