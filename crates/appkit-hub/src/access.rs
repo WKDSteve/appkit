@@ -126,6 +126,8 @@ pub async fn hello<R: Runtime>(State(st): State<Arc<Core<R>>>) -> Response {
             "capabilities": rt.status().capabilities,
         },
         "capabilities": ["pairing"],
+        // Added to schema 1: what this hub does on its own machine when the page asks; null: the app does not say.
+        "local_actions": st.guard_rules.local_actions(),
         // Added to schema 1: what a phone app checks before it pairs.
         "protocol": phone_protocol(),
     });

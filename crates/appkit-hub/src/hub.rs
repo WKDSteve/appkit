@@ -732,6 +732,34 @@ mod tests {
         assert!(said["setup_reason"].is_null());
     }
 
+    #[tokio::test]
+    async fn hello_names_the_local_actions_only_where_the_hub_offers_them() {
+        let runtime = Arc::new(OtherRuntime::new(HubStatus {
+            engine_ready: true,
+            problem: None,
+            capabilities: Vec::new(),
+        }));
+        let mut core = core_with(&runtime);
+        let named = || {
+            GuardRules::new("/api/other/hello", [])
+                .with_local_action("editor", ["/api/other/open".to_owned()])
+                .with_local_action("folder_dialog", ["/api/other/pick".to_owned()])
+        };
+        for (rules, want) in [
+            // An app that names none does not say: the page is not told that there is nothing.
+            (
+                GuardRules::new("/api/other/hello", []),
+                serde_json::Value::Null,
+            ),
+            (named(), serde_json::json!(["editor", "folder_dialog"])),
+            (named().without_local_actions(), serde_json::json!([])),
+        ] {
+            Arc::get_mut(&mut core).unwrap().guard_rules = rules;
+            let doc = json_of(hello(State(Arc::clone(&core))).await).await;
+            assert_eq!(doc["local_actions"], want);
+        }
+    }
+
     async fn update_with(core: &Arc<Core<OtherRuntime>>, body: &'static str) -> Response {
         vaults_update(State(Arc::clone(core)), Bytes::from_static(body.as_bytes())).await
     }

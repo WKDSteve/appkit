@@ -69,6 +69,17 @@ pub struct GuardRules {
     page_capture: bool,
     /// The page of the app may play a video or a sound from its own blobs (`with_page_playback`).
     page_playback: bool,
+    /// What only makes sense at the machine of the hub (`with_local_action`): a name and the routes behind it.
+    local_actions: Vec<LocalAction>,
+    /// This hub offers none of them (`without_local_actions`).
+    local_off: bool,
+}
+
+/// Something that happens on the machine of the hub (an editor opens, a folder dialog), and the routes that do it.
+#[derive(Debug, Clone)]
+struct LocalAction {
+    name: String,
+    paths: Vec<String>,
 }
 
 /// The header `tailscale funnel` marks a request from the internet with.
@@ -263,7 +274,86 @@ impl GuardRules {
             push: None,
             page_capture: false,
             page_playback: false,
+            local_actions: Vec::new(),
+            local_off: false,
         }
+    }
+
+    /// Something of the app that happens on the machine of the hub: a program is started there, a dialog opens on its
+    /// screen, or a path of its disk is taken. `hello` names it, so that the page offers it only where it does something,
+    /// and a hub that offers none (`without_local_actions`) refuses its routes, whatever the page shows. This is the one
+    /// list of such routes: name each one here. A route of the core below `/api/` may be among them (`/api/vaults/add`
+    /// takes a path).
+    ///
+    /// # Panics
+    ///
+    /// When `name` is not lower-case letters, digits and `_` (starting with a letter, at most 32) or is named twice;
+    /// when `paths` is empty, or one of them is not a plain route below `/api/` that needs a session, or belongs to
+    /// another action already.
+    #[must_use]
+    pub fn with_local_action(
+        mut self,
+        name: &str,
+        paths: impl IntoIterator<Item = String>,
+    ) -> Self {
+        assert!(
+            (1..=32).contains(&name.len())
+                && name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
+            "a local action is a short lower-case word, not {name:?}"
+        );
+        assert!(
+            self.local_actions.iter().all(|a| a.name != name),
+            "a local action is named once: {name:?}"
+        );
+        let paths: Vec<String> = paths.into_iter().collect();
+        assert!(!paths.is_empty(), "a local action has a route: {name:?}");
+        for path in &paths {
+            assert!(
+                plain_api_path(path) && matches!(classify(path, &self), Class::Api),
+                "a local action is a route below /api/ that needs a session, not {path:?}"
+            );
+            assert!(
+                self.local_action_of(path).is_none(),
+                "a route belongs to one local action: {path:?}"
+            );
+        }
+        self.local_actions.push(LocalAction {
+            name: name.to_owned(),
+            paths,
+        });
+        self
+    }
+
+    /// Nobody sits at the machine of this hub (a server, a container): `hello` names no local action, and each of
+    /// their routes answers `403 local_action_off`, for every caller and method, before the route runs. It does not
+    /// matter whether it is called before or after `with_local_action`.
+    #[must_use]
+    pub fn without_local_actions(mut self) -> Self {
+        self.local_off = true;
+        self
+    }
+
+    /// The local actions this hub offers, as `hello` names them; `None` for an app that named none.
+    #[must_use]
+    pub fn local_actions(&self) -> Option<Vec<&str>> {
+        if self.local_actions.is_empty() {
+            return None;
+        }
+        let offered = self.local_actions.iter().filter(|_| !self.local_off);
+        Some(offered.map(|a| a.name.as_str()).collect())
+    }
+
+    /// The local action the route `path` belongs to, whether this hub offers it or not. For a test of the app that
+    /// holds its list against its routes.
+    #[must_use]
+    pub fn local_action_of(&self, path: &str) -> Option<&str> {
+        self.local_actions
+            .iter()
+            .find(|a| a.paths.iter().any(|p| p == path))
+            .map(|a| a.name.as_str())
     }
 
     /// Let paired devices subscribe to Web Push of this hub (`src/push.rs`): adds `/api/push/key`,
@@ -945,6 +1035,16 @@ pub async fn judge<R: Runtime>(st: &Core<R>, class: Class, req: Request, next: N
             if !ok {
                 return error_body(StatusCode::UNAUTHORIZED, "unauthorized", "session required");
             }
+            // Before all that depends on the caller: nobody is at the machine of this hub, for none of them.
+            if st.guard_rules.local_off
+                && st.guard_rules.local_action_of(parts.uri.path()).is_some()
+            {
+                return error_body(
+                    StatusCode::FORBIDDEN,
+                    "local_action_off",
+                    "this hub does nothing on the machine it runs on",
+                );
+            }
             let device = token.as_deref().and_then(|t| st.sessions.device_of(t));
             token_for_end.clone_from(&token);
             if remote && device.is_none() {
@@ -1615,6 +1715,45 @@ mod tests {
                 "/api/rules/preview".to_owned(),
             ],
         )
+    }
+
+    #[test]
+    fn a_local_action_is_named_once_with_routes_that_need_a_session() {
+        let made = |name: &str, paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
+            let name = name.to_owned();
+            std::panic::catch_unwind(move || rules().with_local_action(&name, paths)).is_ok()
+        };
+        assert!(made("folder_dialog", &["/api/x/pick", "/api/vaults/add"]));
+        for name in ["", "Editor", "1st", "a-b", "a b", &"a".repeat(33)] {
+            assert!(!made(name, &["/api/x/open"]), "{name:?}");
+        }
+        assert!(!made("editor", &[]), "no route");
+        // Of a route the guard would not ask a session for, it could not promise the refusal.
+        for path in [
+            "/x",
+            "/api/x/",
+            "/auth/exchange",
+            CONTROL_STOP_PATH,
+            "/api/rules/hello",
+        ] {
+            assert!(!made("editor", &[path]), "{path:?}");
+        }
+        let one = || rules().with_local_action("editor", ["/api/x/open".to_owned()]);
+        for (name, path) in [("editor", "/api/x/other"), ("shell", "/api/x/open")] {
+            let again =
+                std::panic::catch_unwind(|| one().with_local_action(name, [path.to_owned()]));
+            assert!(again.is_err(), "{name} {path}");
+        }
+        // The list stays readable when it is off, for the test of an app; what the hub offers is empty.
+        let off = rules()
+            .without_local_actions()
+            .with_local_action("editor", ["/api/x/open".to_owned()]);
+        assert_eq!(off.local_action_of("/api/x/open"), Some("editor"));
+        assert_eq!(off.local_action_of("/api/x/other"), None);
+        assert_eq!(off.local_actions(), Some(Vec::new()));
+        assert_eq!(one().local_actions(), Some(vec!["editor"]));
+        assert_eq!(rules().local_actions(), None);
     }
 
     #[test]

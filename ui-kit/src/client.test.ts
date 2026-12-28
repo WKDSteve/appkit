@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, HubClient, etagOf, failure, textOf } from './client';
+import { ApiError, HubClient, etagOf, failure, offersLocal, textOf } from './client';
 
 interface Sent {
   url: string;
@@ -125,6 +125,26 @@ describe('hello and the pairing code', () => {
       version: '1',
       engine: { ready: true, problem: null, capabilities: null },
     });
+  });
+
+  it('offers what the hub does on its machine, all of it for a hub that does not say, nothing before it was asked', async () => {
+    const answers = [['editor', 7], [], undefined, null];
+    const { fetchFn } = recording(
+      answers.map((local_actions) => () => json({ instance: 'i', version: '1', engine: { ready: true, problem: null }, local_actions })),
+    );
+    const hub = client(fetchFn);
+    const seen = [];
+    for (let i = 0; i < answers.length; i++) {
+      const hello = await hub.hello();
+      seen.push([hello.localActions, offersLocal(hello, 'editor'), offersLocal(hello, 'folder_dialog')]);
+    }
+    expect(seen).toEqual([
+      [['editor'], true, false],
+      [[], false, false],
+      [undefined, true, true],
+      [undefined, true, true],
+    ]);
+    expect(offersLocal(null, 'editor')).toBe(false);
   });
 
   it('trades a code for a token, with no session header, and refuses an answer without one', async () => {

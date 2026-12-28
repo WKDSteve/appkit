@@ -139,6 +139,10 @@ pub struct DemoCapturing;
 /// The same as `DemoInstallable`, whose desktop page may play its own blobs (`GuardRules::with_page_playback`).
 pub struct DemoPlaying;
 
+/// The same app on a machine nobody sits at: its local actions (`run`, and a vault by its path) are named and off
+/// (`GuardRules::without_local_actions`).
+pub struct DemoServer;
+
 /// The prefix and the worker policy `DemoInstallable` names.
 pub const INSTALLABLE_PREFIX: &str = "/m";
 pub const INSTALLABLE_WORKER_POLICY: &str = "demo-worker";
@@ -461,6 +465,26 @@ impl Subject for DemoInstallable {
             cfg,
             rules().with_installable_page(INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY),
             Arc::new(TwoPages),
+        )
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        vec!["items", "item", "ops"]
+    }
+}
+
+impl Subject for DemoServer {
+    fn identity(&self) -> &'static AppIdentity {
+        &IDENTITY
+    }
+
+    fn start(&self, cfg: StartConfig) -> BoxFuture<'_, std::io::Result<RunningServer>> {
+        start_with(
+            cfg,
+            rules()
+                .with_local_action("run", [IDENTITY.route("run")])
+                .with_local_action("add_vault", ["/api/vaults/add".to_owned()])
+                .without_local_actions(),
         )
     }
 

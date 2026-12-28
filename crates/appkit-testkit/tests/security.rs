@@ -2,6 +2,8 @@
 //! alone, with its own identity and namespace. That it passes shows that the guard depends on no
 //! app. Every app that has a hub runs the same matrix for itself.
 
+use appkit_testkit::subject::Subject as _;
+
 mod demo {
     appkit_testkit::security_matrix!(appkit_testkit::subjects::Demo);
 }
@@ -130,6 +132,21 @@ async fn a_page_that_was_not_let_capture_does_not() {
         &appkit_testkit::subjects::DemoInstallableRecording,
         true,
         Some(appkit_testkit::subjects::INSTALLABLE_PREFIX),
+    )
+    .await;
+}
+
+mod demo_server {
+    appkit_testkit::security_matrix!(appkit_testkit::subjects::DemoServer);
+}
+
+#[tokio::test]
+async fn a_hub_without_local_actions_refuses_their_routes() {
+    let route = |name| appkit_testkit::subjects::DemoServer.identity().route(name);
+    appkit_testkit::security::a_hub_without_local_actions_refuses_their_routes(
+        &appkit_testkit::subjects::DemoServer,
+        &[&route("run"), "/api/vaults/add"],
+        &route("items"),
     )
     .await;
 }

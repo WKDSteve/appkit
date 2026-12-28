@@ -31,6 +31,8 @@ defaults.
 
 A route an app names with `GuardRules::with_upload_path` takes a file as it is: no limit in row 2, no `application/json` in row 8, and no time limit for the request. Everything else is asked as for any route, a session and the origin first. Such a route has to stream the body to disk and end a transfer that stalls.
 
+What happens on the machine of the hub (a program is started, a dialog opens on its screen, a path of its disk is taken) an app names with `GuardRules::with_local_action("editor", [<its routes>])`. A hub nobody sits at calls `without_local_actions()`: each of those routes then answers `403 local_action_off` to every session, whatever the method, before it runs, and `hello` names none, so the page leaves the buttons out. The refusal is the protection; what the page shows is a courtesy.
+
 A GET route an app names with `GuardRules::with_long_path` keeps every check and gets its own time limit in place of `Limits::request_timeout` (30 s): a read that waits for the scan of a whole vault, whose first scan can take minutes. Only that path and only a GET; every other request is ended at the usual limit.
 
 Around that: the hub binds loopback only and refuses any other address; the number of connections

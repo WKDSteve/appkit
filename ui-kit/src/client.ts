@@ -42,6 +42,20 @@ export interface Hello {
   /** The short commit id of a rolling build; `null` or missing for a release (older hubs omit it). */
   build?: string | null;
   engine: { ready: boolean; problem: string | null; capabilities: string[] | null };
+  /**
+   * What the hub does on its own machine when the page asks (`editor`, `folder_dialog`), by the names of the app
+   * (`GuardRules::with_local_action`); missing for an older hub and for an app that names none. Ask `offersLocal`.
+   */
+  localActions?: string[];
+}
+
+/**
+ * Does this hub do `action` on its machine? The page leaves out a button whose action it does not: on a server nobody
+ * sees the editor that opens. A hub that does not say (an older one) does what it always did, and before `hello` was
+ * read nothing is offered.
+ */
+export function offersLocal(hello: Pick<Hello, 'localActions'> | null, action: string): boolean {
+  return hello !== null && (hello.localActions?.includes(action) ?? true);
 }
 
 /**
@@ -152,14 +166,17 @@ export class HubClient<S = unknown> {
       version: string;
       build?: unknown;
       engine: { ready: boolean; problem: string | null; capabilities?: string[] | null };
+      local_actions?: unknown;
     }>(this.route('hello'));
     const build = buildOf(doc.build);
-    // Without a build the field stays away, as before: an app that compares the whole answer keeps passing.
+    const local = doc.local_actions;
+    // Without a build (or local actions) the field stays away, as before: an app that compares the whole answer keeps passing.
     return {
       instance: doc.instance,
       version: doc.version,
       ...(build === null ? {} : { build }),
       engine: { ready: doc.engine.ready, problem: doc.engine.problem, capabilities: doc.engine.capabilities ?? null },
+      ...(Array.isArray(local) ? { localActions: local.filter((name) => typeof name === 'string') } : {}),
     };
   }
 

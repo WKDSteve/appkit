@@ -245,6 +245,27 @@ let file = upload::receive(&dir, &ROOM, &name, size, max, body).await?;   // lim
 The route is named to the guard (`GuardRules::with_upload_path`) and has `DefaultBodyLimit::disable()`; `upload::sweep(&dir)`
 at the start of the hub removes what a killed one left.
 
+## What happens on the machine of the hub
+
+An editor that opens, a folder dialog, a path of the disk: at the PC that is the point, on a server nobody sees it. An app
+names each of these once, with all its routes:
+
+```rust
+let rules = GuardRules::new(IDENTITY.route("hello"), [])
+    .with_local_action("editor", [IDENTITY.route("open")])
+    .with_local_action("folder_dialog", [IDENTITY.route("pick_folder")]);
+let rules = if is_server(&env) { rules.without_local_actions() } else { rules };
+```
+
+`hello` then says `"local_actions": ["editor", "folder_dialog"]`, or `[]` on the server, where the guard refuses those
+routes with `403 local_action_off`. The page asks `offersLocal(hello, 'editor')` (`appkit-ui`) and leaves the button out;
+an older hub does not say, and counts as one that does it all.
+
+A new local action, step by step: the route; its line in the list above; the button behind `offersLocal`; a test of the
+page with the action and without it. `GuardRules::local_action_of(path)` is for a test of the app that goes over its
+routes and turns red for one that starts a program and is not in the list;
+`appkit_testkit::security::a_hub_without_local_actions_refuses_their_routes` checks the refusal at a running hub.
+
 ## The pool of machines
 
 `pool::Pool` is the pool of machines of testing.nvim, the same for every app: which computers take runs, whether they are

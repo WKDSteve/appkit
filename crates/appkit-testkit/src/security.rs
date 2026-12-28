@@ -640,6 +640,7 @@ pub async fn hello_needs_no_token_and_carries_no_data(s: &dyn Subject) {
             "engine",
             "instance",
             "kind",
+            "local_actions",
             "protocol",
             "schema",
             "setup_reason",
@@ -655,6 +656,16 @@ pub async fn hello_needs_no_token_and_carries_no_data(s: &dyn Subject) {
         "{}",
         r.body
     );
+    // The local actions are names of the app, never a route or a path; null for an app that names none.
+    for name in doc["local_actions"].as_array().into_iter().flatten() {
+        assert!(
+            name.as_str().is_some_and(|n| (1..=32).contains(&n.len())
+                && n.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')),
+            "{}",
+            r.body
+        );
+    }
     // A hub that is set up says so with a boolean and no reason; a reason is a short code.
     assert!(doc["setup_required"].is_boolean(), "{}", r.body);
     match doc["setup_reason"].as_str() {
@@ -2573,6 +2584,42 @@ async fn device_session(h: &Harness) -> String {
     let r = device_pair(h, &code, "Phone", &TestDevice::new(7).public()).await;
     assert_eq!(r.status, 200, "{r:?}");
     r.json()["token"].as_str().expect("a token").to_owned()
+}
+
+/// A hub nobody sits at (`GuardRules::without_local_actions`): `hello` names no local action, and each route of one
+/// (`local`, whole paths) answers `local_action_off` to a session, whatever the method, before it runs. Without a session
+/// it answers `401` as every route does, and a route that is no local action (`open`) goes on as before.
+pub async fn a_hub_without_local_actions_refuses_their_routes(
+    s: &dyn Subject,
+    local: &[&str],
+    open: &str,
+) {
+    let h = Harness::new(s).await;
+    let hello = get(&h, &h.route("hello"), &[]).await;
+    assert_eq!(
+        hello.json()["local_actions"],
+        serde_json::json!([]),
+        "{hello:?}"
+    );
+    let auth = bearer(&session(&h).await);
+    let origin = h.origin();
+    for path in local {
+        let stranger = get(&h, path, &[]).await;
+        assert_eq!(stranger.status, 401, "{path}: {stranger:?}");
+        let extra = [
+            ("Authorization", auth.as_str()),
+            ("Origin", origin.as_str()),
+        ];
+        for r in [
+            get(&h, path, &extra).await,
+            post(&h, path, &extra, "{}").await,
+        ] {
+            assert_eq!(r.status, 403, "{path}: {r:?}");
+            assert!(r.body.contains("local_action_off"), "{path}: {r:?}");
+        }
+    }
+    let r = get(&h, open, &[("Authorization", &auth)]).await;
+    assert_eq!(r.status, 200, "{open}: {r:?}");
 }
 
 /// Data classes fail closed for a device (`GuardRules::with_device_route`, `Caller`): a device reaches only

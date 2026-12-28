@@ -37,6 +37,7 @@ export {
   etagOf,
   failure,
   HubClient,
+  offersLocal,
   PLAIN,
   textOf,
   type Hello,
