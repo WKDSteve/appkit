@@ -226,6 +226,67 @@ async function round(browser, name, base, scheme, width) {
   return true;
 }
 
+/**
+ * The player in a window of its own, where the browser opens one: under the same strict policy, with the look of the
+ * page, at the second it was at, and back again. False when the browser has none.
+ */
+async function ownWindow(browser, name, base, scheme) {
+  const what = `${name}, ${scheme}, own window`;
+  const context = await browser.newContext({ viewport: { width: 1000, height: 720 }, colorScheme: scheme });
+  const page = await context.newPage();
+  const problems = [];
+  const listen = (p) => {
+    p.on('console', (m) => {
+      if (m.type() === 'error') problems.push(m.text());
+    });
+    p.on('pageerror', (e) => problems.push(String(e)));
+  };
+  listen(page);
+  await page.goto(base);
+  await page.locator('#stamp').click();
+  await page.waitForFunction(() => document.querySelector('[data-video]').currentTime >= 312);
+  const button = page.locator('[data-video-own-window]');
+  if ((await button.count()) === 0) {
+    await context.close();
+    console.log(`n/a ${what}: the browser has none, and the player offers none`);
+    return false;
+  }
+  const opened = context.waitForEvent('page', { timeout: 5000 }).catch(() => null);
+  await button.click();
+  const own = await opened;
+  if (!own) {
+    await context.close();
+    console.log(`n/a ${what}: the browser opened none here`);
+    return false;
+  }
+  listen(own);
+  await own.waitForFunction(() => {
+    const at = document.querySelector('[data-video]')?.currentTime ?? 0;
+    return at >= 312 && at < 330;
+  });
+  await page.locator('[data-video-away]').waitFor({ state: 'visible' });
+  const look = (p, at) => p.locator(at).first().evaluate((e) => ({ color: getComputedStyle(e).color, border: getComputedStyle(e).borderRadius }));
+  assert.deepEqual(await look(own, '[data-video-stamp]'), await look(page, '[data-video-back]'), `${what}: the look of the page`);
+  await own.locator('[data-video-chapters] button', { hasText: 'Open questions' }).click();
+  await own.locator('[data-video-stamp]').click();
+  assert.match(await page.locator('#said').innerText(), /#t=30\d\)$/, `${what}: its button reaches the page`);
+  if (SHOTS) {
+    await own.screenshot({ path: path.join(SHOTS, `videofloat-${name}-${scheme}-own.png`) });
+    await page.screenshot({ path: path.join(SHOTS, `videofloat-${name}-${scheme}-away.png`) });
+  }
+  await axe(page, what);
+  await page.locator('[data-video-back]').click();
+  await page.waitForFunction(() => {
+    const at = document.querySelector('[data-video]')?.currentTime ?? 0;
+    return at >= 300 && at < 330;
+  });
+  assert.equal(own.isClosed() || (await own.waitForEvent('close', { timeout: 5000 }).then(() => true)), true);
+  assert.deepEqual(problems, [], `${what}: console`);
+  await context.close();
+  console.log(`ok  ${what}`);
+  return true;
+}
+
 (async () => {
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   const dir = await buildPage();
@@ -248,6 +309,7 @@ async function round(browser, name, base, scheme, width) {
       try {
         for (const scheme of ['light', 'dark']) {
           for (const width of [1000, 380]) if (await round(browser, name, base, scheme, width)) ran += 1;
+          await ownWindow(browser, name, base, scheme);
         }
       } finally {
         await browser.close();

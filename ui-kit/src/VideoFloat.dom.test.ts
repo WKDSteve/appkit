@@ -20,6 +20,10 @@ const labels = {
   loadingPercent: 'Reading the recording: {percent} %',
   position: 'Position',
   nowChapter: 'Chapter: {title}',
+  ownWindow: 'Own window',
+  ownWindowHint: 'Above the other programs',
+  inOwnWindow: 'Plays in its own window',
+  backToPage: 'Back into the page',
 };
 const chapters: Chapter[] = [
   { start: 0, end: 90, title: 'Welcome' },
@@ -378,5 +382,144 @@ describe('the player over the page', () => {
     await show({ open: false });
     expect(dialog().open).toBe(false);
     expect(dialog().children).toHaveLength(0);
+  });
+});
+
+describe('the player in a window of its own', () => {
+  // The window is the one of a frame: another document with its own `document` and events, as the browser's would be.
+  let frame: HTMLIFrameElement;
+  let refuse = false;
+  let shut = 0;
+  beforeEach(() => {
+    refuse = false;
+    shut = 0;
+    document.documentElement.setAttribute('data-theme', 'dark');
+    Object.assign(window, {
+      documentPictureInPicture: {
+        requestWindow: async () => {
+          if (refuse) throw new DOMException('no press', 'NotAllowedError');
+          frame = document.createElement('iframe');
+          document.body.append(frame);
+          const own = frame.contentWindow!;
+          own.close = () => {
+            shut += 1;
+          };
+          return own;
+        },
+      },
+    });
+  });
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-theme');
+    Reflect.deleteProperty(window, 'documentPictureInPicture');
+  });
+  const button = () => document.querySelector<HTMLButtonElement>('[data-video-own-window]');
+  const own = () => frame.contentDocument!;
+  const ownVideo = () => own().querySelector<HTMLVideoElement>('[data-video]')!;
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) await tick();
+  };
+  const move = async () => {
+    button()!.click();
+    await settle();
+  };
+  const loadIn = async (v: HTMLVideoElement) => {
+    Object.defineProperty(v, 'duration', { configurable: true, value: 600 });
+    Object.defineProperty(v, 'readyState', { configurable: true, value: 1 });
+    v.dispatchEvent(new Event('loadedmetadata'));
+    flushSync();
+    await tick();
+  };
+
+  it('is offered only where the browser has such a window and the app has the word for it', async () => {
+    await show();
+    expect(button()!.textContent).toBe('Own window');
+    await unmount(app!);
+    await show({ labels: { ...labels, ownWindow: undefined } });
+    expect(button()).toBeNull();
+    await unmount(app!);
+    Reflect.deleteProperty(window, 'documentPictureInPicture');
+    await show();
+    expect(button()).toBeNull();
+  });
+
+  it('goes on there at the second it was at, with chapters, buttons and the look of the page', async () => {
+    const oninsertstamp = vi.fn();
+    await show({ start: 10, oninsertstamp });
+    await loaded();
+    video().currentTime = 95;
+    await move();
+    expect(video()).toBeNull();
+    expect(document.querySelector('[data-video-away]')!.textContent).toBe('Plays in its own window');
+    expect(own().title).toBe('Weekly');
+    expect(own().documentElement.getAttribute('data-theme')).toBe('dark');
+    // No button for a window of its own in that window.
+    expect(own().querySelector('[data-video-own-window]')).toBeNull();
+    await loadIn(ownVideo());
+    expect(ownVideo().currentTime).toBe(95);
+    expect(ownVideo().paused).toBe(false);
+    // What is pressed there is heard, though it is another document.
+    own().querySelector<HTMLButtonElement>('[data-video-stamp]')!.click();
+    expect(oninsertstamp).toHaveBeenCalledWith(95);
+    own().querySelectorAll<HTMLButtonElement>('[data-video-chapters] button')[2]!.click();
+    expect(ownVideo().currentTime).toBe(300);
+    ownVideo().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(ownVideo().currentTime).toBe(305);
+    // The theme of the page changes: the window follows.
+    document.documentElement.setAttribute('data-theme', 'light');
+    await new Promise((r) => setTimeout(r));
+    expect(own().documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('comes back at its second, paused when it was: with the button, with Escape there, and when that window is closed', async () => {
+    await show();
+    await loaded();
+    const ways: [string, () => void][] = [
+      ['button', () => document.querySelector<HTMLButtonElement>('[data-video-back]')!.click()],
+      ['Escape', () => ownVideo().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
+      ['closed', () => frame.contentWindow!.dispatchEvent(new Event('pagehide'))],
+    ];
+    let at = 100;
+    for (const [name, back] of ways) {
+      await move();
+      await loadIn(ownVideo());
+      at += 50;
+      ownVideo().currentTime = at;
+      ownVideo().pause();
+      const before = plays;
+      back();
+      await settle();
+      expect(document.querySelector('[data-video-away]'), name).toBeNull();
+      expect(own().querySelector('[data-video]'), name).toBeNull();
+      expect(document.activeElement, name).toBe(dialog());
+      await loaded();
+      expect(video().currentTime, name).toBe(at);
+      expect(plays, name).toBe(before);
+      // Once: jsdom itself closes the window of a frame that is taken away, so it is counted before.
+      expect(shut, name).toBe(1);
+      frame.remove();
+      shut = 0;
+    }
+  });
+
+  it('closes with the player, also with Escape in the page', async () => {
+    const state = await show();
+    await loaded();
+    await move();
+    expect(press(dialog(), 'Escape').prevented).toBe(true);
+    await settle();
+    expect(shut).toBe(1);
+    expect(own().querySelector('[data-video]')).toBeNull();
+    expect(state.onclose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays in the page when the browser refuses the window', async () => {
+    await show();
+    await loaded();
+    refuse = true;
+    video().currentTime = 42;
+    await move();
+    expect(video().currentTime).toBe(42);
+    expect(document.querySelector('[data-video-away]')).toBeNull();
   });
 });

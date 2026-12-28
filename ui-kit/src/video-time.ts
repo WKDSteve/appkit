@@ -220,6 +220,12 @@ export interface VideoFloatLabels {
   loadingPercent: string;
   position: string;
   nowChapter: string;
+  /** The button for a window of its own; without this word it is not offered. */
+  ownWindow?: string;
+  ownWindowHint?: string;
+  /** Stands in the page while the player is in its own window. */
+  inOwnWindow?: string;
+  backToPage?: string;
 }
 
 /** The labels of `VideoFloat` from a dictionary that holds the `kit.video.*` keys of `kitTexts`. */
@@ -236,6 +242,10 @@ export function videoFloatLabels(t: (key: string) => string): VideoFloatLabels {
     loadingPercent: t('kit.video.loadingPercent'),
     position: t('kit.video.position'),
     nowChapter: t('kit.video.nowChapter'),
+    ownWindow: t('kit.video.ownWindow'),
+    ownWindowHint: t('kit.video.ownWindowHint'),
+    inOwnWindow: t('kit.video.inOwnWindow'),
+    backToPage: t('kit.video.backToPage'),
   };
 }
 

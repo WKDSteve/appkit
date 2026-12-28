@@ -13,9 +13,15 @@
   // start and the end, Page Up and Page Down to the chapter before and after. A key the window takes is taken once:
   // it never reaches the video, whose own controls would seek as well (Chrome by 1 % of the length, whatever
   // `preventDefault` says), and no key typed in the window reaches the shortcuts of the page.
-  import type { Snippet } from 'svelte';
+  //
+  // Where the browser has one (Document Picture-in-Picture), the player can move into a window of its own that stays
+  // above the other programs, with its chapters and buttons, at the second it was at. The window over the page then
+  // says so and brings it back; closing the other window does the same, and closing this one closes both.
+  import { flushSync, mount, unmount, type Snippet } from 'svelte';
   import type { FloatAction, FloatingParams } from './floating';
-  import { chapterAfter, chapterAt, chapterBefore, playerAction, stampText, type Chapter, type VideoFloatLabels } from './video-time';
+  import { canOwnWindow, openOwnWindow } from './own-window';
+  import VideoBody from './VideoBody.svelte';
+  import { playerAction, type Chapter, type VideoFloatLabels } from './video-time';
 
   const stayPut: FloatAction = () => ({ update() {}, destroy() {} });
 
@@ -65,17 +71,14 @@
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
-  let media: HTMLVideoElement | undefined = $state();
-  let now = $state(0);
+  /** The inside of the player: in the page, or in the window of its own. */
+  let inPage: VideoBody | undefined = $state();
+  let own: { window: Window; body: VideoBody } | null = $state.raw(null);
+  /** Where the recording goes on after it moved. */
+  let resume: { at: number; playing: boolean } | null = $state.raw(null);
   /** What had the focus in the page when the window opened, or took it there since: it gets it back. */
   let opener: HTMLElement | null = null;
-  /** The start that was last led to, with the address it was for: the same pair does not seek a second time. */
-  let led: { src: string; start: number } | null = null;
-
   const uid = $props.id();
-  const running = $derived(chapterAt(chapters, now));
-  const second = (): number => Math.floor(media?.currentTime ?? now);
-
   $effect(() => {
     if (!dialog) return;
     if (open && !dialog.open) {
@@ -98,92 +101,114 @@
   });
 
   /**
-   * The end of the recording, as far as the browser knows it: a recording a browser wrote itself often names no length
-   * (`Infinity`), and then the end is as far as it can be sought. Infinity when neither is known.
-   */
-  function lengthOf(of: HTMLVideoElement): number {
-    if (Number.isFinite(of.duration)) return of.duration;
-    const reach = of.seekable.length > 0 ? of.seekable.end(of.seekable.length - 1) : 0;
-    return Number.isFinite(reach) && reach > 0 ? reach : Number.POSITIVE_INFINITY;
-  }
-
-  /** Leads to `to`, inside the recording (its length is not known before its first data). */
-  function lead(to: number): void {
-    if (!media) return;
-    const at = Math.min(Math.max(0, to), lengthOf(media));
-    // "To the end" of a recording whose end nobody knows: a browser throws at a time that is not finite.
-    if (!Number.isFinite(at)) return;
-    media.currentTime = at;
-    now = media.currentTime;
-  }
-
-  /**
    * Leads to a second and plays from there, whatever was led to before: for a place that is asked a second time while
    * the player is open (the `start` it names is the same, so the effect below has nothing to do).
    */
   export function leadTo(seconds: number): void {
-    if (!media || src === null) return;
-    led = { src, start: seconds };
-    lead(seconds);
-    void media.play()?.catch(() => undefined);
-  }
-
-  // The start: once the recording knows its length, and again when the app names another second.
-  $effect(() => {
-    const at = start;
-    const address = src;
-    if (!media || address === null || !open) return;
-    if (led && led.src === address && led.start === at) return;
-    const go = (): void => {
-      led = { src: address, start: at };
-      lead(at);
-      void media?.play()?.catch(() => undefined);
-    };
-    if (media.readyState >= 1) go();
-    else media.addEventListener('loadedmetadata', go, { once: true });
-    return () => media?.removeEventListener('loadedmetadata', go);
-  });
-
-  function toggle(): void {
-    if (!media) return;
-    if (media.paused) void media.play()?.catch(() => undefined);
-    else media.pause();
+    if (src !== null) (own?.body ?? inPage)?.leadTo(seconds);
   }
 
   /**
-   * The keys of the player, taken on the way down to the element that has the focus: Chrome's own controls listen on
-   * the video itself and seek with the arrows whatever a later listener says, so the key must not get there. The
-   * handle that moves the window keeps its arrow keys.
+   * Move the recording into a window of its own. The browser opens one only for a press of the person, and may refuse;
+   * then the player stays where it is.
+   */
+  async function toOwnWindow(): Promise<void> {
+    if (own || src === null) return;
+    const opened = await openOwnWindow({ width: 448, height: sound ? 320 : 480, title });
+    if (!opened) return;
+    // The player was shut, or its recording was given back, while the browser opened the window.
+    if (!open || !inPage || src === null) {
+      opened.close();
+      return;
+    }
+    const at = inPage.place();
+    const target = opened.document.body;
+    target.classList.add('video-own-window');
+    // What the app puts below the chapters finds its player the same way as in the page.
+    target.setAttribute('data-video-float', '');
+    // Drawn anew there rather than moved: a click is heard at the root a component was mounted in, so an element that
+    // moves to another document loses its handlers.
+    const body = mount(VideoBody, {
+      target,
+      props: {
+        get src() {
+          return src ?? '';
+        },
+        get title() {
+          return title;
+        },
+        get start() {
+          return start;
+        },
+        get sound() {
+          return sound;
+        },
+        get chapters() {
+          return chapters;
+        },
+        get oninsertstamp() {
+          return oninsertstamp;
+        },
+        get onchapterhere() {
+          return onchapterhere;
+        },
+        get children() {
+          return children;
+        },
+        get labels() {
+          return labels;
+        },
+        resume: at,
+      },
+    }) as VideoBody;
+    own = { window: opened, body };
+    opened.addEventListener('keydown', (event) => body.key(event, () => toPage()), { capture: true });
+    // Closed by its own x: the player goes on in the page.
+    opened.addEventListener('pagehide', () => {
+      if (own?.window === opened) toPage();
+    });
+    flushSync();
+  }
+
+  /** The recording goes on in the page, at the second it is at. */
+  function toPage(): void {
+    if (!own) return;
+    resume = own.body.place();
+    leaveOwnWindow();
+    flushSync();
+    dialog?.focus();
+  }
+
+  function leaveOwnWindow(): void {
+    const was = own;
+    own = null;
+    if (!was) return;
+    void unmount(was.body);
+    was.window.close();
+  }
+
+  // The recording is gone (another one is read, or it cannot be played), or the player leaves the page.
+  $effect(() => {
+    if (src === null || problem) leaveOwnWindow();
+  });
+  $effect(() => leaveOwnWindow);
+
+  /**
+   * The keys of the player, taken on the way down to the element that has the focus. The handle that moves the window
+   * keeps its arrow keys, and Escape closes also while there is nothing to play in here.
    */
   function onkeydown(event: KeyboardEvent): void {
-    // A key that belongs to a word being composed (Japanese, Chinese): Escape drops the word, not the player.
-    if (event.isComposing) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.closest('[data-float-move]') && event.key !== 'Escape') return;
-    const action = playerAction(event, { tag: target?.tagName ?? '', editable: target?.isContentEditable === true });
-    if (!action) return;
+    if (inPage) {
+      inPage.key(event, close);
+      return;
+    }
+    if (event.isComposing) return;
+    if (playerAction(event, { tag: target?.tagName ?? '', editable: target?.isContentEditable === true })?.do !== 'close') return;
     event.preventDefault();
     event.stopPropagation();
-    switch (action.do) {
-      case 'close':
-        close();
-        break;
-      case 'toggle':
-        toggle();
-        break;
-      case 'seek':
-        lead((media?.currentTime ?? 0) + action.by);
-        break;
-      case 'to':
-        lead(action.where === 'start' ? 0 : Number.POSITIVE_INFINITY);
-        break;
-      case 'chapter': {
-        const at = media?.currentTime ?? 0;
-        const to = action.dir < 0 ? chapterBefore(chapters, at) : chapterAfter(chapters, at);
-        if (to !== null) lead(to);
-        break;
-      }
-    }
+    close();
   }
 
   /** What is typed in the window is the window's: the shortcuts of the page do not see it. A chord (Ctrl+S) is not typed. */
@@ -214,9 +239,9 @@
   }
 
   function closed(): void {
-    media?.pause();
-    led = null;
-    now = 0;
+    inPage?.pause();
+    leaveOwnWindow();
+    resume = null;
     onclose();
     giveBack();
   }
@@ -226,7 +251,6 @@
   bind:this={dialog}
   use:float={floatParams}
   class="video-float"
-  class:sound
   aria-labelledby="{uid}-title"
   tabindex="-1"
   data-video-float
@@ -255,46 +279,25 @@
         {/if}
       </p>
     {:else}
-      <!-- svelte-ignore a11y_media_has_caption: a recording of a meeting has none; chapters are listed below -->
-      <video
-        bind:this={media}
-        {src}
-        controls
-        playsinline
-        preload="metadata"
-        aria-label={title}
-        data-video
-        ontimeupdate={() => (now = media?.currentTime ?? 0)}
-        onseeked={() => (now = media?.currentTime ?? 0)}
-      ></video>
-      <div class="bar">
-        <!-- The word for a screen reader stands beside the time: a span cannot carry a name of its own. -->
-        <span class="time"><span class="sr-only">{`${labels.position} `}</span><span data-video-time>{stampText(now)}</span></span>
-        {#if oninsertstamp}
-          <button type="button" data-video-stamp data-hint={labels.insertStampHint} onclick={() => oninsertstamp(second())}>{labels.insertStamp}</button>
-        {/if}
-        {#if onchapterhere}
-          <button type="button" data-video-chapter-here data-hint={labels.chapterHereHint} onclick={() => onchapterhere(second())}>{labels.chapterHere}</button>
-        {/if}
-      </div>
-      {#if chapters.length > 0}
-        <ol class="chapters" aria-label={labels.chapters} data-video-chapters>
-          {#each chapters as chapter, i (i)}
-            <li>
-              <button type="button" class:running={i === running} aria-current={i === running ? 'true' : undefined} onclick={() => lead(chapter.start)}>
-                <span class="at">{stampText(chapter.start)}</span>
-                <span class="name">{chapter.title}</span>
-              </button>
-            </li>
-          {/each}
-        </ol>
-      {:else if onchapterhere}
-        <p class="none" data-video-no-chapters>{labels.noChapters}</p>
+      {#if own}
+        <p class="away" role="status" data-video-away>{labels.inOwnWindow}</p>
+        <button type="button" class="back" data-video-back onclick={toPage}>{labels.backToPage}</button>
+      {:else}
+        <VideoBody
+          bind:this={inPage}
+          {src}
+          {title}
+          {start}
+          {sound}
+          {chapters}
+          {resume}
+          {oninsertstamp}
+          {onchapterhere}
+          onownwindow={canOwnWindow() ? () => void toOwnWindow() : undefined}
+          {children}
+          {labels}
+        />
       {/if}
-      <p class="sr-only" aria-live="polite" data-video-now>
-        {running >= 0 ? labels.nowChapter.replace('{title}', chapters[running]?.title ?? '') : ''}
-      </p>
-      {@render children?.()}
     {/if}
   {/if}
 </dialog>
@@ -356,74 +359,14 @@
     line-height: 1;
     min-inline-size: 24px;
   }
-  video {
-    display: block;
-    width: 100%;
-    min-height: 0;
-    flex: 1 1 auto;
-    background: var(--bg);
-    border-radius: var(--radius);
-  }
-  .sound video {
-    flex: 0 0 auto;
-    height: 3.5rem;
-  }
-  .bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0.6rem;
-  }
-  .time {
-    font-family: var(--mono);
-    font-variant-numeric: tabular-nums;
-    margin-inline-end: auto;
-  }
-  .chapters {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 9rem;
-    overflow: auto;
-    flex: 0 0 auto;
-  }
-  .chapters button {
-    display: flex;
-    gap: 0.6rem;
-    width: 100%;
-    text-align: start;
-    border: 0;
-    border-inline-start: 3px solid transparent;
-    border-radius: 0;
-    padding: 0.2rem 0.5rem;
-  }
-  /* The running chapter: a bar, a heavier weight and a sign before its time, never the colour alone. */
-  .chapters button.running {
-    border-inline-start-color: var(--accent);
-    background: var(--accent-soft);
-    font-weight: 600;
-  }
-  /* The sign has its room in every row, so the times stand in one column. */
-  .at::before {
-    content: '› ';
-    visibility: hidden;
-  }
-  .chapters button.running .at::before {
-    visibility: visible;
-  }
-  .at {
-    font-family: var(--mono);
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-  }
-  .running .at {
-    color: inherit;
-  }
   .problem,
   .loading,
-  .none {
+  .away {
     margin: 0;
     color: var(--muted);
+  }
+  .back {
+    align-self: start;
   }
   .problem {
     color: var(--text);
@@ -441,9 +384,6 @@
     }
     .close {
       min-inline-size: 44px;
-    }
-    .chapters button {
-      align-items: center;
     }
   }
   /* A narrow window has no room to float in: the player is a sheet at its lower edge, whatever place was kept. */
@@ -463,11 +403,6 @@
       .video-float {
         resize: none !important;
       }
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .chapters button {
-      transition: background-color 120ms;
     }
   }
 </style>
