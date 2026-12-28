@@ -6,8 +6,9 @@
 #app[data-box='narrow'] {
   inline-size: 390px;
 }
-/* The buttons of the example itself: the browser's own colours fail the contrast in the dark theme. */
-#app button:not([class*='kit-shell']) {
+/* The buttons of the example itself: the browser's own colours fail the contrast in the dark theme. With no weight, so
+   that a button of the kit looks as the kit says. */
+:where(#app button) {
   min-block-size: 24px;
   padding: 0.15rem 0.6rem;
   background: var(--surface-2);

@@ -1,7 +1,7 @@
 // The shell in a real browser (Chromium): the example page `shell/` is built with Vite, served with a strict CSP, and
 // checked in light and dark in its three forms: which surface stands where, the panels beside or over the content, what
-// is remembered over a reload, F6, the focus, and axe without a finding. jsdom has no layout and no container queries,
-// so `Shell.dom.test.ts` cannot show this. Not part of `pnpm test`: it needs Playwright and axe, which the kit does not
+// is remembered over a reload, F6, the focus, the splitters, the tab strip, the status bar, and axe without a finding. jsdom has no layout and no container queries,
+// so `Shell.dom.svelte.test.ts` cannot show this. Not part of `pnpm test`: it needs Playwright and axe, which the kit does not
 // install.
 //
 //   node ui-kit/browser/shell.browser.cjs        (from the root of appkit, after `pnpm install` in ui-kit)
@@ -214,6 +214,152 @@ async function keys(page, what) {
   assert.equal(await surface(page), 'tabs', `${what}: Shift+F6`);
 }
 
+const width = async (page, name) => (await places(page))[name].w;
+const attribute = (page, selector, name) => page.locator(selector).getAttribute(name);
+
+/** The width of a panel: dragged, by the keys, by the buttons; inside its limits, kept, and given back. */
+async function splitters(page, what) {
+  await page.locator('[data-entry="3"]').click();
+  for (const [name, sign] of [['side', 1], ['aside', -1]]) {
+    const on = `[data-surface="${name}"] [role="separator"]`;
+    const before = await width(page, name);
+    const at = await page.locator(on).boundingBox();
+    const [x, y] = [at.x + at.width / 2, at.y + 300];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + sign * 20, y, { steps: 3 });
+    await page.mouse.move(x + sign * 50, y, { steps: 3 });
+    near(await width(page, name), before + 50, `${what}, ${name}: the panel follows the drag`);
+    await page.mouse.up();
+    near(await width(page, name), before + 50, `${what}, ${name}: and stays`);
+    assert.equal(Number(await attribute(page, on, 'aria-valuenow')), Math.round(before + 50), `${what}, ${name}: the value`);
+    await page.locator(on).focus();
+    await page.keyboard.press(sign === 1 ? 'ArrowLeft' : 'ArrowRight');
+    near(await width(page, name), before + 34, `${what}, ${name}: a step back by the keyboard`);
+    await page.locator(`[data-shell-size="${name}-wider"]`).click();
+    near(await width(page, name), before + 50, `${what}, ${name}: a step by the button`);
+    await page.keyboard.press('Escape');
+  }
+  const kept = await width(page, 'side');
+  await page.reload();
+  near(await width(page, 'side'), kept, `${what}: the width after a reload`);
+  const side = '[data-surface="side"] [role="separator"]';
+  // The shell caps a panel below its largest width when the content would get too little: the value is what is seen.
+  await page.setViewportSize({ width: 1200, height: 844 });
+  await page.locator(side).focus();
+  await page.keyboard.press('End');
+  near(await width(page, 'side'), 300, `${what}: a quarter of the shell at the most`);
+  await page.waitForFunction((s) => document.querySelector(s).getAttribute('aria-valuenow') === '300', side);
+  await page.keyboard.press('ArrowLeft');
+  near(await width(page, 'side'), 284, `${what}: the next step is seen at once`);
+  await page.setViewportSize({ width: FORMS.wide, height: 844 });
+  await page.locator(side).dblclick();
+  near(await width(page, 'side'), 208, `${what}: a double click gives its own width back`);
+  await page.locator(side).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.dataset.shellOpen === 'side');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.dataset.shellClose === 'side');
+}
+
+const order = (page) => page.evaluate(() => [...document.querySelectorAll('[data-tab]')].map((el) => el.dataset.tab));
+/** Pin, drag, scroll, close, and a tab whose thing is gone. */
+async function tabs(page, what, shot) {
+  for (const n of [1, 2, 4]) {
+    await page.locator(`[data-entry="${n}"]`).click();
+    await page.locator(`[data-tab-pin="entry-${n}"]`).click();
+    await page.waitForFunction((id) => document.activeElement?.dataset.tab === id, `entry-${n}`);
+    await page.locator('[data-tab="list"]').click();
+  }
+  assert.deepEqual(await order(page), ['list', 'board', 'inbox', 'entry-1', 'entry-2', 'entry-4'], `${what}: pinned`);
+  const from = await page.locator('[data-tab="entry-4"]').boundingBox();
+  const to = await page.locator('[data-tab="entry-1"]').boundingBox();
+  await page.mouse.move(from.x + 15, from.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(from.x - 10, from.y + 12, { steps: 3 });
+  await page.mouse.move(to.x + 5, to.y + 12, { steps: 5 });
+  await page.mouse.up();
+  const dragged = ['list', 'board', 'inbox', 'entry-4', 'entry-1', 'entry-2'];
+  assert.deepEqual(await order(page), dragged, `${what}: dragged`);
+  assert.equal(await attribute(page, '[data-tab="list"]', 'aria-selected'), 'true', `${what}: the drag opened nothing`);
+  await page.reload();
+  assert.deepEqual(await order(page), dragged, `${what}: after a reload`);
+  await page.locator('[data-tab="entry-1"]').click();
+  await page.locator('.kit-tab-gone').waitFor();
+  await axe(page, `${what}, a thing that is gone`);
+  await shot('tabs');
+
+  // Too narrow for the strip: one line that scrolls, the open tab seen, "More" and the buttons of the view beside it.
+  await page.evaluate(() => (document.getElementById('app').dataset.box = 'narrow'));
+  await page.waitForFunction(() => window.shell.width === 'narrow');
+  await page.locator('[data-tab="list"]').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  const seen = async (id) => {
+    const list = await page.locator('[role="tablist"]').boundingBox();
+    const tab = await page.locator(`[data-tab="${id}"]`).boundingBox();
+    return tab.x >= list.x - 1 && tab.x + tab.width <= list.x + list.width + 1;
+  };
+  assert.ok(await seen('entry-2'), `${what}: the open tab is seen`);
+  assert.ok(!(await seen('list')), `${what}: and the strip scrolled for it`);
+  assert.ok(await page.getByRole('button', { name: 'Export' }).isVisible(), `${what}: the buttons of the view stay`);
+  await page.keyboard.press('Home');
+  assert.ok(await seen('list'), `${what}: the tab with the focus is seen`);
+  await page.locator('[data-pop="tabs"] button').first().click();
+  await page.locator('.kit-pop-box.placed').waitFor();
+  await axe(page, `${what}, more`);
+  await shot('tabs-more');
+  await page.getByRole('button', { name: 'Move right: Entry 4' }).click();
+  assert.deepEqual((await order(page)).slice(3), ['entry-1', 'entry-4', 'entry-2'], `${what}: moved by a press`);
+  assert.ok(await page.locator('.kit-pop-box.placed').isVisible(), `${what}: and the list stays open`);
+  await page.getByRole('button', { name: 'Close tab: Entry 1' }).click();
+  assert.deepEqual((await order(page)).slice(3), ['entry-4', 'entry-2'], `${what}: closed by a press`);
+  await page.waitForFunction(() => document.activeElement?.dataset.tab === 'entry-4');
+  await page.evaluate(() => delete document.getElementById('app').dataset.box);
+  await page.waitForFunction(() => window.shell.width === 'wide');
+}
+
+/** The popover of a field: over the bar, inside the window, closed by Escape alone. */
+async function status(page, what, shot) {
+  const hub = page.locator('[data-status="hub"] button').first();
+  const text = await hub.textContent();
+  await page.waitForFunction((was) => document.querySelector('[data-status="hub"] button').textContent !== was, text);
+  await hub.click();
+  await page.locator('[data-status="hub"] .kit-pop-box.placed').waitFor();
+  const [bar, box] = [(await places(page)).status, await page.locator('[data-status="hub"] .kit-pop-box').boundingBox()];
+  assert.ok(box.y + box.height <= bar.t + 6 && box.y >= 0 && box.x >= 0, `${what}: over its field`);
+  await axe(page, what);
+  await shot('status');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'again', `${what}: Tab goes into it`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.closest('[data-status="hub"]') && document.activeElement.tagName === 'BUTTON');
+  assert.equal(await attribute(page, '[data-status="hub"] button', 'aria-expanded'), 'false', `${what}: Escape closes it`);
+  await hub.click();
+  await page.locator('[data-status="hub"] .kit-pop-box.placed').waitFor();
+  await hub.click();
+  await page.waitForFunction(() => document.querySelector('[data-status="hub"] button').getAttribute('aria-expanded') === 'false');
+  await page.locator('[data-status="help"] button').first().click();
+  await page.locator('[data-status="help"] .kit-pop-box.placed').waitFor();
+  const right = await page.locator('[data-status="help"] .kit-pop-box').boundingBox();
+  assert.ok(right.x + right.width <= FORMS.wide, `${what}: inside the window`);
+  await page.mouse.click(700, 400);
+  await page.waitForFunction(() => document.querySelector('[data-status="help"] button').getAttribute('aria-expanded') === 'false');
+
+  // Over a drawer: Escape closes the popover and leaves the drawer, the next one closes that.
+  await page.evaluate(() => (document.getElementById('app').dataset.box = 'medium'));
+  await page.waitForFunction(() => window.shell.width === 'medium');
+  await page.evaluate(() => window.shell.set('side', true));
+  await hub.click();
+  await page.locator('[data-status="hub"] .kit-pop-box.placed').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.shell.drawer), 'side', `${what}: the drawer stays`);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.shell.drawer), null, `${what}: and goes with the next`);
+  await page.evaluate(() => delete document.getElementById('app').dataset.box);
+  await page.waitForFunction(() => window.shell.width === 'wide');
+}
+
 async function round(browser, base, scheme) {
   const context = await browser.newContext({ viewport: { width: FORMS.wide, height: 844 }, colorScheme: scheme });
   const page = await context.newPage();
@@ -225,6 +371,11 @@ async function round(browser, base, scheme) {
   };
   await page.goto(base);
   await keys(page, `${scheme}, keys`);
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await splitters(page, `${scheme}, width`);
+  await tabs(page, `${scheme}, tabs`, shot);
+  await status(page, `${scheme}, status`, shot);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await wide(page, `${scheme}, wide`, shot);

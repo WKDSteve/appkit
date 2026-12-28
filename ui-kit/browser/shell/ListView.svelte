@@ -1,6 +1,7 @@
 <script lang="ts">
   import { shellOf } from '../../src/shellState.svelte';
 
+  let { onchoose }: { onchoose: (n: number) => void } = $props();
   const shell = shellOf();
   let chosen = $state<number | null>(null);
   $effect(() =>
@@ -19,6 +20,7 @@
   );
   function choose(n: number): void {
     chosen = n;
+    onchoose(n);
     shell?.set('aside', true);
   }
 </script>

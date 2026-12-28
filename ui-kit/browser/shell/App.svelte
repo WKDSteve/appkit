@@ -1,11 +1,17 @@
 <script lang="ts">
   import Shell from '../../src/Shell.svelte';
   import { fill } from '../../src/i18n';
-  import { shellTexts, type RailItem, type ShellState } from '../../src/shellState.svelte';
+  import { tabPanel, type PinnedTabs, type Tab } from '../../src/pinnedTabs.svelte';
+  import { shellTexts, type RailItem, type ShellKey, type ShellState } from '../../src/shellState.svelte';
+  import StatusBar from '../../src/StatusBar.svelte';
+  import type { StatusField } from '../../src/statusField';
+  import TabGone from '../../src/TabGone.svelte';
+  import TabStrip from '../../src/TabStrip.svelte';
   import DocumentView from './DocumentView.svelte';
   import ListView from './ListView.svelte';
 
-  let { shell }: { shell: ShellState } = $props();
+  let { shell, pinned }: { shell: ShellState; pinned: PinnedTabs } = $props();
+  const t = (key: ShellKey, params?: Record<string, string>) => fill(shellTexts.en[key], params);
   let area = $state('tasks');
   const areas = [
     ['tasks', 'Tasks'],
@@ -13,6 +19,28 @@
     ['documents', 'Documents'],
     ['learning', 'Learning'],
   ] as const;
+  const views: Tab[] = ['List', 'Board', 'Inbox'].map((label) => ({ id: label.toLowerCase(), label, href: `#view=${label}` }));
+  let tab = $state('list');
+  let offer = $state<Tab | null>(null);
+  /** Entry 1 was deleted meanwhile. */
+  const gone = (id: string) => id === 'entry-1';
+  const thing = $derived(pinned.list.find((one) => one.id === tab));
+
+  let ago = $state(12);
+  let saved = $state(true);
+  const fields: StatusField[] = $derived([
+    { id: 'vault', label: 'Vault', text: 'example' },
+    { id: 'hub', label: 'Hub', text: `${ago} s ago`, tone: 'ok', popover: hub, refresh: { every: 1000, ask: () => ago++ } },
+    {
+      id: 'save',
+      label: 'Changes',
+      text: saved ? 'saved' : 'not saved',
+      tone: saved ? 'ok' : 'error',
+      onselect: () => (saved = !saved),
+      ...(saved ? {} : { say: 'Your last change was not saved' }),
+    },
+    { id: 'help', label: 'Help', text: 'Help', popover: help, end: true },
+  ]);
   const rail: RailItem[] = $derived(
     areas.map(([id, label]) => ({
       id,
@@ -35,10 +63,16 @@
     <path d="M5 2.5h5l3.5 3.5v9.5H5zM10 2.5V6h3.5" />
   </svg>
 {/snippet}
+{#snippet hub()}
+  <p>The hub answers. <button type="button" id="again">Ask again</button></p>
+{/snippet}
+{#snippet help()}
+  <p>F6 goes to the next part of the window.</p>
+{/snippet}
 
 <Shell
   {shell}
-  t={(key, params) => fill(shellTexts.en[key], params)}
+  {t}
   {rail}
   railEnd={[{ id: 'options', label: 'Options', icon: box, onselect: () => {} }]}
 >
@@ -46,12 +80,27 @@
     <div class="bar"><strong>example</strong> <button type="button">Work</button> <button type="button">Help</button></div>
   {/snippet}
   {#snippet tabs()}
-    <button type="button">List</button> <button type="button">Board</button>
+    <TabStrip label="Views" tabs={views} {pinned} current={tab} panel="view" {t} {gone} offer={shell.isOpen('aside') ? offer : null} onselect={(one) => (tab = one.id)}>
+      {#snippet actions()}<button type="button">Export</button>{/snippet}
+    </TabStrip>
   {/snippet}
   {#snippet status()}
-    <div class="bar">vault: example <button type="button">hub, 12 s ago</button></div>
+    <StatusBar {fields} />
   {/snippet}
-  {#if area === 'documents'}<DocumentView />{:else}<ListView />{/if}
+  <div {...tabPanel('view', tab)}>
+    {#if area === 'documents'}<DocumentView />
+    {:else if thing && gone(thing.id)}
+      <h1>{thing.label}</h1>
+      <TabGone
+        label={thing.label}
+        {t}
+        onclose={() => {
+          pinned.unpin(thing.id);
+          tab = 'list';
+        }}
+      />
+    {:else}<ListView onchoose={(entry) => (offer = { id: `entry-${entry}`, label: `Entry ${entry}`, href: `#entry=${entry}` })} />{/if}
+  </div>
 </Shell>
 
 <style>

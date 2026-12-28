@@ -15,7 +15,9 @@ import {
 } from './shell-places';
 
 export { SHELL_SIZES, type ShellPart, type ShellWidth } from './shell-places';
+export { isOwnAddress, PinnedTabs, tabId, tabPanel, type Tab, type TabStore } from './pinnedTabs.svelte';
 export { shellTexts, type ShellKey } from './shell-words';
+export type { StatusField, StatusTone } from './statusField';
 
 /** One area of the app in the rail. */
 export interface RailItem {
