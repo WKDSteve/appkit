@@ -86,13 +86,16 @@ async fn the_running_hub_gives_a_link_that_pairs_a_page() {
 async fn without_a_hub_or_with_the_file_of_another_app_there_is_no_link() {
     let dir = Scratch::new("frame-none");
     let ask = || frame::pairing(&DEMO_IDENTITY, &dir);
-    assert!(ask().await.unwrap_err().contains("no hub is running"));
+    let none = ask().await.unwrap_err();
+    assert!(none.none_runs && none.why.contains("no hub is running"));
     let mut other = record(1, "ab");
     other.app = "other-desktop".to_owned();
     registry::write_record(&dir, &other).unwrap();
-    assert!(ask().await.unwrap_err().contains("not from this app"));
+    let foreign = ask().await.unwrap_err();
+    assert!(!foreign.none_runs && foreign.why.contains("not from this app"));
     registry::write_record(&dir, &record(1, "ab")).unwrap();
-    assert!(ask().await.unwrap_err().contains("no control secret"));
+    let half = ask().await.unwrap_err();
+    assert!(half.none_runs && half.why.contains("no control secret"));
 }
 
 /// The port of a `hub.json` that was left behind is another program's now. It answers `hello` as `says` and keeps what
@@ -139,7 +142,7 @@ async fn another_program_on_the_port_never_gets_the_control_secret() {
                 }
             }
         });
-        let why = frame::pairing(&DEMO_IDENTITY, &dir).await.unwrap_err();
+        let why = frame::pairing(&DEMO_IDENTITY, &dir).await.unwrap_err().why;
         assert!(why.contains("not") && why.contains("port"), "{name}: {why}");
         done.send(()).unwrap();
         let heard = program.join().unwrap();

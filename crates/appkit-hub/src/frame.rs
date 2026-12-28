@@ -141,6 +141,37 @@ fn stays(
     }
 }
 
+/// Why the hub was not asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAsked {
+    /// No hub runs, as its files say: an app may add how to start one.
+    pub none_runs: bool,
+    /// A text for the person at the terminal.
+    pub why: String,
+}
+
+impl From<String> for NotAsked {
+    fn from(why: String) -> Self {
+        Self {
+            none_runs: false,
+            why,
+        }
+    }
+}
+
+impl From<NotAsked> for String {
+    fn from(not: NotAsked) -> Self {
+        not.why
+    }
+}
+
+fn none_runs(why: &str) -> NotAsked {
+    NotAsked {
+        none_runs: true,
+        why: why.to_owned(),
+    }
+}
+
 /// What the running hub answered to [`control`].
 #[derive(Debug)]
 pub struct Answer {
@@ -162,41 +193,51 @@ pub async fn control(
     dir: &Path,
     path: &str,
     body: &str,
-) -> Result<Answer, String> {
+) -> Result<Answer, NotAsked> {
     let record = registry::read_record(dir)
         .map_err(|e| e.to_string())?
-        .ok_or("no hub is running (no hub.json)")?;
+        .ok_or_else(|| none_runs("no hub is running (no hub.json)"))?;
     if record.app != identity.app {
-        return Err("hub.json is not from this app".to_owned());
+        return Err("hub.json is not from this app".to_owned().into());
     }
     let secret = registry::read_secret(dir)
         .map_err(|e| e.to_string())?
-        .ok_or("no control secret: the hub is not running")?;
+        .ok_or_else(|| none_runs("no control secret: the hub is not running"))?;
     let port = record.port;
 
     let hello = client::request(port, "GET", &identity.route("hello"), &[], "")
         .await
         .map_err(|e| format!("the hub does not answer on port {port}: {e}"))?;
-    let doc: Value = serde_json::from_str(&hello.body).map_err(|_| "not a hub on that port")?;
+    let doc: Value =
+        serde_json::from_str(&hello.body).map_err(|_| "not a hub on that port".to_owned())?;
     if doc["app"] != identity.app || doc["instance"].as_str() != Some(record.instance.as_str()) {
         return Err(format!(
             "port {port} is not the hub of hub.json (a stale file, or another program)"
-        ));
+        )
+        .into());
     }
 
+    let (status, body) = post(port, &secret, path, body)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Answer { port, status, body })
+}
+
+/// The request itself, to a hub that said who it is: its status and its body (`Null` when it is not JSON).
+pub(crate) async fn post(
+    port: u16,
+    secret: &str,
+    path: &str,
+    body: &str,
+) -> std::io::Result<(u16, Value)> {
     let auth = format!("Bearer {secret}");
     let headers = [
         ("Content-Type", "application/json"),
         ("Authorization", auth.as_str()),
     ];
-    let reply = client::request(port, "POST", path, &headers, body)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Answer {
-        port,
-        status: reply.status,
-        body: serde_json::from_str(&reply.body).unwrap_or(Value::Null),
-    })
+    let reply = client::request(port, "POST", path, &headers, body).await?;
+    let doc = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
+    Ok((reply.status, doc))
 }
 
 /// A new one-time pairing code of the hub that runs.
@@ -222,15 +263,14 @@ const PAIR: &str = "/#pair=";
 /// # Errors
 ///
 /// As [`control`], or the hub refused.
-pub async fn pairing(identity: &AppIdentity, dir: &Path) -> Result<Pairing, String> {
+pub async fn pairing(identity: &AppIdentity, dir: &Path) -> Result<Pairing, NotAsked> {
     let answer = control(identity, dir, "/api/control/pair", "{}").await?;
     if answer.status != 200 {
-        return Err(format!(
-            "the hub refused the request (HTTP {})",
-            answer.status
-        ));
+        return Err(format!("the hub refused the request (HTTP {})", answer.status).into());
     }
-    let code = answer.body["code"].as_str().ok_or("the hub sent no code")?;
+    let code = answer.body["code"]
+        .as_str()
+        .ok_or_else(|| "the hub sent no code".to_owned())?;
     Ok(Pairing {
         port: answer.port,
         code: code.to_owned(),

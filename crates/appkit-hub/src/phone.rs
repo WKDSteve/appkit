@@ -12,7 +12,6 @@ use appkit_core::identity::AppIdentity;
 use appkit_core::registry;
 use serde_json::Value;
 
-use crate::client;
 
 /// The way the phone will use to reach the hub, for the address in the link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,23 +353,12 @@ async fn control(dir: &Path, identity: &AppIdentity) -> Result<(u16, String), St
 }
 
 async fn post(port: u16, secret: &str, path: &str, body: &str) -> Result<Value, String> {
-    let auth = format!("Bearer {secret}");
-    let reply = client::request(
-        port,
-        "POST",
-        path,
-        &[
-            ("Authorization", auth.as_str()),
-            ("Content-Type", "application/json"),
-        ],
-        body,
-    )
-    .await
-    .map_err(|e| format!("the hub does not answer: {e}"))?;
-    let doc: Value = serde_json::from_str(&reply.body).unwrap_or(Value::Null);
-    if reply.status != 200 {
+    let (status, doc) = crate::frame::post(port, secret, path, body)
+        .await
+        .map_err(|e| format!("the hub does not answer: {e}"))?;
+    if status != 200 {
         let code = doc["error"]["code"].as_str().unwrap_or("http_error");
-        return Err(format!("the hub refused ({}): {code}", reply.status));
+        return Err(format!("the hub refused ({status}): {code}"));
     }
     Ok(doc)
 }
