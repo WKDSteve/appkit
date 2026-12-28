@@ -128,6 +128,32 @@ written (`appkit_hub::instance::start_lock`, the file `hub.start.lock` beside it
 same moment both find no hub, and when a stranger holds the wanted port each comes up on a free one. The system
 frees the lock when the process ends, also after a crash; the file stays and says nothing by itself.
 
+## At work: `busy/<id>.json` in the state folder
+
+hub-desktop can update an app without a click, for a person who switched that on. It must not do so in the middle of
+work, so an app says that it runs and what it has open: `appkit_core::beat`.
+
+```rust
+let family = beat::state_dir(&vars);
+let beat = family.and_then(|dir| beat::Announcer::start(&dir, "tasks").ok()); // keep it until the app ends
+if let Some(beat) = &beat {
+    beat.set(beat::Doing::Unsaved);
+}
+```
+
+The file is `$XDG_STATE_HOME/appkit-family/busy/<id>.json` (else `~/.local/state/appkit-family/...`, also on Windows),
+`<id>` the id hub-desktop has for the app:
+
+```json
+{"at":1798480000,"reason":"unsaved","pid":4242,"started":1798470000}
+```
+
+- `at` is renewed every 30 seconds. After two minutes without a new one the app counts as gone.
+- `reason` is `idle`, `unsaved`, `recording`, `playback` or `testrun`; a word the reader does not know counts as work.
+- When the app ends, `at` becomes `0` and `reason` `ended`. **The file is not removed**: an app without one never said
+  anything, and hub-desktop never updates it without a click.
+- It holds no path and nothing a person wrote. `pid` and `started` are for a person who reads it; nobody compares them.
+
 ## The API
 
 ```rust
