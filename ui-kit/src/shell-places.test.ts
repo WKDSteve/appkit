@@ -33,7 +33,7 @@ describe('withView', () => {
     let places = withView(NO_PLACES, 'list', { side: false, sideSize: 200 });
     places = withView(places, 'board', { aside: true });
     places = withView(places, 'list', { sideSize: undefined });
-    expect(places).toEqual({ icons: false, views: { list: { side: false }, board: { aside: true } } });
+    expect(places).toStrictEqual({ icons: false, views: { list: { side: false }, board: { aside: true } } });
     expect(NO_PLACES.views).toEqual({});
   });
 

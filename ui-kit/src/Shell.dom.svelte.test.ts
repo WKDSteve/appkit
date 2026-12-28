@@ -41,7 +41,7 @@ const LIST: ShellView = {
 };
 
 let app: ReturnType<typeof mount> | undefined;
-let resized: (() => void) | undefined;
+const observers = new Set<() => void>();
 let store: Memory;
 let shell: ShellState;
 const areas = vi.fn();
@@ -51,12 +51,12 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(callback: () => void) {
-        resized = callback;
+      constructor(readonly callback: () => void) {}
+      observe(): void {
+        observers.add(this.callback);
       }
-      observe(): void {}
       disconnect(): void {
-        resized = undefined;
+        observers.delete(this.callback);
       }
     },
   );
@@ -92,7 +92,7 @@ function start(view: ShellView | null = LIST, rail?: RailItem[]): void {
 /** What the container query of `shell.css` does. */
 function form(width: ShellWidth): void {
   get('.kit-shell-frame')!.style.setProperty('--shell-form', width);
-  resized!();
+  for (const tell of [...observers]) tell();
   flushSync();
 }
 function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
@@ -309,6 +309,55 @@ it('gives the content the focus of a panel that the new form does not show', asy
   expect(surface('side')!.hidden).toBe(false);
 });
 
+it('the splitter and its buttons set the width of a panel: seen at once, kept at the end', async () => {
+  start();
+  shell.set('aside', true);
+  flushSync();
+  const wide = { side: 208, aside: 344 };
+  for (const part of ['side', 'aside'] as const) {
+    const seen = () => get('.kit-shell-frame')!.style.getPropertyValue(`--shell-${part}-size`);
+    surface(part)!.getBoundingClientRect = () => ({ width: parseInt(seen() || String(wide[part]), 10) }) as DOMRect;
+    const splitter = surface(part)!.querySelector<HTMLElement>('[role="separator"]')!;
+    expect(splitter.getAttribute('aria-label')).toBe(`Width: ${part === 'side' ? 'In Tasks' : 'Entry 7'}`);
+    get(`[data-shell-size="${part}-wider"]`)!.click();
+    await settle();
+    expect(seen()).toBe(`${wide[part] + 16}px`);
+    expect(shell.size(part)).toBe(wide[part] + 16);
+    for (let i = 0; i < 2; i++) {
+      get(`[data-shell-size="${part}-narrower"]`)!.click();
+      await settle();
+    }
+    expect(shell.size(part)).toBeLessThan(wide[part]);
+    // The way of a drag is only drawn: the storage hears of its end alone.
+    const kept = store.kept.get('app.shell');
+    const point = async (type: string, x: number) => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0 });
+      Object.defineProperty(e, 'pointerId', { value: 1 });
+      splitter.dispatchEvent(e);
+      await settle();
+    };
+    await point('pointerdown', 500);
+    await point('pointermove', part === 'side' ? 560 : 440);
+    expect(seen()).toBe(`${wide[part] - 16 + 60}px`);
+    expect(store.kept.get('app.shell')).toBe(kept);
+    await point('pointerup', part === 'side' ? 560 : 440);
+    expect(shell.size(part)).toBe(wide[part] - 16 + 60);
+    press('Delete');
+    await settle();
+    expect(shell.size(part)).toBeNull();
+    expect(seen()).toBe('');
+  }
+  surface('side')!.querySelector<HTMLElement>('[role="separator"]')!.focus();
+  press('Enter');
+  await settle();
+  expect(surface('side')!.hidden).toBe(true);
+  expect(document.activeElement).toBe(get('[data-shell-open="side"]'));
+  form('narrow');
+  shell.set('aside', true);
+  await settle();
+  expect(document.querySelectorAll('[role="separator"], [data-shell-size]')).toHaveLength(0);
+});
+
 it('F6 goes through the surfaces that are seen, to where the focus was, and Shift+F6 back', () => {
   start();
   get('#entry')!.focus();
@@ -365,10 +414,10 @@ it('the rail leads to an area: by the app, or by the browser when a key is held'
 
 it('the way to skip leads to the content and leaves the address alone', () => {
   start();
-  const before = location.href;
-  get('.kit-shell-skip')!.click();
+  const e = new MouseEvent('click', { bubbles: true, cancelable: true });
+  get('.kit-shell-skip')!.dispatchEvent(e);
   expect(document.activeElement).toBe(surface('main'));
-  expect(location.href).toBe(before);
+  expect(e.defaultPrevented).toBe(true);
 });
 
 it('has the same words in both languages', () => {

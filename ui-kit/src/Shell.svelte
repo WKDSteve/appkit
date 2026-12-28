@@ -7,8 +7,9 @@
   // What opens or folds a panel by a key of its own is the app's (`shell.toggle('side')`), with its other shortcuts.
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import './shell.css';
-  import { nextSurface } from './shell-places';
+  import { nextSurface, SHELL_SIZES } from './shell-places';
   import { provideShell, type RailItem, type ShellKey, type ShellPart, type ShellState, type ShellWidth } from './shellState.svelte';
+  import Splitter from './Splitter.svelte';
   import { tooltip } from './tooltip';
 
   let {
@@ -41,8 +42,19 @@
   const uid = $props.id();
   const view = $derived(shell.view);
   const drawer = $derived(shell.drawer);
-  const sideSize = $derived(shell.size('side'));
-  const asideSize = $derived(shell.size('aside'));
+
+  // ── the widths of the panels ───────────────────────────────────────────────────────────────────────────────────
+
+  let panels = $state<Record<ShellPart, HTMLElement | undefined>>({ side: undefined, aside: undefined });
+  const splitters = $state<Record<ShellPart, Splitter | undefined>>({ side: undefined, aside: undefined });
+  /** The width a panel has while its splitter moves; kept is only where it ends. */
+  const moving = $state<Record<ShellPart, number | null>>({ side: null, aside: null });
+  const sideSize = $derived(moving.side ?? shell.size('side'));
+  const asideSize = $derived(moving.aside ?? shell.size('aside'));
+  function resize(part: ShellPart, px: number | null, done: boolean): void {
+    moving[part] = done ? null : px;
+    if (done) shell.setSize(part, px);
+  }
 
   // The form is read from the stylesheet (`--shell-form`), which alone knows the limits.
   function measure(): void {
@@ -205,6 +217,39 @@
   {/if}
 {/snippet}
 
+<!-- The way to another width without dragging. By the keyboard it is the splitter itself, so these take no stop. -->
+{#snippet sizes(part: ShellPart, label: string)}
+  {#if shell.width !== 'narrow'}
+    {#each [['narrower', -1, '−'], ['wider', 1, '+']] as const as [what, way, sign] (what)}
+      <button
+        type="button"
+        class="kit-shell-button kit-shell-size"
+        data-shell-size="{part}-{what}"
+        tabindex="-1"
+        aria-label={t(`kit.shell.${what}`, { name: label })}
+        use:tooltip={t(`kit.shell.${what}`, { name: label })}
+        onclick={() => splitters[part]?.step(way)}><span aria-hidden="true">{sign}</span></button
+      >
+    {/each}
+  {/if}
+{/snippet}
+
+{#snippet splitter(part: ShellPart, label: string)}
+  {@const panel = panels[part]}
+  {#if panel && shell.width !== 'narrow' && shell.isOpen(part)}
+    <Splitter
+      bind:this={splitters[part]}
+      {panel}
+      edge={part === 'side' ? 'end' : 'start'}
+      label={t('kit.shell.size', { name: label })}
+      min={SHELL_SIZES[part].min}
+      max={SHELL_SIZES[part].max}
+      onsize={(px, done) => resize(part, px, done)}
+      onfold={() => void press(part, false)}
+    />
+  {/if}
+{/snippet}
+
 {#snippet closes(part: ShellPart, label: string)}
   <button
     type="button"
@@ -267,7 +312,9 @@
     {#if view?.side}
       {@const side = view.side}
       <aside
+        id="{uid}-side"
         class="kit-shell-panel kit-shell-side"
+        bind:this={panels.side}
         data-surface="side"
         aria-label={side.label}
         tabindex="-1"
@@ -275,6 +322,7 @@
       >
         <div class="kit-shell-panel-head">
           <h2>{side.label}</h2>
+          {@render sizes('side', side.label)}
           {@render closes('side', side.label)}
         </div>
         <div class="kit-shell-panel-body">
@@ -296,6 +344,7 @@
             </details>
           {/each}
         </div>
+        {@render splitter('side', side.label)}
       </aside>
     {/if}
 
@@ -325,7 +374,9 @@
     {#if view?.aside}
       {@const aside = view.aside}
       <aside
+        id="{uid}-aside"
         class="kit-shell-panel kit-shell-aside"
+        bind:this={panels.aside}
         data-surface="aside"
         aria-label={aside.label}
         tabindex="-1"
@@ -333,9 +384,11 @@
       >
         <div class="kit-shell-panel-head">
           {#if aside.head}{@render aside.head()}{:else}<h2>{aside.label}</h2>{/if}
+          {@render sizes('aside', aside.label)}
           {@render closes('aside', aside.label)}
         </div>
         <div class="kit-shell-panel-body">{@render aside.content()}</div>
+        {@render splitter('aside', aside.label)}
       </aside>
     {/if}
 

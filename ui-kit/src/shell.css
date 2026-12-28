@@ -147,6 +147,7 @@
 }
 /* The two panels. The widths a person chose are capped by the shell's own, so that the content keeps room. */
 .kit-shell-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -239,6 +240,9 @@
   border: 0;
   border-radius: var(--radius);
   cursor: pointer;
+}
+.kit-shell-size {
+  min-inline-size: 24px;
 }
 .kit-shell-button:hover {
   background: var(--surface-2);
