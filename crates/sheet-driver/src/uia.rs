@@ -7,8 +7,9 @@
 
 use std::time::{Duration, Instant};
 
-use windows::core::{BOOL, BSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::core::{BOOL, BSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
@@ -16,6 +17,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
@@ -27,15 +31,20 @@ use windows::Win32::UI::Accessibility::{
     UIA_InvokePatternId, UIA_NamePropertyId, UIA_RangeValuePatternId, UIA_SelectionItemPatternId,
     UIA_TextControlTypeId, UIA_TogglePatternId, UIA_ValuePatternId, UIA_WindowPatternId,
 };
-use windows::Win32::UI::HiDpi::{GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::HiDpi::{
+    GetWindowDpiAwarenessContext, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-    SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos, GWL_EXSTYLE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, WS_EX_TOOLWINDOW,
 };
 
 use crate::keys::Chord;
+use crate::pick;
 use crate::press::{self, Target};
-use crate::protocol::{By, Desktop, Node, Seen, Tree};
+use crate::protocol::{By, Desktop, Node, Picked, Running, Seen, Tree};
 
 /// `PW_CLIENTONLY | PW_RENDERFULLCONTENT`: the client area only (the bitmap has its size; without the flag the
 /// window is drawn from its frame, and the title bar pushes the bottom edge out of the picture), and also what the
@@ -52,6 +61,8 @@ pub struct Uia {
     root: Option<IUIAutomationElement>,
     /// The app's process: its own windows are never "another program's".
     pid: Option<u32>,
+    /// The tree read last, each element with its node: what `pick` points at.
+    read: Vec<(IUIAutomationElement, Node)>,
 }
 
 struct Search {
@@ -105,6 +116,62 @@ fn windows(pid: Option<u32>, title: Option<&str>, first: bool, skip: Option<u32>
 
 fn find_window(pid: u32, title: Option<&str>) -> Option<isize> {
     windows(Some(pid), title, true, None).first().copied()
+}
+
+fn title_of(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    // SAFETY: a window handle; the buffer outlives the call and the length is taken from it.
+    let length = unsafe { GetWindowTextW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)])
+}
+
+fn pid_of(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: a window handle and a local to write to; a handle that is gone leaves 0.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut pid)) };
+    pid
+}
+
+/// Whether a person sees this window as one of a program: no tool window (a tooltip, a palette) and not one the system
+/// hides (an app of the store that sleeps, a window on another desktop).
+fn is_a_choice(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: a window handle and a local of the size named; an older system knows no cloaking and leaves 0.
+    let style = unsafe {
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            u32::try_from(size_of::<u32>()).unwrap_or(4),
+        );
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+    };
+    cloaked == 0 && style & isize::try_from(WS_EX_TOOLWINDOW.0).unwrap_or(0) == 0
+}
+
+/// The file name of the program of a process, empty when the system does not tell (one of an administrator).
+fn program_of(pid: u32) -> String {
+    let mut buffer = [0u16; 1024];
+    let mut length = 1024u32;
+    // SAFETY: the least right there is, only the name is asked for; the handle is closed again, and the buffer
+    // outlives the call.
+    let known = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).is_ok_and(|process| {
+            let named = QueryFullProcessImageNameW(
+                process,
+                PROCESS_NAME_WIN32,
+                PWSTR(buffer.as_mut_ptr()),
+                &raw mut length,
+            );
+            let _ = CloseHandle(process);
+            named.is_ok()
+        })
+    };
+    if !known {
+        return String::new();
+    }
+    let path = String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)]);
+    path.rsplit('\\').next().unwrap_or_default().to_owned()
 }
 
 fn text(e: &windows::core::Error) -> String {
@@ -347,7 +414,96 @@ fn seen(mut found: Vec<IUIAutomationElement>, name: &str, by: By) -> Result<Opti
     }
 }
 
+impl Uia {
+    /// Where each element of the tree read last is on the screen; `None` for one that is not seen.
+    fn rects(&self) -> Vec<Option<RECT>> {
+        self.read
+            .iter()
+            .map(|(e, _)| {
+                // SAFETY: a counted reference; what went away meanwhile is nowhere.
+                unsafe {
+                    if e.CurrentIsOffscreen().is_ok_and(|off| off.as_bool()) {
+                        return None;
+                    }
+                    e.CurrentBoundingRectangle().ok()
+                }
+            })
+            .map(|r| r.filter(|r| r.right > r.left && r.bottom > r.top))
+            .collect()
+    }
+}
+
 impl Desktop for Uia {
+    fn running(&mut self) -> Result<Vec<Running>, String> {
+        let own = std::process::id();
+        Ok(windows(None, None, false, Some(own))
+            .into_iter()
+            .map(|hwnd| (hwnd, HWND(hwnd as *mut _)))
+            .filter(|(_, handle)| is_a_choice(*handle))
+            .filter_map(|(hwnd, handle)| {
+                let title = title_of(handle);
+                let pid = pid_of(handle);
+                if title.is_empty() || pid == 0 {
+                    return None;
+                }
+                Some(Running {
+                    id: u64::try_from(hwnd).ok()?,
+                    pid,
+                    title,
+                    program: program_of(pid),
+                    // SAFETY: a window handle, only read.
+                    minimized: unsafe { IsIconic(handle) }.as_bool(),
+                })
+            })
+            // the desktop itself is a window of the shell
+            .filter(|w| {
+                !(w.title == "Program Manager" && w.program.eq_ignore_ascii_case("explorer.exe"))
+            })
+            .collect())
+    }
+
+    fn attach(&mut self, id: u64, pid: u32) -> Result<(u32, u32), String> {
+        let hwnd = isize::try_from(id).map_err(|_| "no such window".to_owned())?;
+        let handle = HWND(hwnd as *mut _);
+        // the system gives a handle to another window once its own is gone
+        if pid == 0 || pid_of(handle) != pid {
+            return Err("the window is gone (did the program end?)".to_owned());
+        }
+        // SAFETY: a window handle, only read.
+        if unsafe { IsIconic(handle) }.as_bool() {
+            return Err("the window is minimized: a minimized window does not answer".to_owned());
+        }
+        let automation = self.automation()?;
+        // SAFETY: the same handle, the result is a counted reference.
+        let root = unsafe { automation.ElementFromHandle(handle) }
+            .map_err(|e| format!("the window has no automation tree: {}", text(&e)))?;
+        self.hwnd = Some(hwnd);
+        self.pid = Some(pid);
+        self.root = Some(root);
+        self.read.clear();
+        let mut r = RECT::default();
+        // SAFETY: the same handle and a local to write to; measured as `open` sizes, in the pixels of this process.
+        unsafe { GetWindowRect(handle, &raw mut r) }.map_err(|e| text(&e))?;
+        let side = |n: i32| u32::try_from(n).unwrap_or(0).max(1);
+        Ok((side(r.right - r.left), side(r.bottom - r.top)))
+    }
+
+    fn pick(&mut self, wait: Duration) -> Result<Picked, String> {
+        let hwnd = HWND(self.window()?.hwnd as *mut _);
+        // the rectangles, the pointer and the frame in the real pixels of the screen, whatever its scale
+        // SAFETY: the context of this thread is put back before the function returns.
+        let before =
+            unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let rects = self.rects();
+        let nodes: Vec<Node> = self.read.iter().map(|(_, n)| n.clone()).collect();
+        let picked = pick::pick(hwnd, &nodes, &rects, wait);
+        if !before.0.is_null() {
+            // SAFETY: the context this thread had before.
+            unsafe { SetThreadDpiAwarenessContext(before) };
+        }
+        picked
+    }
+
     fn open(
         &mut self,
         pid: u32,
@@ -581,6 +737,11 @@ impl Desktop for Uia {
             });
         }
         let title = nodes.first().map(|n| n.name.clone()).unwrap_or_default();
+        self.read = found
+            .into_iter()
+            .map(|(e, _)| e)
+            .zip(nodes.iter().cloned())
+            .collect();
         Ok(Tree { title, nodes, cut })
     }
 
@@ -811,13 +972,16 @@ mod scan_tests {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
-        RegisterClassW, ShowWindow, TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
-        WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW,
+        FindWindowW, GetWindowRect, PeekMessageW, PostMessageW, RegisterClassW, ShowWindow,
+        TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWNOACTIVATE, WM_LBUTTONUP, WM_MOUSEMOVE,
+        WM_RBUTTONUP, WNDCLASSW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
     };
 
-    use super::Uia;
-    use crate::protocol::Desktop;
+    use super::{pid_of, title_of, Uia};
+    use crate::pick::OVER;
+    use crate::protocol::{Desktop, Picked};
 
     extern "system" fn plain(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         // SAFETY: the messages of a window this test made, answered on its own thread.
@@ -946,6 +1110,136 @@ mod scan_tests {
         });
         assert!(!name.is_empty(), "the field has a name");
         assert_eq!(seen.as_deref(), Some("Grün & more"));
+    }
+
+    /// The test window by its class.
+    fn test_window() -> HWND {
+        // SAFETY: only looks a window up.
+        unsafe { FindWindowW(w!("appkit-sheet-driver-scan-test"), None) }.expect("the test window")
+    }
+
+    fn rect_of(hwnd: HWND) -> windows::Win32::Foundation::RECT {
+        let mut r = Default::default();
+        // SAFETY: a window handle and a local to write to, in the real pixels of the screen.
+        unsafe {
+            super::SetThreadDpiAwarenessContext(super::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            GetWindowRect(hwnd, &raw mut r).expect("its place");
+        }
+        r
+    }
+
+    /// Points at the middle of the button "Save" with the messages of a mouse (the pointer of the person stays where
+    /// it is) and then sends `last`; whether the frame was around the button before.
+    fn point(last: u32) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let owner = test_window();
+            // SAFETY: only looks a child window up.
+            let save = unsafe { FindWindowExW(Some(owner), None, w!("BUTTON"), w!("Save")) }
+                .expect("the button");
+            let button = rect_of(save);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let find = |title: PCWSTR| loop {
+                // SAFETY: only looks a window up.
+                if let Ok(found) = unsafe { FindWindowW(None, title) }
+                    && pid_of(found) == std::process::id()
+                {
+                    return found;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "no window to point in"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            let glass = find(OVER);
+            let over = rect_of(glass);
+            let (x, y) = (
+                (button.left + button.right) / 2 - over.left,
+                (button.top + button.bottom) / 2 - over.top,
+            );
+            let at = LPARAM(isize::try_from((y << 16) | x).expect("a place in the window"));
+            // SAFETY: messages to a window of this process.
+            unsafe { PostMessageW(Some(glass), WM_MOUSEMOVE, WPARAM(0), at) }.expect("moved");
+            let frame = find(w!("sheet-driver frame"));
+            let framed = loop {
+                let f = rect_of(frame);
+                if (f.left, f.top, f.right, f.bottom)
+                    == (
+                        button.left - 3,
+                        button.top - 3,
+                        button.right + 3,
+                        button.bottom + 3,
+                    )
+                {
+                    break true;
+                }
+                if std::time::Instant::now() > deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            // SAFETY: as above.
+            unsafe { PostMessageW(Some(glass), last, WPARAM(0), at) }.expect("clicked");
+            framed
+        })
+    }
+
+    #[test]
+    fn a_running_window_is_read_as_it_is_and_the_element_pointed_at_is_taken() {
+        let me = std::process::id();
+        with_window(|uia| {
+            let hwnd = test_window();
+            let id = u64::try_from(hwnd.0 as isize).expect("a handle");
+            assert!(
+                uia.attach(id, me + 1).is_err(),
+                "a window of another process"
+            );
+            let before = rect_of(hwnd);
+            // 400 by 300 in the pixels of this process, whatever the scale of the screen
+            assert_eq!(uia.attach(id, me), Ok((400, 300)));
+            assert_eq!(rect_of(hwnd), before, "neither moved nor sized");
+            let tree = uia.tree(100).expect("the tree");
+            assert_eq!(tree.title, TITLE);
+            let save = tree
+                .nodes
+                .iter()
+                .position(|n| n.name == "Save")
+                .expect("the button");
+            let mouse = point(WM_LBUTTONUP);
+            let picked = uia.pick(Duration::from_secs(20));
+            assert!(
+                mouse.join().expect("the mouse"),
+                "a frame around the button"
+            );
+            assert_eq!(picked, Ok(Picked::Taken(save)));
+            let mouse = point(WM_RBUTTONUP);
+            assert_eq!(uia.pick(Duration::from_secs(20)), Ok(Picked::Left));
+            mouse.join().expect("the mouse");
+            assert_eq!(uia.pick(Duration::from_millis(50)), Ok(Picked::TimedOut));
+            // SAFETY: only looks a window up.
+            assert!(
+                unsafe { FindWindowW(w!("sheet-driver-pick"), None) }.is_err(),
+                "nothing is left over the window"
+            );
+        });
+    }
+
+    #[test]
+    fn the_running_windows_have_a_title_and_a_process_and_none_is_our_own() {
+        with_window(|uia| {
+            let list = uia.running().expect("the windows");
+            // a runner without a desktop may show none
+            for w in &list {
+                assert!(!w.title.is_empty() && w.pid != std::process::id(), "{w:?}");
+                assert!(!w.program.contains(['/', '\\']), "a name, no path: {w:?}");
+            }
+            assert!(
+                !super::is_a_choice(test_window()),
+                "a tool window is no choice"
+            );
+            assert_eq!(title_of(test_window()), TITLE);
+            assert!(!super::program_of(std::process::id()).is_empty());
+        });
     }
 
     #[test]

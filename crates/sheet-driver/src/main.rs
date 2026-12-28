@@ -3,12 +3,15 @@
 //! `testing-sheet-driver/1` on stdin and stdout (the schema lies in testing.nvim): one JSON line per
 //! command, one per answer, a command is finished before the next one is read, the end of stdin
 //! means close. testing.nvim starts the program and names its process here; this driver only
-//! touches that process, and it ends nothing: it never starts or stops a program.
+//! touches that process, and it ends nothing: it never starts or stops a program. For a scan it also lists the windows
+//! of the running programs (`windows`) and reads one of them (`attach`), which it neither sizes nor focuses.
 //!
 //!   cargo build -p sheet-driver --release
 //!   TESTING_DESKTOP_DRIVER=<the exe> testing sheets step <sheet>
 
 mod keys;
+#[cfg(windows)]
+mod pick;
 #[cfg(windows)]
 mod press;
 mod protocol;

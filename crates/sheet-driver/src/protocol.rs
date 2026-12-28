@@ -89,8 +89,37 @@ pub struct Tree {
     pub cut: bool,
 }
 
+/// A window of a running program, as `windows` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Running {
+    /// The handle of the window, what `attach` takes.
+    pub id: u64,
+    pub pid: u32,
+    pub title: String,
+    /// The file name of the program (`notepad.exe`); empty when the system does not tell.
+    pub program: String,
+    /// It shows nothing now, and a minimized window does not answer.
+    pub minimized: bool,
+}
+
+/// How pointing at an element ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picked {
+    /// The index of the element in the tree read last.
+    Taken(usize),
+    /// The person ended it (a right click).
+    Left,
+    TimedOut,
+}
+
 /// The window of one program.
 pub trait Desktop {
+    /// The windows of the running programs a person could choose from.
+    fn running(&mut self) -> Result<Vec<Running>, String>;
+    /// Takes the window `id` of process `pid`, as it is (no size, no focus): its width and height.
+    fn attach(&mut self, id: u64, pid: u32) -> Result<(u32, u32), String>;
+    /// Lets the person point at an element of the tree read last: it gets a frame, a click takes it.
+    fn pick(&mut self, wait: Duration) -> Result<Picked, String>;
     /// Finds the window of process `pid`, whose title contains `title` when one is given, and sizes it.
     fn open(
         &mut self,
@@ -135,6 +164,15 @@ pub struct NoDesktop;
 
 #[cfg(not(windows))]
 impl Desktop for NoDesktop {
+    fn running(&mut self) -> Result<Vec<Running>, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn attach(&mut self, _: u64, _: u32) -> Result<(u32, u32), String> {
+        Err(UNSUPPORTED.to_owned())
+    }
+    fn pick(&mut self, _: Duration) -> Result<Picked, String> {
+        Err(UNSUPPORTED.to_owned())
+    }
     fn open(&mut self, _: u32, _: Option<&str>, _: u32, _: u32, _: Duration) -> Result<(), String> {
         Err(UNSUPPORTED.to_owned())
     }
@@ -449,12 +487,61 @@ fn open(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
     }
 }
 
+/// `windows`: the windows of the running programs.
+fn windows(desktop: &mut dyn Desktop) -> Value {
+    match desktop.running() {
+        Ok(list) => answer(&json!({
+            "ok": true,
+            "windows": list
+                .iter()
+                .map(|w| {
+                    json!({
+                        // a text: a handle is a name, and a reader with doubles must not round it
+                        "id": w.id.to_string(),
+                        "pid": w.pid,
+                        "title": w.title,
+                        "program": w.program,
+                        "minimized": w.minimized,
+                    })
+                })
+                .collect::<Vec<_>>(),
+        })),
+        Err(why) => answer(&json!({ "ok": false, "error": why })),
+    }
+}
+
+/// `attach`: one of these windows in the place of `open`, for a `scan`.
+fn attach(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
+    let id = cmd
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse().ok());
+    let pid = cmd
+        .get("pid")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok());
+    let (Some(id), Some(pid)) = (id, pid) else {
+        return answer(&json!({
+            "ok": false,
+            "error": "attach names a window as windows lists it (id, pid)",
+        }));
+    };
+    match desktop.attach(id, pid) {
+        Ok((cols, rows)) => answer(&json!({ "ok": true, "size": { "cols": cols, "rows": rows } })),
+        Err(why) => answer(&json!({ "ok": false, "error": why })),
+    }
+}
+
+/// The longest time `scan` lets a person point.
+const PICK_MAX: Duration = Duration::from_secs(60);
+
 /// How many elements `scan` reads without a `max`.
 const SCAN_MAX: usize = 500;
 
 /// `scan` (testing sheets scan, `testing-scan/1`): the elements of the open window, each with the target a step takes
 /// (its whole name) and whether that name finds exactly this element. The window itself has no target: a step looks
-/// below it.
+/// below it. With `pick_ms` the person then points at one of them for that long at most: `picked` is its id, or null,
+/// and `pick_end` says how it ended (`taken`, `left`, `timeout`).
 fn scan(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
     let max = cmd
         .get("max")
@@ -499,12 +586,23 @@ fn scan(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
             "more than {max} elements: the rest is left out (a name counted once may be there again)"
         ));
     }
-    answer(&json!({
+    let mut out = json!({
         "ok": true,
         "title": tree.title,
         "elements": elements,
         "problems": problems,
-    }))
+    });
+    if let Some(ms) = cmd.get("pick_ms").and_then(Value::as_u64) {
+        let (picked, end) = match desktop.pick(Duration::from_millis(ms).min(PICK_MAX)) {
+            Ok(Picked::Taken(i)) => (json!(i + 1), "taken"),
+            Ok(Picked::Left) => (Value::Null, "left"),
+            Ok(Picked::TimedOut) => (Value::Null, "timeout"),
+            Err(why) => return answer(&json!({ "ok": false, "error": why })),
+        };
+        out["picked"] = picked;
+        out["pick_end"] = json!(end);
+    }
+    answer(&out)
 }
 
 /// One line in, one answer out, and whether another command may follow.
@@ -521,6 +619,8 @@ pub fn handle(desktop: &mut dyn Desktop, line: &str) -> (Value, bool) {
     match cmd.get("cmd").and_then(Value::as_str) {
         Some("open") => (open(desktop, &cmd), true),
         Some("scan") => (scan(desktop, &cmd), true),
+        Some("windows") => (windows(desktop), true),
+        Some("attach") => (attach(desktop, &cmd), true),
         Some("step") => {
             let Some(body) = cmd.get("step") else {
                 return (
@@ -583,6 +683,12 @@ mod tests {
         nodes: Vec<Node>,
         /// The keys pressed.
         pressed: Vec<String>,
+        /// The windows of the running programs, and the one attached.
+        running: Vec<Running>,
+        attached: Option<(u64, u32)>,
+        /// How pointing ends, and how long it was let.
+        picks: Option<Picked>,
+        waited: Option<Duration>,
     }
 
     impl Fake {
@@ -596,6 +702,20 @@ mod tests {
     }
 
     impl Desktop for Fake {
+        fn running(&mut self) -> Result<Vec<Running>, String> {
+            Ok(self.running.clone())
+        }
+        fn attach(&mut self, id: u64, pid: u32) -> Result<(u32, u32), String> {
+            if !self.running.iter().any(|w| w.id == id && w.pid == pid) {
+                return Err("the window is gone".to_owned());
+            }
+            self.attached = Some((id, pid));
+            Ok((640, 480))
+        }
+        fn pick(&mut self, wait: Duration) -> Result<Picked, String> {
+            self.waited = Some(wait);
+            self.picks.ok_or_else(|| "the window moved".to_owned())
+        }
         fn open(
             &mut self,
             pid: u32,
@@ -1283,5 +1403,78 @@ mod tests {
                 .is_some_and(|p| p.contains("more than 2")),
             "{a}"
         );
+    }
+
+    #[test]
+    fn windows_lists_the_running_programs_and_attach_takes_one_of_them() {
+        let mut f = Fake {
+            running: vec![Running {
+                // more than a double holds
+                id: 9_007_199_254_740_993,
+                pid: 7,
+                title: "Notes".to_owned(),
+                program: "notes.exe".to_owned(),
+                minimized: true,
+            }],
+            ..Fake::default()
+        };
+        let list = send(&mut f, &json!({ "cmd": "windows" }));
+        assert_eq!(
+            list["windows"],
+            json!([{
+                "id": "9007199254740993", "pid": 7, "title": "Notes",
+                "program": "notes.exe", "minimized": true,
+            }])
+        );
+        let id = &list["windows"][0]["id"];
+        let gone = send(&mut f, &json!({ "cmd": "attach", "id": id, "pid": 8 }));
+        assert_eq!(
+            gone["ok"], false,
+            "the handle belongs to another process now"
+        );
+        for bad in [
+            json!({ "cmd": "attach", "id": id }),
+            json!({ "cmd": "attach", "id": 5, "pid": 7 }),
+            json!({ "cmd": "attach", "id": "x", "pid": 7 }),
+        ] {
+            assert_eq!(send(&mut f, &bad)["ok"], false, "{bad}");
+        }
+        assert_eq!(f.attached, None);
+        let ok = send(&mut f, &json!({ "cmd": "attach", "id": id, "pid": 7 }));
+        assert_eq!(ok["size"], json!({ "cols": 640, "rows": 480 }));
+        assert_eq!(f.attached, Some((9_007_199_254_740_993, 7)));
+        assert!(f.opened.is_empty(), "nothing is sized");
+    }
+
+    #[test]
+    fn a_scan_with_pick_names_the_element_pointed_at_or_how_it_ended() {
+        let mut f = Fake {
+            nodes: vec![
+                Node::default(),
+                Node {
+                    parent: Some(0),
+                    ..Node::default()
+                },
+            ],
+            ..Fake::default()
+        };
+        let plain = send(&mut f, &json!({ "cmd": "scan" }));
+        assert!(plain.get("picked").is_none() && f.waited.is_none());
+        let ask = json!({ "cmd": "scan", "pick_ms": 5000 });
+        for (end, id, word) in [
+            (Picked::Taken(1), json!(2), "taken"),
+            (Picked::Left, Value::Null, "left"),
+            (Picked::TimedOut, Value::Null, "timeout"),
+        ] {
+            f.picks = Some(end);
+            let got = send(&mut f, &ask);
+            assert_eq!((&got["picked"], &got["pick_end"]), (&id, &json!(word)));
+            assert_eq!(got["elements"].as_array().map(Vec::len), Some(2));
+        }
+        assert_eq!(f.waited, Some(Duration::from_secs(5)));
+        f.picks = None;
+        assert_eq!(send(&mut f, &ask)["ok"], false);
+        send(&mut f, &json!({ "cmd": "scan", "pick_ms": u64::MAX }));
+        assert_eq!(f.waited, Some(PICK_MAX));
     }
 }
