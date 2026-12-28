@@ -173,6 +173,31 @@ in `%LOCALAPPDATA%\takt\bin` (Windows only; elsewhere the answer is no). `takt::
 video below one of the folders the app gives (`..` and links resolved, on this machine only) in takt at `at_ms` whole
 milliseconds, in the takt window that is open or in a new one; the contract is `docs/AUFRUF.md` of takt.
 
+## The program around a hub
+
+`appkit_hub::program` is the program from its arguments to its exit code: the common commands (`start`, `stop`, `restart`,
+`status`, `open`, `link`, `logs`, `paths`, `completions`, `version`, `help`), the text of the help, the message when something
+fails (stderr, or a box when nobody reads it). An app implements `Program` with what is its own and calls `run_main`:
+
+```rust
+const WORDS: Words = Words { identity: &IDENTITY, own: &[("serve", "  rules-desktop serve [--port <n>] ...\n")], also: &[], after: "\nExit codes ..." };
+
+impl Program for Rules {
+    fn app(&self) -> &Background<'static> { &APP }
+    fn words(&self) -> Words { WORDS }
+    fn version_line(&self) -> String { rules_hub::version_line() }
+    fn link(&self) -> Step<'_, Result<String, String>> { Box::pin(app::open()) }
+    fn own<'a>(&'a self, args: &'a [String]) -> Step<'a, Result<i32, Failed>> { Box::pin(run_own(args)) }
+    // with defaults: start, stop, open_page, click, started_quietly, is_place, ...
+}
+```
+
+`appkit_hub::frame` has the parts below it, for `serve` and the own commands: the port to try first (`wanted_port`), the end of
+a hub (`wait_for_stop`, `left_alone`: settings that cannot be read are no reason to go), a request to the hub that runs with
+the control secret (`control`, `pairing`: the secret goes only to the process that says it is the hub of `hub.json`), its own
+link and nothing else to the browser (`own_link`, `launch`), and `open_or_stop` (a hub started for a page that does not open
+is stopped again).
+
 ## The page in the program
 
 The built page of an app is part of its program, and **a request never opens a path on the disk**: it is answered from a table

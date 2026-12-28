@@ -41,7 +41,7 @@ qrcode = { version = "0.14", default-features = false }
 notify = { version = "8.2", default-features = false, features = ["macos_fsevent"] }
 serde ={ version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-tokio = { version = "1", default-features = false, features = ["sync", "rt", "rt-multi-thread", "net", "time", "macros", "io-util", "process"] }
+tokio = { version = "1", default-features = false, features = ["sync", "rt", "rt-multi-thread", "net", "signal", "time", "macros", "io-util", "process"] }
 
 # The direct calls of the system (src/handles.rs, src/browser.rs, src/phone.rs, src/folder_dialog.rs, src/process.rs): the version tokio
 # already brings through mio.

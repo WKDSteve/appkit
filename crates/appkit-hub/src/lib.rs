@@ -64,6 +64,7 @@ pub use appkit_core::env;
 pub mod family;
 #[cfg(windows)]
 mod folder_dialog;
+pub mod frame;
 pub mod fs_watch;
 pub mod github;
 pub mod guard;
@@ -85,6 +86,7 @@ pub mod phone;
 pub mod pool;
 pub mod presence;
 mod process;
+pub mod program;
 pub mod push;
 #[cfg(feature = "push-net")]
 pub mod push_net;
