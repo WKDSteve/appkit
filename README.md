@@ -221,6 +221,30 @@ let ui = appkit_hub::pages::UiFiles::load(&folder)?;    // for development: a fo
 In the table are `index.html` and the files directly in `assets/` (for a phone page also its manifest, its worker and `icons/`),
 with a plain name (letters, digits, `.`, `_`, `-`, not hidden), a type a page has a use for, and at most 4 MiB each.
 
+## A file from the page
+
+`appkit_hub::upload` takes a file the page sends (a button, a drop, a picture from the clipboard): the body is the file as it
+is, streamed to a folder of the hub under a name of its own, and gone again when the engine has copied it. An app says what it
+takes; the checks are the same everywhere (`crates/appkit-hub/src/upload.rs` has their order):
+
+```rust
+const TYPES: Types = Types {
+    kinds: &[Kind { name: "image", endings: upload::IMAGES }, Kind { name: "video", endings: upload::VIDEOS }],
+    plain: &[upload::DOCUMENTS, upload::IMAGES, upload::VIDEOS],   // the page names no kind
+};
+static ROOM: Room = Room::new();                                  // all files on their way: two of the largest size
+
+let kind = TYPES.kind(asked)?;                                    // another word would name a folder
+let name = upload::name(&headers, &TYPES, kind)?;                 // X-Upload-Name, cleaned; the ending is on the list
+let size = upload::size(&headers, max)?;                          // 413 before a byte is read
+// ... may this caller write there, does the engine take the name: before the transfer
+let file = upload::receive(&dir, &ROOM, &name, size, max, body).await?;   // limit, room, disk, first bytes
+// the engine copies `file.file_name()` out of `dir`; the file is removed when `file` goes
+```
+
+The route is named to the guard (`GuardRules::with_upload_path`) and has `DefaultBodyLimit::disable()`; `upload::sweep(&dir)`
+at the start of the hub removes what a killed one left.
+
 ## The pool of machines
 
 `pool::Pool` is the pool of machines of testing.nvim, the same for every app: which computers take runs, whether they are

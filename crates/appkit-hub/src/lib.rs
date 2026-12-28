@@ -97,6 +97,7 @@ pub mod store;
 pub mod streams;
 pub mod strict_head;
 pub mod takt;
+pub mod upload;
 pub mod usage;
 pub mod vaults;
 #[cfg(windows)]
