@@ -6,6 +6,7 @@
 import axe from 'axe-core';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import ChoiceMenu from './ChoiceMenu.svelte';
 import CodePlaces from './CodePlaces.svelte';
 import ContextMenu from './ContextMenu.svelte';
 import EmojiPicker from './EmojiPicker.svelte';
@@ -54,6 +55,17 @@ describe('axe on the widgets', () => {
     { id: 'file', label: 'File', items: [{ kind: 'action', label: 'New', onselect: noop }, { kind: 'action', label: 'Quit', onselect: noop }] },
     { id: 'edit', label: 'Edit', items: [{ kind: 'action', label: 'Copy', onselect: noop }] },
   ];
+
+  it('ChoiceMenu, open, with an entry that cannot be chosen', async () => {
+    const choices = [
+      { id: 'upload', label: 'Upload a file', onselect: noop },
+      { id: 'photo', label: 'Take a photo', reason: 'No camera here.', onselect: noop },
+    ];
+    app = mount(ChoiceMenu, { target: document.body, props: { label: 'Image', choices, onblocked: noop } });
+    flushSync();
+    document.querySelector('details')!.open = true;
+    for (const theme of themes) expect(await violations(theme)).toEqual([]);
+  });
 
   it('MenuBar, with a menu open', async () => {
     app = mount(MenuBar, { target: document.body, props: { menus, label: 'Main' } });

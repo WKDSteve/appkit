@@ -22,6 +22,17 @@ export {
   type IndexedDbOptions,
 } from './cache';
 export {
+  frameOf,
+  playing,
+  policyOf,
+  screenBlocked,
+  screenFrame,
+  settled,
+  stopStream,
+  type Blocked,
+  type ScreenEnv,
+} from './capture';
+export {
   ApiError,
   etagOf,
   failure,

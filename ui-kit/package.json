@@ -16,6 +16,7 @@
     "./checks/formHints": "./src/checks/formHints.ts",
     "./checks/translate": "./src/checks/translate.ts",
     "./cache": "./src/cache.ts",
+    "./capture": "./src/capture.ts",
     "./client": "./src/client.ts",
     "./conflicts": "./src/conflicts.ts",
     "./copy": "./src/copy.ts",
