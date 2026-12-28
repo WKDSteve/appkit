@@ -1,6 +1,7 @@
-//! Opening a PDF beside the vault in the viewer of the person: a reading place (a book, a page of it).
+//! Opening a PDF beside the vault in the viewer of the person: a reading place (a book, a page of it); and a file of one
+//! of the kinds an app names, in the program the system opens that kind with ([`open_file`]).
 //!
-//! Not a way to open files. The file must be a PDF by its name, on this machine, and lie below one of the folders the
+//! Not a way to open any file. The file must be a PDF by its name (or of a kind the app names, never a program), on this machine, and lie below one of the folders the
 //! person entered (`roots`), after `..` and links are resolved; what is opened is that resolved file, never text of a
 //! caller. With no folder entered nothing opens. The checks and the start are one call ([`open`]), so no caller can
 //! have the second without the first.
@@ -71,7 +72,197 @@ fn is_pdf(path: &Path) -> bool {
 ///
 /// A short reason, no path.
 pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> {
-    checked_as(file, roots, is_pdf, "only a PDF is opened")
+    checked_as(file, roots, &is_pdf, "only a PDF is opened")
+}
+
+/// Endings that start something when the system opens the file: programs, scripts, installers, links to any of them,
+/// settings of the system, disk images and documents with macros. Lower case. No list of an app gets past this one.
+const NEVER_OPENED: &[&str] = &[
+    // Windows: programs, installers, scripts, consoles, shortcuts
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "cpl",
+    "msi",
+    "msp",
+    "mst",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "appinstaller",
+    "bat",
+    "cmd",
+    "ps1",
+    "ps1xml",
+    "ps2",
+    "psc1",
+    "psc2",
+    "psd1",
+    "psm1",
+    "vb",
+    "vbe",
+    "vbs",
+    "js",
+    "jse",
+    "ws",
+    "wsc",
+    "wsf",
+    "wsh",
+    "sct",
+    "hta",
+    "chm",
+    "hlp",
+    "msc",
+    "reg",
+    "inf",
+    "job",
+    "lnk",
+    "url",
+    "scf",
+    "gadget",
+    "application",
+    "appref-ms",
+    "library-ms",
+    "search-ms",
+    "searchconnector-ms",
+    "settingcontent-ms",
+    "theme",
+    "themepack",
+    "diagcab",
+    "rdp",
+    "dll",
+    "ocx",
+    "sys",
+    "drv",
+    "xbap",
+    "xll",
+    "website",
+    "msh",
+    "msh1",
+    "msh2",
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    // Linux and macOS
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "csh",
+    "ksh",
+    "run",
+    "bin",
+    "out",
+    "desktop",
+    "appimage",
+    "deb",
+    "rpm",
+    "flatpakref",
+    "snap",
+    "app",
+    "command",
+    "tool",
+    "terminal",
+    "workflow",
+    "action",
+    "scpt",
+    "scptd",
+    "applescript",
+    "osascript",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "webloc",
+    "inetloc",
+    "fileloc",
+    "mobileconfig",
+    // Everywhere a runtime is installed
+    "jar",
+    "jnlp",
+    "class",
+    "py",
+    "pyc",
+    "pyo",
+    "pyw",
+    "pyz",
+    "pyzw",
+    "pl",
+    "rb",
+    "lua",
+    "php",
+    "tcl",
+    "ahk",
+    "au3",
+    // Office documents that carry macros
+    "docm",
+    "dotm",
+    "xlsm",
+    "xltm",
+    "xlam",
+    "xlsb",
+    "pptm",
+    "potm",
+    "ppam",
+    "ppsm",
+    "sldm",
+];
+
+/// Is `path` of one of `kinds` (endings without the dot, case does not count) and no program?
+fn is_of(path: &Path, kinds: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ending| {
+            kinds.iter().any(|kind| ending.eq_ignore_ascii_case(kind))
+                && !NEVER_OPENED
+                    .iter()
+                    .any(|no| ending.eq_ignore_ascii_case(no))
+        })
+}
+
+/// The file `file` names, resolved, when its ending is one of `kinds` (written without the dot): the checks of
+/// [`checked`], for the kinds of the app. An ending that starts a program is refused even when `kinds` holds it.
+///
+/// # Errors
+///
+/// A short reason, no path.
+pub fn checked_file(
+    file: &Path,
+    roots: &[PathBuf],
+    kinds: &[&str],
+) -> Result<PathBuf, &'static str> {
+    checked_as(
+        file,
+        roots,
+        &|path| is_of(path, kinds),
+        "this kind of file is not opened",
+    )
+}
+
+/// Open `file` with the program the system opens its kind with; does not wait for it. No caller chooses a program, and
+/// the checks are those of [`checked_file`]. `kinds` is a list of the app, never text of a page.
+///
+/// # Errors
+///
+/// A short reason without a path: the file is not one to open (then nothing was started), or the system has no program
+/// for it.
+pub fn open_file(file: &Path, roots: &[PathBuf], kinds: &[&str]) -> Result<(), String> {
+    open_file_with(file, roots, kinds, &Machine)
+}
+
+pub(crate) fn open_file_with(
+    file: &Path,
+    roots: &[PathBuf],
+    kinds: &[&str],
+    start: &dyn Start,
+) -> Result<(), String> {
+    let file = checked_file(file, roots, kinds)?;
+    let file = file.to_str().ok_or("the name of the file is no text")?;
+    start
+        .system(file)
+        .map_err(|_| "no program for this kind of file could be started".to_owned())
 }
 
 /// [`checked`] for another kind of file (`crate::takt`): `is_kind` asks the name, `other_kind` is the reason for one
@@ -79,7 +270,7 @@ pub fn checked(file: &Path, roots: &[PathBuf]) -> Result<PathBuf, &'static str> 
 pub(crate) fn checked_as(
     file: &Path,
     roots: &[PathBuf],
-    is_kind: fn(&Path) -> bool,
+    is_kind: &dyn Fn(&Path) -> bool,
     other_kind: &'static str,
 ) -> Result<PathBuf, &'static str> {
     if roots.is_empty() {
@@ -491,6 +682,115 @@ mod tests {
                 &double
             ),
             Err("no viewer for a PDF could be started".to_owned())
+        );
+    }
+
+    const BOARDS: &[&str] = &["xopp", "one"];
+
+    #[test]
+    fn a_file_of_a_kind_of_the_app_is_handed_to_the_system_resolved() {
+        let dir = library("file-open");
+        std::fs::write(dir.join("books/board.XOPP"), "x").unwrap();
+        let books = [dir.join("books")];
+        let double = Double::default();
+        let file = dir.join("vault/../books/board.XOPP");
+        assert_eq!(open_file_with(&file, &books, BOARDS, &double), Ok(()));
+        let text = real(file).to_string_lossy().into_owned();
+        assert_eq!(*double.calls.borrow(), [vec!["system".to_owned(), text]]);
+    }
+
+    #[test]
+    fn a_file_of_another_kind_or_elsewhere_starts_nothing() {
+        let dir = library("file-refused");
+        for file in ["other/board.xopp", "books/board", "books/board.xopp.txt"] {
+            std::fs::write(dir.join(file), "x").unwrap();
+        }
+        let books = [dir.join("books")];
+        let double = Double {
+            broken_system: true,
+            ..Double::default()
+        };
+        let kind = "this kind of file is not opened";
+        for (name, why) in [
+            (
+                "books/../other/board.xopp",
+                "the file lies outside the folders that were entered",
+            ),
+            ("books/none.xopp", "the file is not there"),
+            ("books/shelf/a b.pdf", kind),
+            ("books/board", kind),
+            ("books/board.xopp.txt", kind),
+        ] {
+            assert_eq!(
+                open_file_with(&dir.join(name), &books, BOARDS, &double),
+                Err(why.to_owned()),
+                "{name}"
+            );
+        }
+        assert!(double.calls.borrow().is_empty());
+        // The words of the system may hold the path: they do not go on.
+        std::fs::write(dir.join("books/board.xopp"), "x").unwrap();
+        assert_eq!(
+            open_file_with(&dir.join("books/board.xopp"), &books, BOARDS, &double),
+            Err("no program for this kind of file could be started".to_owned())
+        );
+    }
+
+    /// The list of an app is no way around it: a program is refused though the list holds its ending, in any case.
+    #[test]
+    fn a_program_is_never_opened_whatever_the_app_lists() {
+        let dir = Scratch::new("file-program");
+        let roots = [dir.to_path_buf()];
+        let double = Double::default();
+        for ending in NEVER_OPENED {
+            assert_eq!(*ending, ending.to_ascii_lowercase());
+            for name in [
+                format!("a.{ending}"),
+                format!("b.{}", ending.to_uppercase()),
+            ] {
+                // Refused by the name: the file is not even looked for, so none is made here.
+                let opened = open_file_with(&dir.join(&name), &roots, &[*ending], &double);
+                assert_eq!(
+                    opened,
+                    Err("this kind of file is not opened".to_owned()),
+                    "{name}"
+                );
+            }
+        }
+        for ending in [
+            "exe", "bat", "cmd", "ps1", "lnk", "url", "desktop", "command", "sh",
+        ] {
+            assert!(NEVER_OPENED.contains(&ending), "{ending}");
+        }
+        assert!(double.calls.borrow().is_empty());
+    }
+
+    /// A link is what it leads to: a board that is a link to a program is a program.
+    #[test]
+    fn a_board_that_links_to_a_program_or_out_of_the_folder_is_refused() {
+        let dir = library("file-link");
+        std::fs::write(dir.join("other/board.xopp"), "x").unwrap();
+        for (link, target) in [
+            ("books/out.xopp", "other/board.xopp"),
+            ("books/program.xopp", "books/run.exe"),
+        ] {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(dir.join(target), dir.join(link)).unwrap();
+            // Windows lets only some accounts make a link: without the right there is nothing to check here.
+            #[cfg(windows)]
+            if std::os::windows::fs::symlink_file(dir.join(target), dir.join(link)).is_err() {
+                println!("n/a  this account may not make a link");
+                return;
+            }
+        }
+        let books = [dir.join("books")];
+        assert_eq!(
+            checked_file(&dir.join("books/out.xopp"), &books, BOARDS),
+            Err("the file lies outside the folders that were entered")
+        );
+        assert_eq!(
+            checked_file(&dir.join("books/program.xopp"), &books, BOARDS),
+            Err("this kind of file is not opened")
         );
     }
 

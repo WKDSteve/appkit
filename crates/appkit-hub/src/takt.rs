@@ -128,7 +128,7 @@ fn open_with(
     if at_ms > MAX_AT_MS {
         return Err("the position is past 99:59:59.999".to_owned());
     }
-    let file = checked_as(file, roots, is_video, "only a video recording is opened")?;
+    let file = checked_as(file, roots, &is_video, "only a video recording is opened")?;
     let file = file.to_str().ok_or("the name of the file is no text")?;
     let program = takt?;
     let args = args(file, at_ms);

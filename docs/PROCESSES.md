@@ -216,6 +216,12 @@ A program of the system is not started where the system has a call for the same 
   person, started the way (b) starts one, with `-page <n>` and the file as arguments of their own. It is looked for only
   where it installs itself (`Program Files`, `%LOCALAPPDATA%`), never on `PATH` or in the working folder, and never
   installed. When it is gone, the viewer of the system opens the file and the answer says so (`Opened`).
+- **A file of a kind the app names** (`document::open_file`, `FileOpener::open_file`): a board of Xournal++, a page of
+  OneNote. The program is the one the system opens that ending with (`ShellExecuteW`, verb `open`; elsewhere `open` or
+  `xdg-open`); no caller names a program. The checks are those of a PDF, with the list of endings of the app in place of
+  `.pdf`. The list is the app's own, never text of a page. An ending that starts something (programs, scripts,
+  installers, shortcuts, disk images, documents with macros: `NEVER_OPENED`) is refused even when the list holds it,
+  and so is a link that leads to one. An app that offers it says in its documentation which endings it opens.
 - **A recording in takt** (`takt::open`, Windows only): the player of the family, at a position. Not the system and not
   a child of the app: a program of the person, started the way (b) starts one, with its own folder as the working
   folder, and not waited for. `takt-player.exe --reuse-window --start=<seconds> -- <file>`, each an argument of its own,

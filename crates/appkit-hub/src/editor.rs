@@ -67,6 +67,17 @@ pub trait FileOpener: Send + Sync {
         Err("opening a PDF is not supported here".to_owned())
     }
 
+    /// Open `file`, which must lie below one of `roots` and have an ending of `kinds`, with the program the system opens
+    /// that kind with ([`crate::document::open_file`], whose checks hold for every opener); does not wait for it. An
+    /// opener that cannot says so.
+    ///
+    /// # Errors
+    ///
+    /// Why the file is not opened: no path.
+    fn open_file(&self, _file: &Path, _roots: &[PathBuf], _kinds: &[&str]) -> Result<(), String> {
+        Err("opening a file is not supported here".to_owned())
+    }
+
     /// Whether `viewer` is on this machine, so that a page offers it.
     fn has_viewer(&self, _viewer: Viewer) -> bool {
         false
@@ -323,9 +334,22 @@ impl FileOpener for TerminalOpener {
                 Viewer::System => None,
                 Viewer::Sumatra => document::sumatra(&self.env),
             };
-            return document::open_with(file, roots, page, program.as_deref(), &Logged(self));
+            return document::open_with(
+                file,
+                roots,
+                page,
+                program.as_deref(),
+                &Logged(self, "pdf"),
+            );
         }
         document::open(file, roots, page, viewer, &self.env)
+    }
+
+    fn open_file(&self, file: &Path, roots: &[PathBuf], kinds: &[&str]) -> Result<(), String> {
+        if self.env.path(&self.identity.var("EDITOR_LOG")).is_some() {
+            return document::open_file_with(file, roots, kinds, &Logged(self, "file"));
+        }
+        document::open_file(file, roots, kinds)
     }
 
     fn has_viewer(&self, viewer: Viewer) -> bool {
@@ -336,8 +360,9 @@ impl FileOpener for TerminalOpener {
     }
 }
 
-/// The start of a viewer as a line of the test log: `pdf <file>`, or `sumatra <arguments>`.
-struct Logged<'a>(&'a TerminalOpener);
+/// The start of a viewer as a line of the test log: the word and the file (`pdf <file>`, `file <file>`), or
+/// `sumatra <arguments>`.
+struct Logged<'a>(&'a TerminalOpener, &'static str);
 
 impl document::Start for Logged<'_> {
     fn program(&self, _program: &Path, args: &[&str]) -> Result<(), String> {
@@ -348,7 +373,7 @@ impl document::Start for Logged<'_> {
 
     fn system(&self, file: &str) -> Result<(), String> {
         self.0
-            .logged(&format!("pdf {file}"))
+            .logged(&format!("{} {file}", self.1))
             .unwrap_or_else(|| Err("no test log".to_owned()))
     }
 }
@@ -886,6 +911,29 @@ mod tests {
         assert_eq!(
             text.lines().collect::<Vec<_>>(),
             [format!("pdf {}", real.display()), second]
+        );
+    }
+
+    #[test]
+    fn the_log_of_the_tests_names_the_file_that_would_open_and_no_refused_one() {
+        let dir = Scratch::new("file-log");
+        std::fs::write(dir.join("a.xopp"), "x").unwrap();
+        std::fs::write(dir.join("b.exe"), "x").unwrap();
+        let log = dir.join("opened.log");
+        let env = Env::from_pairs([(ID.var("EDITOR_LOG"), log.clone().into_os_string())]);
+        let opener = TerminalOpener::new(PathBuf::from("nvim"), env, &ID);
+        let roots = [dir.to_path_buf()];
+        assert!(opener
+            .open_file(&dir.join("b.exe"), &roots, &["xopp", "exe"])
+            .is_err());
+        assert!(!log.exists());
+        opener
+            .open_file(&dir.join("a.xopp"), &roots, &["xopp"])
+            .unwrap();
+        let real = strip_verbatim(dir.join("a.xopp").canonicalize().unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap().trim_end(),
+            format!("file {}", real.display())
         );
     }
 
