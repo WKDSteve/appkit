@@ -5,6 +5,7 @@
   // is seen. "Read again" asks at once.
   import { onMount, type Snippet } from 'svelte';
   import { ago } from './i18n';
+  import { everyWhileVisible, latestWins } from './visible';
   import {
     poolColor,
     poolFrom,
@@ -53,8 +54,7 @@
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let due = 0;
-  /** The number of the newest ask: an older one that comes back later is dropped. */
-  let newest = 0;
+  const newest = latestWins();
   /** The newest ask has no answer yet. */
   let waiting = false;
   let gone = false;
@@ -67,8 +67,7 @@
 
   async function ask(refresh: boolean): Promise<void> {
     clearTimeout(timer);
-    newest += 1;
-    const mine = newest;
+    const current = newest();
     waiting = true;
     let next: PoolAnswer | null = null;
     try {
@@ -76,7 +75,7 @@
     } catch {
       // No answer: said below, and asked again later.
     }
-    if (gone || mine !== newest) return;
+    if (gone || !current()) return;
     waiting = false;
     // What "Read again" said goes with the next answer.
     if (!refresh) said = '';
@@ -104,13 +103,11 @@
   onMount(() => {
     void ask(false);
     // The times in words grow older between two answers.
-    const clock = setInterval(() => {
-      if (!document.hidden) now = Date.now();
-    }, 15_000);
+    const stopClock = everyWhileVisible(15_000, () => (now = Date.now()));
     return () => {
       gone = true;
       clearTimeout(timer);
-      clearInterval(clock);
+      stopClock();
     };
   });
 </script>

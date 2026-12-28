@@ -248,6 +248,7 @@ export {
 export { closeOnBackdrop, isOutside, type BackdropOptions, type Rect } from './backdrop';
 export { hasHidden, markHidden } from './text';
 export { folderLabel, pageTitle } from './title';
+export { everyWhileVisible, latestWins, whenVisible, type VisibleDocument } from './visible';
 export {
   HIDE_DELAY_MS,
   hintAttributes,
