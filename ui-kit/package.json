@@ -68,6 +68,7 @@
     "./shell.golden.json": "./src/shell.golden.json",
     "./sse": "./src/sse.ts",
     "./text": "./src/text.ts",
+    "./title": "./src/title.ts",
     "./toast": "./src/toast.ts",
     "./tooltip": "./src/tooltip.ts",
     "./viewTabMenu": "./src/viewTabMenu.ts",

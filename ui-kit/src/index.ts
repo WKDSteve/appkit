@@ -247,6 +247,7 @@ export {
 } from './contextmenu';
 export { closeOnBackdrop, isOutside, type BackdropOptions, type Rect } from './backdrop';
 export { hasHidden, markHidden } from './text';
+export { folderLabel, pageTitle } from './title';
 export {
   HIDE_DELAY_MS,
   hintAttributes,
