@@ -423,6 +423,9 @@ class StampTest(unittest.TestCase):
                                          "--app", "a", "--kind", "hub", "--program", "p"]), 1)
 
 
+# What gh says when GitHub holds no attestation for a file (no character that cmd or sh would take apart).
+NO_ATTESTATION_404 = "Error: HTTP 404: Not Found, https://api.github.com/repos/Owner/demo/attestations/sha256:ab"
+
 FAKE_GH_SH = """#!/bin/sh
 printf '%s\n' "$*" > "$GH_ARGS"
 printf '%s\n' "$FAKE_GH_SAY" >&2
@@ -454,10 +457,10 @@ class InstallShTest(unittest.TestCase):
         gh.chmod(0o755)
         return gh
 
-    def attested(self, *extra: str, **env: str) -> subprocess.CompletedProcess[str]:
+    def attested(self, *extra: str, script: Path = SH, **env: str) -> subprocess.CompletedProcess[str]:
         archive = self.hub_archive()
         write_sums(self.tmp, archive)
-        return self.run_sh(SH, "--file", archive.as_posix(), "--kind", "hub", "--program", "demo-hub",
+        return self.run_sh(script, "--file", archive.as_posix(), "--kind", "hub", "--program", "demo-hub",
                            "--allow-root", "--repo", "Owner/demo", *extra, GH_ARGS=(self.tmp / "gh-args").as_posix(),
                            **env)
 
@@ -495,6 +498,24 @@ class InstallShTest(unittest.TestCase):
         res = self.attested("--require-attestation", **env)
         self.assertNotEqual(res.returncode, 0)
         self.assertFalse(self.out.exists())
+
+    def test_the_copy_of_an_attested_release_refuses_a_file_without_attestation(self) -> None:
+        script = self.stamped(attested="1", rolling_asset="demo-hub-linux-x86_64.tar.gz")
+        gh = self.fake_gh().as_posix()
+        for said in ("Error: no attestations found for subject", NO_ATTESTATION_404):
+            with self.subTest(said=said):
+                res = self.attested(script=script, INSTALL_GH=gh, FAKE_GH_EXIT="1", FAKE_GH_SAY=said)
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertIn("GitHub has no attestation for", res.stderr)
+                self.assertFalse(self.out.exists())
+        for said in ("Error: dial tcp: no such host", "To get started with GitHub CLI, please run: gh auth login",
+                     "Error: HTTP 404: Not Found (https://api.github.com/repos/Owner/demo)"):
+            with self.subTest(said=said):
+                res = self.attested(script=script, INSTALL_GH=gh, FAKE_GH_EXIT="1", FAKE_GH_SAY=said)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.out.unlink()
+        res = self.attested(script=script)  # no gh at all
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_no_network_is_not_a_failed_attestation(self) -> None:
         env = dict(INSTALL_GH=self.fake_gh().as_posix(), FAKE_GH_EXIT="1",
@@ -1067,7 +1088,8 @@ class InstallPs1Test(unittest.TestCase):
         path.write_bytes(FAKE_CMD.encode())
         return path
 
-    def attested(self, shell: str, extra: str = "", after: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+    def attested(self, shell: str, extra: str = "", after: str = "", script: Path = PS1,
+                 **env: str) -> subprocess.CompletedProcess[str]:
         setup = self.fake("demo-setup.cmd")
         write_sums(self.tmp, setup)
         gh = self.tmp / "fake-gh.cmd"
@@ -1076,7 +1098,7 @@ class InstallPs1Test(unittest.TestCase):
         full.update(env)
         if full.pop("WITH_GH", "1") == "1":
             full["INSTALL_GH"] = str(gh)
-        return self.run_ps(shell, PS1, f"-File '{setup}' -Kind nsis -Repo Owner/demo {extra}", after=after, **full)
+        return self.run_ps(shell, script, f"-File '{setup}' -Kind nsis -Repo Owner/demo {extra}", after=after, **full)
 
     def test_attestation_noted_required_verified_and_refused(self) -> None:
         for shell in self.each_shell():
@@ -1113,6 +1135,21 @@ class InstallPs1Test(unittest.TestCase):
             self.assertIn("does not verify", res.stdout + res.stderr)
             self.assertIn("identity mismatch", res.stdout + res.stderr)
             self.assertEqual(self.out_text(), "")
+
+    def test_the_copy_of_an_attested_release_refuses_a_file_without_attestation(self) -> None:
+        script = self.tmp / "stamped.ps1"
+        script.write_bytes(stamp.stamp(PS1.read_bytes().decode("utf-8"), ".ps1", values(
+            attested="1", kind="nsis", program="", repo="Owner/demo")).encode("utf-8"))
+        for shell in self.each_shell():
+            for said in ("Error: no attestations found for subject", NO_ATTESTATION_404):
+                res = self.attested(shell, script=script, FAKE_GH_EXIT="1", FAKE_GH_SAY=said)
+                self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("GitHub has no attestation for", res.stdout + res.stderr)
+                self.assertEqual(self.out_text(), "")
+            res = self.attested(shell, script=script, FAKE_GH_EXIT="1", FAKE_GH_SAY="Error: dial tcp: no such host")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self.out_text(), "/S")
+            self.out.unlink()
 
     def test_a_noted_attestation_leaves_no_failed_exit_code_behind(self) -> None:
         # The powershell shell of GitHub Actions ends each step with `exit $LASTEXITCODE`: gh's 1 from a check that

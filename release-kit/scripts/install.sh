@@ -28,8 +28,9 @@
 #   --allow-root      install although this runs as root (a build machine)
 #   --require-attestation
 #                     stop unless the GitHub CLI `gh` confirms the file's attestation (without it a
-#                     missing gh or a build without attestation is only noted; a file whose
-#                     attestation does not verify is never installed)
+#                     missing gh, or a gh that cannot ask, is only noted; a file whose
+#                     attestation does not verify is never installed, nor, by the copy of a release
+#                     that is attested, a file GitHub has no attestation for)
 #   --repo, --app, --kind, --program, --release-asset, --rolling-asset
 #                     what the release workflow stamps into this copy; given here, they win.
 #                     On a Mac a copy stamped with a macOS build (macos-* inputs of the publish action)
@@ -51,6 +52,7 @@ STAMP_KIND=""
 STAMP_PROGRAM=""
 STAMP_RELEASE_ASSET=""
 STAMP_ROLLING_ASSET=""
+STAMP_ATTESTED=""
 STAMP_MACOS_KIND=""
 STAMP_MACOS_PROGRAM=""
 STAMP_MACOS_RELEASE_ASSET=""
@@ -345,9 +347,18 @@ if [ -z "$ATTEST_SKIP" ]; then
     if [ "$ATTEST_RC" = 0 ]; then
         say "attestation ok ($REPO)"
     else
-        # Only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a build
+        ATTEST_LOWER="$(printf '%s' "$ATTEST_SAID" | tr '[:upper:]' '[:lower:]')"
+        # A release this copy knows to be attested: a file GitHub has no attestation for was not built by it.
+        if [ -n "$STAMP_ATTESTED" ]; then
+            case "$ATTEST_LOWER" in
+                *"no attestations found"* | *"http 404"*"/attestations/"*)
+                    printf '%s\n' "$ATTEST_SAID" >&2
+                    fail "GitHub has no attestation for $FILE: nothing was installed (a release from before attestations: use the install script attached to it)" ;;
+            esac
+        fi
+        # Else only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a build
         # from before them), not signed in, no network - means it could not be checked, which is not a "no".
-        case "$(printf '%s' "$ATTEST_SAID" | tr '[:upper:]' '[:lower:]')" in
+        case "$ATTEST_LOWER" in
             *"verification failed"* | *"mismatch"* | *"does not match"* | *"doesn't match"*)
                 printf '%s\n' "$ATTEST_SAID" >&2
                 fail "the attestation of $FILE does not verify: nothing was installed" ;;

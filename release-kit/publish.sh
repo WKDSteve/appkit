@@ -164,6 +164,9 @@ if [ -n "$NOTICES" ]; then
 fi
 
 # The install scripts of the kit, stamped for this app and this channel.
+# The action sets ATTEST=true when it attests the staged files: the scripts then insist on an attestation.
+attested=""
+[ "${ATTEST:-}" != true ] || attested=1
 stamp() {
     local source="$1" out="$2" kind="$3" program="$4" release_asset="$5" rolling_asset="$6"
     shift 6
@@ -172,7 +175,7 @@ stamp() {
     [ ! -e "$stage/$out" ] || fail "two files are called $out (an extra file and the stamped script)"
     "$PYTHON" "$KIT/stamp.py" "$KIT/scripts/$source" "$stage/$out" \
         --repo "$GITHUB_REPOSITORY" --channel "$TAG" --app "$APP" --kind "$kind" --program "$program" \
-        --release-asset "$release_asset" --rolling-asset "$rolling_asset" ${more[@]+"${more[@]}"} ||
+        --release-asset "$release_asset" --rolling-asset "$rolling_asset" --attested "$attested" ${more[@]+"${more[@]}"} ||
         fail "cannot stamp $source"
 }
 if [ -n "${WINDOWS_KIND:-}" ]; then

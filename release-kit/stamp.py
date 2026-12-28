@@ -10,6 +10,7 @@ script to, so a script downloaded from a release knows its repository, its app a
     stamp.py SOURCE OUT --repo OWNER/NAME --channel latest|nightly|stable|vX.Y.Z --app NAME --kind KIND
              --program NAME [--release-asset NAME] [--rolling-asset NAME]
              [--release-companion NAME] [--rolling-companion NAME]   # install.ps1 of a hub only
+             [--attested 1]   # the files of this release are attested
 
 A value may hold letters, digits and `._-/{}` only: it ends up in a URL, a file name and a line of
 a script, and nothing in it may need quoting.
@@ -56,6 +57,8 @@ FIELDS = {
     "program": ("StampProgram", "STAMP_PROGRAM"),
     "release_asset": ("StampReleaseAsset", "STAMP_RELEASE_ASSET"),
     "rolling_asset": ("StampRollingAsset", "STAMP_ROLLING_ASSET"),
+    # "1" when the release is attested: the script then refuses a file GitHub has no attestation for.
+    "attested": ("StampAttested", "STAMP_ATTESTED"),
 }
 
 ROLLING = ("latest", "nightly", "stable")
@@ -89,6 +92,8 @@ def check(values: dict[str, str], suffix: str) -> None:
         raise StampError("--channel must be latest, nightly, stable or vX.Y.Z")
     if not WORD.fullmatch(values["app"]):
         raise StampError("--app must be a plain word")
+    if values.get("attested", "") not in ("", "1"):
+        raise StampError("--attested is 1 (or empty)")
     mac = values.get("macos_kind", "")
     if mac not in MACOS_KINDS:
         raise StampError(f"--macos-kind is app (or empty), not {mac!r}")
@@ -176,6 +181,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--program", required=True)
     parser.add_argument("--release-asset", default="")
     parser.add_argument("--rolling-asset", default="")
+    parser.add_argument("--attested", default="")
     for name in (*MACOS_FIELDS, *WINDOWS_FIELDS):
         parser.add_argument("--" + name.replace("_", "-"), default="")
     args = parser.parse_args(argv)

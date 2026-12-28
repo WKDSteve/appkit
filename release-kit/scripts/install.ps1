@@ -45,8 +45,9 @@ Parameters (all optional):
   -AllowElevated      install although the session is elevated (a build machine); where no parameter
                       can be passed, INSTALL_ALLOW_ELEVATED=1 in the environment does the same
   -RequireAttestation stop unless the GitHub CLI `gh` confirms the file's attestation (without it a
-                      missing `gh` or a build without attestation is only noted; a file whose
-                      attestation does not verify is never installed)
+                      missing `gh`, or a `gh` that cannot ask, is only noted; a file whose
+                      attestation does not verify is never installed, nor, by the copy of a release
+                      that is attested, a file GitHub has no attestation for)
   -Repo, -App, -Kind, -Program, -ReleaseAsset, -RollingAsset
                       what the release workflow stamps into this copy; given here, they win (for a
                       copy that is not stamped). -ReleaseAsset may hold {version} (the tag without
@@ -104,6 +105,7 @@ Parameters (all optional):
     $StampRollingAsset = ''
     $StampReleaseCompanion = ''
     $StampRollingCompanion = ''
+    $StampAttested = ''
     # release-kit:stamp:end
 
     # A plain word: it goes into a URL, a file name and a command line. `\z`, not `$`: `$` also
@@ -395,7 +397,12 @@ Parameters (all optional):
                 # see a failure where the check was only noted and the install went on.
                 $global:LASTEXITCODE = 0
                 if ($rc -eq 0) { Write-Output "attestation ok ($repo)" }
-                # Only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a
+                # A release this copy knows to be attested: a file GitHub has no attestation for was not built by it.
+                elseif ($StampAttested -ne '' -and $said -match "(?is)no attestations found|HTTP 404.*/attestations/") {
+                    Write-Output $said.TrimEnd()
+                    Exit-Install "GitHub has no attestation for ${built}: nothing was installed (a release from before attestations: use the install script attached to it)"
+                }
+                # Else only gh's verdict that the attestation is wrong stops the install. Anything else - no attestation (a
                 # build from before them), not signed in, no network - means it could not be checked, which is not a "no".
                 elseif ($said -match "(?i)verification failed|mismatch|does not match|doesn't match") {
                     Write-Output $said.TrimEnd()

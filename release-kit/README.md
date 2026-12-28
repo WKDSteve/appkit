@@ -521,8 +521,11 @@ GitHub-hosted one, checked with `--deny-self-hosted-runners`) takes it out of th
 
 The install scripts make the same check after the checksum when `gh` is on the PATH (`--signer-workflow` of the
 channel: `rolling.yml` for `latest`, `release.yml` for a release). A file whose attestation does not verify is never
-installed; that takes gh's verdict that it is wrong (verification failed, a mismatch). Without `gh`, or when gh cannot
-check (a build from before attestations, gh not signed in, no network), they say so with gh's first line and go on;
+installed; that takes gh's verdict that it is wrong (verification failed, a mismatch). The copy of a release that is
+attested (`publish` stamps that when `attest` is on) also stops when GitHub has no attestation for the file (`no
+attestations found`, or HTTP 404 from `/attestations/`); for a release from before attestations, take the install
+script attached to that release. Without `gh`, or when gh cannot ask (not signed in, no network), and in a copy
+that is not stamped that way, they say so with gh's first line and go on;
 `-RequireAttestation` / `--require-attestation` makes either a stop. The publish job says at once when attestation is on
 but the job has no OIDC token (`id-token: write` missing). Mind where the script came from: a copy
 of `install.ps1` taken from the same release as the file comes with it, so a swapped release brings a swapped script
