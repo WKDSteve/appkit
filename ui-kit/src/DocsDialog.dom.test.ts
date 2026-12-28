@@ -70,6 +70,12 @@ describe('DocsDialog', () => {
     expect(document.querySelector('.none')?.textContent).toBe('Nothing found');
   });
 
+  it('takes the focus on the document, which scrolls and may hold nothing else that does, and names it', async () => {
+    await show('b');
+    const doc = document.querySelector<HTMLElement>('article.doc')!;
+    expect([doc.tabIndex, doc.getAttribute('aria-label')]).toEqual([0, 'Architecture']);
+  });
+
   it('shows the document of an entry that is clicked, and tells the app when it closes', async () => {
     const onclose = await show();
     (document.querySelectorAll('li button')[1] as HTMLButtonElement).click();

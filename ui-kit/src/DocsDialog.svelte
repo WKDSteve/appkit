@@ -101,7 +101,9 @@
           <li class="none">{labels.none}</li>
         {/each}
       </ul>
-      <article class="doc">
+      <!-- A long document scrolls here and often holds nothing that takes the focus: the keys need a place to be. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <article class="doc" tabindex="0" aria-label={current?.title}>
         {#if current}<Blocks {blocks} />{/if}
       </article>
     </div>
@@ -207,6 +209,10 @@
     overflow: auto;
     min-width: 0;
     padding-right: 0.5rem;
+  }
+  .doc:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
   @media (max-width: 40rem) {
     .body {
