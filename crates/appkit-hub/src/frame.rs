@@ -94,7 +94,8 @@ pub async fn wait_for_stop() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-/// Wait until nobody needs the hub any more, or `<program> stop` asked it to end ([`background::left_alone`]); says so.
+/// Wait until nobody needs the hub any more (and say so), or until `<program> stop` asked it to end
+/// ([`background::left_alone`]).
 /// `busy`: something of the app is under way and holds the hub (asked first: it costs nothing). `keep_running` reads
 /// that word of the settings, each time: the order may be new. **Settings that cannot be read are no reason to go**: the
 /// order may stand in them (a typo while it was written, a file held for a moment), so the hub stays and says why.
@@ -120,8 +121,14 @@ pub async fn left_alone(
             background::has_order(app, env, keep, paired_devices())
         })
     };
-    background::left_alone(app, env, presence, stay).await;
-    println!("no page is connected and nothing asks the hub to stay: it ends");
+    // `background::left_alone` ends for the request as well: that one first, so that the log names the reason there is.
+    tokio::select! {
+        biased;
+        () = presence.asked_to_end() => {}
+        () = background::left_alone(app, env, presence, stay) => {
+            println!("no page is connected and nothing asks the hub to stay: it ends");
+        }
+    }
 }
 
 fn stays(
@@ -303,6 +310,29 @@ pub fn launch(url: &str, place: impl FnOnce(&str) -> bool) -> Result<(), String>
     let port = own_link(url, place).ok_or("the link is not the hub's own: not opened")?;
     // The port of the link is the only one the browser helper is allowed to open.
     crate::browser::open(url, &[port])
+}
+
+/// Whether the program prints a link instead of opening it (`<APP>_NO_LAUNCH`: the tests).
+#[must_use]
+pub fn print_only(identity: &AppIdentity) -> bool {
+    std::env::var_os(identity.var("NO_LAUNCH")).is_some()
+}
+
+/// [`launch`] a link of the hub, or print it ([`print_only`]).
+///
+/// # Errors
+///
+/// As [`launch`].
+pub fn show(
+    identity: &AppIdentity,
+    url: &str,
+    place: impl FnOnce(&str) -> bool,
+) -> Result<(), String> {
+    if print_only(identity) {
+        println!("{url}");
+        return Ok(());
+    }
+    launch(url, place)
 }
 
 /// Open the page (`page`) of the hub that was just started or found; `started` is what the start printed. **A hub this

@@ -12,7 +12,6 @@ use appkit_core::identity::AppIdentity;
 use appkit_core::registry;
 use serde_json::Value;
 
-
 /// The way the phone will use to reach the hub, for the address in the link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneWay {

@@ -62,7 +62,8 @@ pub struct Words {
     /// `app` is the command in the terminal (`rules-desktop`), `binary` the program behind it (`rules-hub`).
     pub identity: &'static AppIdentity,
     /// The commands that are the app's own, by the name `help <command>` takes, with their lines in the layout of
-    /// [`cli::usage_lines`]. An entry named as a common command (`open --task`) adds to it.
+    /// [`cli::usage_lines`]. An entry named as a common command (`open --task`) adds to it,
+    /// and so does a second entry of the same name; the help has them where they stand.
     pub own: &'static [(&'static str, &'static str)],
     /// Commands the lines of another explain: (`areas`, `usage`).
     pub also: &'static [(&'static str, &'static str)],
@@ -91,11 +92,13 @@ impl Words {
             .iter()
             .find(|(name, _)| *name == command)
             .map_or(command, |(_, by)| by);
-        let own = self
+        let own: String = self
             .own
             .iter()
-            .find(|(name, _)| *name == named)
-            .map(|(_, lines)| lines.trim_end().to_owned());
+            .filter(|(name, _)| *name == named)
+            .map(|(_, lines)| *lines)
+            .collect();
+        let own = (!own.is_empty()).then(|| own.trim_end().to_owned());
         match (cli::help(command, self.identity.app), own) {
             (Some(common), Some(own)) => Some(format!("{}\n{own}", common.trim_end())),
             (common, own) => common.or(own),
@@ -173,22 +176,13 @@ pub trait Program {
         Box::pin(self.start_and_open())
     }
 
-    /// Whether a link is printed instead of opened (`<APP>_NO_LAUNCH`: the tests).
-    fn print_only(&self) -> bool {
-        std::env::var_os(self.app().login.identity.var("NO_LAUNCH")).is_some()
-    }
-
-    /// Open a link of the hub in the browser, or print it ([`Program::print_only`]).
+    /// Open a link of the hub in the browser, or print it ([`frame::show`]).
     ///
     /// # Errors
     ///
     /// The link is not the hub's own, or the browser could not be started.
     fn show(&self, url: &str) -> Result<(), String> {
-        if self.print_only() {
-            println!("{url}");
-            return Ok(());
-        }
-        frame::launch(url, |rest| self.is_place(rest))
+        frame::show(self.app().login.identity, url, |rest| self.is_place(rest))
     }
 
     /// The hub in the background, then its page; a hub that was started for a page that does not open is stopped again.
@@ -415,6 +409,7 @@ mod tests {
         own: &[
             ("open", "  demo-desktop open --item <id>   at that item\n"),
             ("serve", "  demo-desktop serve   in this terminal\n"),
+            ("open", "  demo-desktop open --list   at the list\n"),
             ("usage", "  demo-desktop usage\n  demo-desktop areas\n"),
         ],
         also: &[("areas", "usage")],
@@ -558,7 +553,9 @@ mod tests {
         let open = WORDS.help_of("open").unwrap();
         assert!(open.starts_with("demo-desktop open\n"), "{open}");
         assert!(
-            open.ends_with("\n  demo-desktop open --item <id>   at that item"),
+            open.ends_with(
+                "\n  demo-desktop open --item <id>   at that item\n  demo-desktop open --list   at the list"
+            ),
             "{open}"
         );
         assert_eq!(
@@ -568,7 +565,10 @@ mod tests {
         assert_eq!(WORDS.help_of("areas"), WORDS.help_of("usage"));
         assert!(WORDS.help_of("stop").unwrap().contains("demo-desktop stop"));
         assert_eq!(WORDS.help_of("nonsense"), None);
-        assert_eq!(WORDS.own_words(), ["open", "serve", "usage", "areas"]);
+        assert_eq!(
+            WORDS.own_words(),
+            ["open", "serve", "open", "usage", "areas"]
+        );
         assert_eq!(WORDS.programs(), ["demo-desktop", "demo-hub"]);
     }
 
