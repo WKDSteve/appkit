@@ -230,8 +230,8 @@ return {
       },
       ["ci-kit-test"] = {
         run = affected(
-          "ci-kit",
-          { "python", "-m", "unittest", "discover", "-s", "ci-kit", "-p", "test_*.py" }
+          "ci-kit,tools/run-unittests.py",
+          { "python", "tools/run-unittests.py", "--pattern", "test_*.py", "ci-kit" }
         ),
         timeout = "10m",
       },
