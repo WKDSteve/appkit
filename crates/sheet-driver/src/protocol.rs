@@ -103,6 +103,10 @@ pub struct Running {
 }
 
 /// How pointing at an element ended.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only Windows has a window to point into")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picked {
     /// The index of the element in the tree read last.
