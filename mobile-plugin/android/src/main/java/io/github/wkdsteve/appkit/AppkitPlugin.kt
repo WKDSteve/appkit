@@ -3,6 +3,7 @@
 //
 // - the device keys in the Android Keystore: a login key, and a trigger key that signs only after
 //   the biometrics or the device lock, bound by a CryptoObject; neither can be exported, the hub knows the public halves;
+// - the key that seals a short secret of the page (Sealed.kt); the shell keeps the sealed bytes;
 // - the QR code of a pairing, read with ZXing (no network, no analytics);
 // - the folder of a vault cloned on the phone (the Storage Access Framework), read only and bounded;
 // - UnifiedPush: the endpoint a distributor gives, and the notice for a message (the kind only, never content);
@@ -68,6 +69,13 @@ class SignArgs {
     var userAuth: Boolean = false
     var title: String = ""
     var subtitle: String = ""
+}
+
+@InvokeArg
+class SecretArgs {
+    lateinit var name: String
+    /** The bytes, base64 (standard): the text to seal, or what was sealed. */
+    var data: String = ""
 }
 
 @InvokeArg
@@ -301,6 +309,37 @@ class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    // ── a secret of the page ───────────────────────────────────────────────
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    @Command
+    fun sealSecret(invoke: Invoke) {
+        val args = invoke.parseArgs(SecretArgs::class.java)
+        apart(invoke) {
+            val sealed = Sealed.seal(args.name, Base64.decode(args.data, Base64.NO_WRAP))
+            invoke.resolve(JSObject().put("data", hex(sealed)))
+        }
+    }
+
+    @Command
+    fun openSecret(invoke: Invoke) {
+        val args = invoke.parseArgs(SecretArgs::class.java)
+        apart(invoke) {
+            val plain = Sealed.open(args.name, Base64.decode(args.data, Base64.NO_WRAP))
+            invoke.resolve(JSObject().put("data", hex(plain)))
+        }
+    }
+
+    @Command
+    fun forgetSecret(invoke: Invoke) {
+        val args = invoke.parseArgs(SecretArgs::class.java)
+        apart(invoke) {
+            Sealed.forget(args.name)
+            invoke.resolve()
+        }
+    }
+
     // ── the QR code of a pairing ───────────────────────────────────────────
 
     @Command
@@ -520,7 +559,8 @@ class AppkitPlugin(private val activity: Activity) : Plugin(activity) {
 
     // ── the packages of an update ──────────────────────────────────────────
 
-    /** Off the main thread (a package is read whole to check its signature); a throw becomes a word. */
+    /** Off the main thread (a package is read whole to check its signature, the Keystore takes its time); a throw becomes
+     *  a word. */
     private fun apart(invoke: Invoke, work: () -> Unit) {
         Thread {
             try {

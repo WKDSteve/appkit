@@ -28,7 +28,8 @@ the ruleset `mobile` of the maintainer's rules (`MOB-*`, `MSEC-*`, `AND-*`); thi
   Private File System, its changes, a pull that never overwrites) and a panel in `appkit-ui`. The phone writes its own
   repository there (`createCommitOnBranch` with the head it read, so only a fast-forward, signed by GitHub); that is no
   trigger, and the hub never pushes anything for the phone. The token is a fine-grained one for that repository only,
-  at most 90 days, kept in IndexedDB encrypted with a non-extractable WebCrypto key, never in a URL or
+  at most 90 days, kept in IndexedDB encrypted with a non-extractable WebCrypto key (an installed page) or sealed by the
+  shell ("A secret of the page"), never in a URL or
   `localStorage`, and deleted when the phone disconnects.
 
 ## Behind one interface
@@ -41,7 +42,7 @@ page (Svelte)  --ipcFetch-->  shell (Rust, appkit-mobile)  --HTTPS or tunnel--> 
 
 - `appkit-mobile` (Rust): `way` (the ways and the pairing link), `link` (pairing, the device login, every request
   with a time limit and a byte limit; the session in memory; only routes of the app), `state` (the kept pairing,
-  versioned, written atomically, removed wholly on unpairing), `update` (see "Updating the app").
+  versioned, written atomically, removed wholly on unpairing), `secret` (see "A secret of the page"), `update` (see "Updating the app").
 - `tauri-plugin-appkit` (`mobile-plugin/`, Rust and Kotlin, a Cargo project of its own): the Android side. The device
   keys in the Android Keystore (a login key, and a trigger key that signs only after the biometrics or the screen lock,
   bound by a `CryptoObject`), the QR code of a pairing (ZXing: no network, no analytics, unlike ML Kit; it reads
@@ -57,6 +58,37 @@ page (Svelte)  --ipcFetch-->  shell (Rust, appkit-mobile)  --HTTPS or tunnel--> 
   shows about the connection.
 - `appkit-ui/queue` (TypeScript): the queue of writes made offline, each with `if_match`; a conflict keeps the hub's
   current version beside the item and is never sent again; a write whose answer was lost is never sent again by itself.
+
+## A secret of the page
+
+A page that asks `api.github.com` itself (`appkit-web/github`) holds a token while it runs. Where it rests is the
+shell's: `appkit-mobile::secret::SecretFile` keeps it sealed with AES-256-GCM, by a key of the Android Keystore that cannot be
+exported (`Platform::seal_secret`, `open_secret`, `forget_secret`). The app puts the two together and offers its page
+commands of its own; neither crate has one.
+
+```rust
+struct Keystore(AppHandle);
+impl Sealer for Keystore {
+    fn seal(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, SealError> {
+        self.0.state::<Platform<Wry>>().seal_secret(name, plain).map_err(word)
+    }
+    // open and forget alike
+}
+fn word(why: Refused) -> SealError {
+    if why.0 == "gone" { SealError::Gone } else { SealError::Failed }
+}
+```
+
+- Three commands, each for one fixed name: keep the token (`save`), give it to the page for its requests (`load`), forget
+  it (`forget`, also on unpairing). The page never names the secret or a file.
+- `load` answers `None` for a token that cannot be opened any more (restored on another phone, changed file) and has
+  removed it then: the page shows its form for the token once, not an error at every start. An error means "not now":
+  the token is still there.
+- Never write the token to a log or into an error, and keep it out of `localStorage`. The file belongs into the private folder
+  of the app that its manifest leaves out of backups.
+- Tests and a desktop preview use `SoftwareSealer` (feature `software-signer`).
+
+Not checked on a phone yet: that a token kept there is read back after the app and the phone were started anew.
 
 ## Data classes, fail closed
 

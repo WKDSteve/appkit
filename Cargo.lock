@@ -131,6 +131,7 @@ dependencies = [
 name = "appkit-mobile"
 version = "0.0.0"
 dependencies = [
+ "aes-gcm",
  "appkit-core",
  "appkit-hub",
  "appkit-mobile",

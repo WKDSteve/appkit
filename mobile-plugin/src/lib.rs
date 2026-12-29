@@ -3,6 +3,8 @@
 //!
 //! - [`Platform::public_key`] and [`Platform::sign`]: device keys in the Android Keystore. A key made with `user_auth`
 //!   signs only after the biometrics or the device lock, bound by a `CryptoObject`: the trigger key.
+//! - [`Platform::seal_secret`], [`Platform::open_secret`], [`Platform::forget_secret`]: a key of the Android Keystore
+//!   that seals a short secret of the page (`appkit_mobile::secret::Sealer`).
 //! - [`Platform::scan_qr`]: the text of a QR code (ZXing).
 //! - [`Platform::pick_folder`], [`Platform::list`], [`Platform::read`]: the folder of a vault cloned on the phone,
 //!   read only and bounded.
@@ -105,6 +107,12 @@ struct SignArgs<'a> {
 }
 
 #[derive(Serialize)]
+struct SecretArgs<'a> {
+    name: &'a str,
+    data: String,
+}
+
+#[derive(Serialize)]
 struct PathArgs<'a> {
     path: &'a str,
     max: u32,
@@ -160,6 +168,11 @@ struct SignAnswer {
 }
 
 #[derive(Deserialize)]
+struct SecretAnswer {
+    data: String,
+}
+
+#[derive(Deserialize)]
 struct ScanAnswer {
     text: Option<String>,
 }
@@ -193,6 +206,23 @@ pub struct PushState {
     pub endpoint: Option<String>,
     pub p256dh: Option<String>,
     pub auth: Option<String>,
+}
+
+/// The bytes of lower-case hex (what the Android side answers with).
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|&[high, low]| Some(digit(high)? << 4 | digit(low)?))
+        .collect()
 }
 
 /// Standard base64 of bytes (what the Android side decodes the message with).
@@ -296,6 +326,43 @@ impl<R: Runtime> Platform<R> {
             },
         )
         .map(|a| a.signature)
+    }
+
+    fn secret(&self, method: &str, name: &str, data: &[u8]) -> Result<Vec<u8>, Refused> {
+        let data = base64(data);
+        let answer = self.call::<SecretAnswer>(method, SecretArgs { name, data })?;
+        unhex(&answer.data).ok_or_else(|| Refused::of("failed"))
+    }
+
+    /// Seal a short secret of the page under `name`, with a key that is made for it and cannot be exported. The app
+    /// keeps the bytes (`appkit_mobile::secret::SecretFile`).
+    ///
+    /// # Errors
+    ///
+    /// `failed`.
+    pub fn seal_secret(&self, name: &str, plain: &[u8]) -> Result<Vec<u8>, Refused> {
+        self.secret("sealSecret", name, plain)
+    }
+
+    /// The bytes that were sealed under `name`.
+    ///
+    /// # Errors
+    ///
+    /// `gone` for what never opens again (the key is not there any more, the bytes were changed or belong to another
+    /// name); `failed` when it did not work now.
+    pub fn open_secret(&self, name: &str, sealed: &[u8]) -> Result<Vec<u8>, Refused> {
+        self.secret("openSecret", name, sealed)
+    }
+
+    /// Remove the key of `name`: nothing it sealed opens any more.
+    ///
+    /// # Errors
+    ///
+    /// `failed` when it is still there.
+    pub fn forget_secret(&self, name: &str) -> Result<(), Refused> {
+        let data = String::new();
+        self.call::<serde_json::Value>("forgetSecret", SecretArgs { name, data })
+            .map(|_| ())
     }
 
     /// The text of a QR code the person scans; `None` when they went back.
@@ -474,6 +541,15 @@ mod tests {
     }
 
     #[test]
+    fn the_hex_of_the_android_side_is_read_whole_or_not_at_all() {
+        assert_eq!(unhex(""), Some(vec![]));
+        assert_eq!(unhex("00ff1a"), Some(vec![0, 255, 26]));
+        for bad in ["0", "0g", "FF", "+1", "ä"] {
+            assert_eq!(unhex(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn the_facts_of_a_package_are_read_as_the_android_side_sends_them() {
         let read = |code: u64| {
             serde_json::from_value::<PackageFacts>(serde_json::json!({
@@ -490,6 +566,7 @@ mod tests {
         let kotlin = [
             include_str!("../android/src/main/java/io/github/wkdsteve/appkit/AppkitPlugin.kt"),
             include_str!("../android/src/main/java/io/github/wkdsteve/appkit/Packages.kt"),
+            include_str!("../android/src/main/java/io/github/wkdsteve/appkit/Sealed.kt"),
         ]
         .concat();
         let mut found = 0;

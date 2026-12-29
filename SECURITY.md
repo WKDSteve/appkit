@@ -282,6 +282,21 @@ a file.
   other than the one that stored it reads it). The keyring protects the secret on disk and from other accounts, not
   from a program you run yourself.
 
+### A secret of the page on a phone
+
+A phone app whose page asks `api.github.com` itself keeps the token sealed (`appkit-mobile::secret`,
+[docs/MOBILE.md](docs/MOBILE.md)): AES-256-GCM with a key of the Android Keystore that cannot be exported, one key per secret.
+On the phone lies the sealed text only, in the private folder of the app, bound to its name; no log and no error holds it.
+
+- **Who may read it:** only the commands the app itself registers for it, each for one fixed name. Neither
+  `appkit-mobile` nor the plugin gives the page a command, so an app that adds none has no way to it.
+- **What it does not stop:** while the page works with the token, it lies in the memory of the page, and a script of
+  the page could ask the same command. What keeps foreign script out is the policy of the page (`script-src 'self'`,
+  Trusted Types), and what a stolen token is worth is limited by its rights: one repository, at most 90 days. The key asks for no biometrics,
+  so whoever has the unlocked phone and the app has the token's use.
+- A copy of the app's files without the phone opens nothing. Forgetting removes the key too, so an older copy of
+  the file does not open on the phone either.
+
 ### A repository of GitHub
 
 `github` lets a person choose a repository as the folder of an app. The token stays where it is:

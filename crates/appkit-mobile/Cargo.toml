@@ -15,9 +15,9 @@ default = ["net"]
 # The real network (reqwest with rustls): what the app ships. Without it the crate has the logic only, and a test
 # brings its own `Transport`.
 net = ["dep:reqwest"]
-# A device key in memory (`SoftwareSigner`): for tests and the desktop preview of an app, never for a phone, whose key
+# Keys in memory (`SoftwareSigner`, `SoftwareSealer`): for tests and the desktop preview of an app, never for a phone, whose key
 # is the platform's (Android Keystore).
-software-signer = []
+software-signer = ["dep:aes-gcm"]
 
 [dependencies]
 # `fs::replace`: the pairing and the kept answers are written in one step.
@@ -29,6 +29,8 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"]
 getrandom = "0.4"
 # The hash of the body a trigger is confirmed for: the version the hub checks with.
 sha2 = "0.11"
+# The seal of `SoftwareSealer` only: the version the hub has.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The phone speaks to the hub over HTTPS (Tailscale Serve) or plain HTTP to the phone's own loopback (an SSH tunnel).
@@ -38,6 +40,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", default-features = false, features = ["time", "sync"] }
 
 [dev-dependencies]
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 appkit-hub = { path = "../appkit-hub" }
 appkit-scratch = { path = "../appkit-scratch" }
 appkit-testkit = { path = "../appkit-testkit" }

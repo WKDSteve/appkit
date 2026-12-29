@@ -12,6 +12,7 @@
 //!   hub; it holds only what the hub sent this device;
 //! * [`state`]: what the phone keeps about its pairing, versioned and written atomically, and wholly
 //!   removed on unpairing;
+//! * [`secret`]: a short secret the page needs (a token), sealed with a key of the platform;
 //! * [`update`]: whether a published package of the app is newer, and whether the downloaded file is that package,
 //!   signed with the key of the installed app;
 //! * [`release`]: the published packages on GitHub: looking for one and loading it.
@@ -23,6 +24,7 @@ pub mod cache;
 pub mod link;
 pub mod release;
 pub mod request;
+pub mod secret;
 pub mod state;
 pub mod update;
 pub mod way;
