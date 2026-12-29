@@ -1,0 +1,42 @@
+# ci-kit/motion: durations and curves of a page come from tokens, and nothing moves that costs a layout.
+#
+#   - uses: WKDSteve/appkit/ci-kit/motion@<sha> # vX.Y.Z
+#     with:
+#       roots: ui/src                 # the default; several are separated by spaces
+#       tokens: ui/src/palette.css    # optional: files that define tokens, separated by spaces
+#
+# Put it in the hygiene job, which needs the checkout of the app. The check lives in the kit (check_motion.py) and runs
+# from the commit the app pinned, so there is no copy in the app. Places that stay are listed with their reason in the
+# app's tools/motion.allow.
+
+name: ci-kit motion
+description: "Fail when the CSS of a page moves with a time or a curve of its own, or moves what costs a layout."
+
+inputs:
+  roots:
+    description: The folders to read, separated by spaces.
+    required: false
+    default: ui/src
+  tokens:
+    description: Files that define tokens, separated by spaces (default none).
+    required: false
+    default: ""
+  allow:
+    description: The list of the places that stay.
+    required: false
+    default: tools/motion.allow
+
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        ROOTS: ${{ inputs.roots }}
+        TOKENS: ${{ inputs.tokens }}
+        ALLOW: ${{ inputs.allow }}
+      run: |
+        $py = if ($IsWindows) { 'python' } else { 'python3' }
+        $more = @($env:ROOTS -split ' ' | Where-Object { $_ } | ForEach-Object { '--root', $_ })
+        $more += @($env:TOKENS -split ' ' | Where-Object { $_ } | ForEach-Object { '--tokens', $_ })
+        & $py "${{ github.action_path }}/../check_motion.py" @more --allow $env:ALLOW
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

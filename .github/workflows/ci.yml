@@ -181,6 +181,8 @@ jobs:
       # No process is started by hand: only through appkit_core::child and appkit_hub::launch (docs/PROCESSES.md).
       - run: python tools/check-process-starts.py
       - run: python tools/check-color-literals.py --root ui-kit/src --tokens ui-kit/src/tokens.css --tokens ui-kit/src/tokens-core.css
+      # Times and curves come from tokens, nothing moves that costs a layout; what stays is in tools/motion.allow.
+      - run: python ci-kit/check_motion.py --root ui-kit/src --tokens ui-kit/src/tokens.css
 
   # install.sh on Linux: the stamp and the install tests (a real Mac: ci-macos.yml). publish.sh and install.ps1 stay with
   # the job below (bash 3.2 of macOS has no mapfile).

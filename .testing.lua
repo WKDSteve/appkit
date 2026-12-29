@@ -60,6 +60,7 @@ return {
         "rule-ids",
         "process-starts",
         "color-literals",
+        "motion",
         "action-pins",
       },
       quick = {
@@ -113,6 +114,17 @@ return {
           "ui-kit/src/tokens.css",
           "--tokens",
           "ui-kit/src/tokens-core.css",
+        },
+        timeout = "2m",
+      },
+      motion = {
+        run = {
+          "python",
+          "ci-kit/check_motion.py",
+          "--root",
+          "ui-kit/src",
+          "--tokens",
+          "ui-kit/src/tokens.css",
         },
         timeout = "2m",
       },

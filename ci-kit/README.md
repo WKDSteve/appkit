@@ -10,6 +10,7 @@ is copied into the app except a one-line `uses:` and the file of paths.
 | `plan/` | A GitHub Action, the body of the job `plan`: asks testing.nvim (`testing ci reuse`) per job whether an earlier run of this workflow had it green for an ancestor with its paths unchanged, and answers `results` and `parts`. Its work is `ci_plan.py`. |
 | `nvim/` | A GitHub Action: the Neovim of `tools/nvim.lock`, checked by its SHA256 before anything of it is used (`nvim_lock.py`, Windows). |
 | `lock-age/` | A GitHub Action: runs the app's `tools/check-lock-age.py` with the publication dates kept in the cache of GitHub, saved only after a check that went through. A second lock file is a second call with `lock:` (the key of its cache) and `args: --lock <file>`. |
+| `motion/` | A GitHub Action: the CSS of a page takes the times and curves of its motion from tokens and moves nothing that costs a layout (`check_motion.py`, below). |
 | `check/` | A GitHub Action: the guard of the shape of the workflow (`check_ci.py`), run from the pinned kit, so no copy in the app can drift. It also runs the check of the copies and of the action pins below. |
 | `copies/` | A GitHub Action: the app's copies of appkit's tools are the files of the pinned appkit (`check_copies.py`). Only for a repository without `check/`, which runs it anyway. |
 | `checkout/` | A GitHub Action for a job on a self-hosted runner: the one commit with a handful of git calls (`checkout.sh`), no history, no tags, no submodules, no token on the disk; in every doubt `actions/checkout` runs instead (output `lean`: `true` or `false`), and a path that leads out of the workspace ends it red. Inputs `repository`, `ref`, `path`, `token` as there, and `keep` (folders that stay, from the top: `target/`). A job that needs history or tags, or that pushes, keeps `actions/checkout`. |
@@ -151,6 +152,26 @@ In the app's hygiene job, after the checkout, pinned like every part of the kit:
 Locally (from the app): `python <appkit>/ci-kit/check_pnpm_resolution.py --lock ui/pnpm-lock.yaml`; exit 0 holds, 1 lists
 the findings, 2 means the lock cannot be read. The job `ci-kit` of this repository shows it on a test app: the lock
 fixtures of the four apps (`testdata/pnpm-locks/`) go through the action.
+
+## The motion check (`motion/`)
+
+Reads the tracked `.css` and `.svelte` files under `roots` (default `ui/src`) and refuses:
+
+| Rule | What it finds |
+|---|---|
+| `time` | A time or a curve written out in a `transition` or an `animation` (`200ms`, `ease-out`, `cubic-bezier(...)`), also as the fallback of a `var()`, in a custom property outside the files of `tokens`, and in a transition of Svelte (`transition:fade={{ duration: 200 }}`). A zero passes. |
+| `all` | `transition: all`, also where no property is named. |
+| `layout` | A `transition` or `@keyframes` over `width`, `height`, `top`, `right`, `bottom`, `left`, `margin`, `padding`, their logical forms, `inset` or the tracks of a grid. |
+
+```yaml
+      - uses: WKDSteve/appkit/ci-kit/motion@<sha> # vX.Y.Z
+        with:
+          tokens: ui/src/palette.css
+```
+
+Put it in the hygiene job. A place that stays goes into the app's `tools/motion.allow`, one line per file:
+`<path> <number of findings> <reason>`; a number that no longer fits is a failure too. On your machine, in the app's
+folder: `python <appkit>/ci-kit/check_motion.py --root ui/src`. Scripts and `.ts` files are not looked at.
 
 ## The copies of appkit's tools (`check_copies.py`)
 
