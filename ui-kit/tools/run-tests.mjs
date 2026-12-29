@@ -7,10 +7,15 @@
 //
 // Not seen here: an error while vitest shuts down, in the same run as a late worker. It is printed ("error during
 // close"), but the exit code is the one of the late worker too. An error that comes back is seen by the second run.
+//
+// The run goes at normal CPU priority, also when it was started lower (the local check starts its steps BelowNormal):
+// the workers inherit the class, and under Windows such a process gets no CPU while others of normal priority fill every
+// core. Tests ran into their 5 s then and no worker ended in time, however long the limits. Elsewhere it is left alone:
+// raising a nice value back needs a privilege.
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, getPriority, setPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -55,5 +60,7 @@ function all() {
   }
 }
 
+const { PRIORITY_NORMAL } = constants.priority;
+if (process.platform === 'win32' && getPriority() > PRIORITY_NORMAL) setPriority(PRIORITY_NORMAL);
 const args = process.argv.slice(2);
 process.exitCode = args.length > 0 ? vitest(args) : all();

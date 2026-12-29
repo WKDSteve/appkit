@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, getPriority, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -106,6 +107,8 @@ export default {
   writeFileSync(
     join(project, 'load.mjs'),
     `import { mkdirSync, writeFileSync } from 'node:fs';
+import { getPriority } from 'node:os';
+writeFileSync(process.env.TURNS + 'priority', String(getPriority()));
 let turn = 0;
 for (; ; turn++) try { mkdirSync(process.env.TURNS + turn); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
 const does = process.env.MODE[turn];
@@ -144,13 +147,31 @@ function run(mode, { red = '', end = '', args = [] } = {}) {
     encoding: 'utf8',
     timeout: 300_000,
   });
-  return { status, again: stdout.includes('Once more, only these:'), out: stdout + stderr };
+  return { status, again: stdout.includes('Once more, only these:'), out: stdout + stderr, turns };
 }
 
 test('a run without a late worker is one run', () => {
   const { status, again, out } = run('..');
   assert.deepEqual({ status, again }, { status: 0, again: false }, out);
 });
+
+test(
+  'a run started below normal priority goes on at normal, its workers too',
+  { skip: process.platform !== 'win32' && 'n/a: only Windows has priority classes a program may raise again by itself' },
+  () => {
+    const before = getPriority();
+    const { PRIORITY_BELOW_NORMAL, PRIORITY_NORMAL } = constants.priority;
+    let ran;
+    try {
+      setPriority(PRIORITY_BELOW_NORMAL);
+      ran = run('..');
+    } finally {
+      setPriority(before);
+    }
+    assert.equal(ran.status, 0, ran.out);
+    assert.equal(Number(readFileSync(join(ran.turns, 'tpriority'), 'utf8')), PRIORITY_NORMAL);
+  }
+);
 
 test('a late worker: its file runs once more, and only that decides', () => {
   const { status, again, out } = run('l.');
