@@ -389,6 +389,16 @@ fn an_entry_that_was_for_another_folder_is_said() {
 mod windows {
     use super::*;
     use crate::sys::{self, shortcut_target, TestPlace};
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// The shell of Windows ends the whole process (`0xc0000409` in `ucrtbase.dll`) now and
+    /// then when several threads of it write or read shortcuts at once, each in an apartment
+    /// of its own. An installer does that from one thread only; the tests take turns.
+    static SHELL: Mutex<()> = Mutex::new(());
+
+    fn shell() -> MutexGuard<'static, ()> {
+        SHELL.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[test]
     #[ignore = "touches HKCU and the shell; run by hand: cargo test -p appkit-install -- --ignored"]
@@ -400,9 +410,39 @@ mod windows {
             work_dir: s.scratch.join("bin"),
             description: "demo".to_owned(),
         };
+        let _turn = shell();
         Native.write_shortcut(&link, &shortcut).unwrap();
         assert_eq!(shortcut_target(&link), Some(shortcut.target));
         assert_eq!(shortcut_target(&s.scratch.join("none.lnk")), None);
+    }
+
+    #[test]
+    #[ignore = "touches HKCU and the shell; run by hand: cargo test -p appkit-install -- --ignored"]
+    fn shortcuts_written_from_many_threads_take_turns() {
+        // Threads that come and go, as those of the test harness do. Without the turns this
+        // ends the test process in many runs.
+        for _ in 0..60 {
+            let threads: Vec<_> = (0..8)
+                .map(|n| {
+                    std::thread::spawn(move || {
+                        let s = Setup::new(&format!("lnk-{n}"));
+                        std::fs::write(s.scratch.join("demo.exe"), b"demo").unwrap();
+                        let link = s.scratch.join("x.lnk");
+                        let shortcut = Shortcut {
+                            target: s.scratch.join("demo.exe"),
+                            work_dir: s.scratch.join("bin"),
+                            description: "demo".to_owned(),
+                        };
+                        let _turn = shell();
+                        Native.write_shortcut(&link, &shortcut).unwrap();
+                        assert_eq!(shortcut_target(&link), Some(shortcut.target));
+                    })
+                })
+                .collect();
+            for thread in threads {
+                thread.join().unwrap();
+            }
+        }
     }
 
     #[test]
@@ -435,12 +475,14 @@ mod windows {
         let mut s = Setup::new("native");
         s.places.software = place.key().to_owned();
         let p = s.payload("3.0.0", "real");
+        let turn = shell();
         install(&DEMO, &p, &s.places, &mut Native).unwrap();
         assert_eq!(read(&s.app()), "real");
         assert_eq!(
             shortcut_target(&s.places.start_menu.join("demo.lnk")),
             Some(s.app())
         );
+        drop(turn);
         let entry = Native.read_entry(&s.key()).unwrap();
         assert_eq!(text(&entry, "DisplayVersion"), "3.0.0");
         assert!(text(&entry, "UninstallString").contains("--registry-root"));
