@@ -448,6 +448,23 @@ thread_local! {
     static SHEET: std::cell::RefCell<Sheet> = std::cell::RefCell::default();
 }
 
+/// The sheet a command names (`sheet`), for the pictures of the steps after it.
+fn begin(cmd: &Value, cols: u32, rows: u32) {
+    let text_of = |path: &str| {
+        cmd.pointer(path)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    SHEET.with_borrow_mut(|sheet| {
+        *sheet = Sheet {
+            id: text_of("/sheet/id"),
+            out_dir: text_of("/sheet/out_dir"),
+            tag: format!("{cols}x{rows}"),
+        };
+    });
+}
+
 fn open(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
     let u32_of = |v: Option<&Value>| {
         v.and_then(Value::as_u64)
@@ -462,19 +479,7 @@ fn open(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
         .and_then(Value::as_str);
     let cols = u32_of(cmd.pointer("/size/cols")).unwrap_or(1000);
     let rows = u32_of(cmd.pointer("/size/rows")).unwrap_or(700);
-    let text_of = |path: &str| {
-        cmd.pointer(path)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    SHEET.with_borrow_mut(|sheet| {
-        *sheet = Sheet {
-            id: text_of("/sheet/id"),
-            out_dir: text_of("/sheet/out_dir"),
-            tag: format!("{cols}x{rows}"),
-        };
-    });
+    begin(cmd, cols, rows);
     let wait = Duration::from_millis(
         options
             .and_then(|o| o.get("window_ms"))
@@ -510,7 +515,7 @@ fn windows(desktop: &mut dyn Desktop) -> Value {
     }
 }
 
-/// `attach`: one of these windows in the place of `open`, for a `scan`.
+/// `attach`: one of these windows in the place of `open`, for a `scan` or for the steps of the sheet it names.
 fn attach(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
     let id = cmd
         .get("id")
@@ -527,7 +532,10 @@ fn attach(desktop: &mut dyn Desktop, cmd: &Value) -> Value {
         }));
     };
     match desktop.attach(id, pid) {
-        Ok((cols, rows)) => answer(&json!({ "ok": true, "size": { "cols": cols, "rows": rows } })),
+        Ok((cols, rows)) => {
+            begin(cmd, cols, rows);
+            answer(&json!({ "ok": true, "size": { "cols": cols, "rows": rows } }))
+        }
         Err(why) => answer(&json!({ "ok": false, "error": why })),
     }
 }
@@ -1444,6 +1452,16 @@ mod tests {
         assert_eq!(ok["size"], json!({ "cols": 640, "rows": 480 }));
         assert_eq!(f.attached, Some((9_007_199_254_740_993, 7)));
         assert!(f.opened.is_empty(), "nothing is sized");
+        // a sheet that attaches gets its pictures under its own name, with the size the window has
+        let scratch = appkit_scratch::Scratch::new("sheet-driver-attach");
+        let out = scratch.path().to_string_lossy().replace('\\', "/");
+        let sheet = json!({ "id": "a.b", "root": "r", "out_dir": out });
+        send(
+            &mut f,
+            &json!({ "cmd": "attach", "id": id, "pid": 7, "sheet": sheet }),
+        );
+        let shot = run(&mut f, &json!({ "shot": "desk" }));
+        assert_eq!(shot["shot"], format!("{out}/a.b.desk.640x480.png"));
     }
 
     #[test]
