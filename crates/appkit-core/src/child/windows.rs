@@ -92,20 +92,23 @@ mod tests {
             .spawn()
             .unwrap();
         let mut out = child.stdout.take().unwrap();
-        let held = Held::of(
-            child.stdin.as_ref().unwrap().as_raw_handle(),
-            [
-                out.as_raw_handle(),
-                child.stderr.as_ref().unwrap().as_raw_handle(),
-            ],
-        )
-        .unwrap();
+        let input = child.stdin.as_ref().unwrap().as_raw_handle();
+        let outputs = [
+            out.as_raw_handle(),
+            child.stderr.as_ref().unwrap().as_raw_handle(),
+        ];
         let (tell, told) = mpsc::channel();
         let reading = std::thread::spawn(move || tell.send(out.read(&mut [0; 16])));
-        // The read has to have begun: one that has not is not reached.
-        std::thread::sleep(Duration::from_millis(500));
-        drop(held);
-        let read = told.recv_timeout(Duration::from_secs(10));
+        // The read has to have begun: one that has not is not reached, and on a loaded machine its thread may start
+        // after any fixed wait. So hold and drop until one is reached; without the drop none ever is.
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let read = loop {
+            drop(Held::of(input, outputs).unwrap());
+            match told.recv_timeout(Duration::from_millis(100)) {
+                Err(mpsc::RecvTimeoutError::Timeout) if std::time::Instant::now() < end => {}
+                read => break read,
+            }
+        };
         child.kill().unwrap();
         child.wait().unwrap();
         reading.join().unwrap().unwrap();
