@@ -9,8 +9,11 @@ import { installTooltips } from '../../src/tooltip';
 import { PinnedTabs } from '../../src/pinnedTabs.svelte';
 import { ShellState } from '../../src/shellState.svelte';
 import App from './App.svelte';
+import Phone from './Phone.svelte';
 
 const shell = new ShellState('example.shell', localStorage);
 (window as unknown as { shell: ShellState }).shell = shell;
 installTooltips(document, window, { regionLabel: () => 'Hint' });
-mount(App, { target: document.getElementById('app')!, props: { shell, pinned: new PinnedTabs('example.tabs', localStorage) } });
+const target = document.getElementById('app')!;
+if (location.search === '?phone') mount(Phone, { target });
+else mount(App, { target, props: { shell, pinned: new PinnedTabs('example.tabs', localStorage) } });

@@ -105,6 +105,73 @@ export function diffShell(label, actual, golden, recolor = {}) {
   return lines;
 }
 
+/**
+ * Runs in the page: what the frame of an app (`Shell.svelte`, or the same marks by hand) lacks for somebody who does
+ * not see it: a surface that is no landmark or has no name, a row of tabs that is none for a screen reader or the
+ * keyboard, a status bar without a name. One line per finding; an empty list is a pass. `await page.evaluate(checkFrame)`
+ * with no drawer open (the content under one is inert). Self-contained, as `collectShell`.
+ */
+export function checkFrame() {
+  const lines = [];
+  const seen = (el) => el.closest('[hidden]') === null;
+  const nameOf = (el) => {
+    const ids = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean);
+    const by = ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+    return by || (el.getAttribute('aria-label') ?? '').trim();
+  };
+  // A header or a footer inside one of these is a part of it, no landmark of the page.
+  const ofThePage = (el) => el.parentElement?.closest('main, article, aside, nav, section') === null;
+  const roleOf = (el) => {
+    const own = el.getAttribute('role');
+    if (own !== null) return own;
+    if (el.localName === 'header') return ofThePage(el) ? 'banner' : '';
+    if (el.localName === 'footer') return ofThePage(el) ? 'contentinfo' : '';
+    if (el.localName === 'section') return nameOf(el) === '' ? '' : 'region';
+    return { nav: 'navigation', main: 'main', aside: 'complementary' }[el.localName] ?? '';
+  };
+
+  const surfaces = { bar: 'banner', rail: 'navigation', side: 'complementary', tabs: 'region', main: 'main', aside: 'complementary', status: 'contentinfo' };
+  const always = ['bar', 'rail', 'main', 'status'];
+  const names = new Map();
+  for (const [surface, role] of Object.entries(surfaces)) {
+    const found = [...document.querySelectorAll(`[data-surface="${surface}"]`)].filter(seen);
+    if (found.length === 0 && always.includes(surface)) lines.push(`${surface}: not on the page`);
+    if (found.length > 1) lines.push(`${surface}: ${found.length} times on the page`);
+    for (const el of found) {
+      const name = nameOf(el);
+      if (name === '') lines.push(`${surface}: has no name`);
+      else if (roleOf(el) !== role) lines.push(`${surface}: is no landmark (${role})`);
+      const same = `${role} ${name}`;
+      if (name !== '' && names.has(same)) lines.push(`${surface}: has the name of ${names.get(same)} ("${name}")`);
+      else names.set(same, surface);
+    }
+  }
+
+  for (const strip of [...document.querySelectorAll('[data-surface="tabs"] .kit-shell-tabs-in')].filter(seen)) {
+    if (strip.querySelector('a[href], button') && !strip.querySelector('[role="tablist"]')) lines.push('tabs: no tab list');
+  }
+  for (const list of [...document.querySelectorAll('[data-surface="tabs"] [role="tablist"]')].filter(seen)) {
+    if (nameOf(list) === '') lines.push('tabs: the tab list has no name');
+    const tabs = [...list.querySelectorAll('[role="tab"]')];
+    const others = [...list.querySelectorAll('a[href], button')].filter((el) => el.closest('[role="tab"]') === null);
+    if (tabs.length === 0) lines.push('tabs: the tab list has no tab');
+    if (others.length > 0) lines.push(`tabs: ${others.length} control(s) in the tab list that are no tab`);
+    const unsaid = tabs.filter((tab) => !['true', 'false'].includes(tab.getAttribute('aria-selected') ?? ''));
+    if (unsaid.length > 0) lines.push(`tabs: ${unsaid.length} tab(s) do not say whether they are open (aria-selected)`);
+    const open = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
+    if (open.length > 1) lines.push(`tabs: ${open.length} tabs are open at once`);
+    const stops = tabs.filter((tab) => tab.tabIndex >= 0).length;
+    if (tabs.length > 0 && stops !== 1) lines.push(`tabs: ${stops} stops for the Tab key, not one`);
+    for (const tab of open) {
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+      if (panel === null) lines.push('tabs: the open tab names no panel (aria-controls)');
+      else if (panel.getAttribute('role') !== 'tabpanel') lines.push('tabs: what the open tab names is no tabpanel');
+      else if (nameOf(panel) === '') lines.push('tabs: the panel has no name (aria-labelledby)');
+    }
+  }
+  return lines;
+}
+
 /** `#rgb` or `#rrggbb` as the browser writes a computed colour (`rgb(r, g, b)`); anything else is no colour here. */
 function computed(hex) {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());

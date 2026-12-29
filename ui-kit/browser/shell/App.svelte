@@ -1,12 +1,15 @@
 <script lang="ts">
   import Shell from '../../src/Shell.svelte';
+  import { floatingIn } from '../../src/floating';
   import { fill } from '../../src/i18n';
+  import OptionsFloat from '../../src/OptionsFloat.svelte';
   import { tabPanel, type PinnedTabs, type Tab } from '../../src/pinnedTabs.svelte';
   import { shellTexts, type RailItem, type ShellKey, type ShellState } from '../../src/shellState.svelte';
   import StatusBar from '../../src/StatusBar.svelte';
   import type { StatusField } from '../../src/statusField';
   import TabGone from '../../src/TabGone.svelte';
   import TabStrip from '../../src/TabStrip.svelte';
+  import ViewOptions from '../../src/ViewOptions.svelte';
   import DocumentView from './DocumentView.svelte';
   import ListView from './ListView.svelte';
 
@@ -25,6 +28,10 @@
   /** Entry 1 was deleted meanwhile. */
   const gone = (id: string) => id === 'entry-1';
   const thing = $derived(pinned.list.find((one) => one.id === tab));
+
+  let options = $state(false);
+  let large = $state(false);
+  const float = floatingIn('example.floats');
 
   let ago = $state(12);
   let saved = $state(true);
@@ -66,6 +73,11 @@
 {#snippet hub()}
   <p>The hub answers. <button type="button" id="again">Ask again</button></p>
 {/snippet}
+{#snippet appearance()}
+  <p><label><input type="checkbox" id="large" bind:checked={large} /> Large title</label></p>
+{/snippet}
+{#snippet language()}<p>The words of the page.</p>{/snippet}
+{#snippet hubPage()}<p>Where the hub runs.</p>{/snippet}
 {#snippet help()}
   <p>F6 goes to the next part of the window.</p>
 {/snippet}
@@ -74,20 +86,23 @@
   {shell}
   {t}
   {rail}
-  railEnd={[{ id: 'options', label: 'Options', icon: box, onselect: () => {} }]}
+  railEnd={[{ id: 'options', label: 'Options', icon: box, onselect: () => (options = true) }]}
 >
   {#snippet bar()}
     <div class="bar"><strong>example</strong> <button type="button">Work</button> <button type="button">Help</button></div>
   {/snippet}
   {#snippet tabs()}
     <TabStrip label="Views" tabs={views} {pinned} current={tab} panel="view" {t} {gone} offer={shell.isOpen('aside') ? offer : null} onselect={(one) => (tab = one.id)}>
-      {#snippet actions()}<button type="button">Export</button>{/snippet}
+      {#snippet actions()}
+        <ViewOptions label="View options"><label><input type="checkbox" id="zebra" /> Zebra</label></ViewOptions>
+        <button type="button">Export</button>
+      {/snippet}
     </TabStrip>
   {/snippet}
   {#snippet status()}
     <StatusBar {fields} />
   {/snippet}
-  <div {...tabPanel('view', tab)}>
+  <div {...tabPanel('view', tab)} class:large>
     {#if area === 'documents'}<DocumentView />
     {:else if thing && gone(thing.id)}
       <h1>{thing.label}</h1>
@@ -103,7 +118,23 @@
   </div>
 </Shell>
 
+<OptionsFloat
+  open={options}
+  title="Options"
+  pages={[
+    { id: 'appearance', label: 'Appearance', content: appearance },
+    { id: 'language', label: 'Language', content: language },
+    { id: 'hub', label: 'Hub and engine', content: hubPage, apart: true },
+  ]}
+  {t}
+  {float}
+  onclose={() => (options = false)}
+/>
+
 <style>
+  .large {
+    font-size: 1.5rem;
+  }
   .bar {
     display: flex;
     align-items: center;

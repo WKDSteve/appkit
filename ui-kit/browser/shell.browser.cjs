@@ -74,6 +74,7 @@ const FORMS = { wide: 1440, medium: 900, narrow: 390 };
 const UNDER_A_DRAWER = ['landmark-one-main', 'page-has-heading-one'];
 
 async function axe(page, what, off = []) {
+  if (off.length === 0) assert.deepEqual(await page.evaluate(checkFrame), [], `${what}: the frame`);
   const result = await new AxeBuilder({ page }).disableRules(off).analyze();
   assert.deepEqual(
     result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
@@ -360,6 +361,129 @@ async function status(page, what, shot) {
   await page.waitForFunction(() => window.shell.width === 'wide');
 }
 
+/** The options: a float as wide as its content, beside which the page goes on; moved, kept, and a sheet when narrow. */
+async function options(page, what, shot) {
+  const float = page.locator('dialog.options');
+  const box = () => float.boundingBox();
+  const openIt = async () => {
+    await page.locator('[data-rail="options"]').click();
+    await page.waitForFunction(() => document.activeElement?.dataset.optionsTab === 'appearance');
+  };
+  await openIt();
+  const first = await box();
+  assert.ok(first.width < 480, `${what}: as wide as its content, ${first.width}`);
+  await axe(page, what);
+  await shot('options');
+  await page.locator('#large').check();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('view')).fontSize), '24px', `${what}: at once`);
+  await page.locator('[data-entry="2"]').click();
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.entry), '2', `${what}: the page is in use meanwhile`);
+  assert.ok(await float.isVisible(), `${what}: and the float stays`);
+
+  await page.mouse.move(first.x + 60, first.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 260, first.y + 95, { steps: 4 });
+  await page.mouse.up();
+  let now = await box();
+  near(now.x, first.x + 200, `${what}: moved by its head`);
+  near(now.y, first.y + 80, `${what}: moved by its head`);
+  await page.locator('[data-float-move]').focus();
+  await page.keyboard.press('ArrowLeft');
+  near((await box()).x, now.x - 16, `${what}: moved by the keyboard`);
+  now = await box();
+  await page.keyboard.press('Escape');
+  assert.ok(!(await float.isVisible()), `${what}: Escape closes it`);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.rail), 'options', `${what}: back to its opener`);
+  await page.reload();
+  await openIt();
+  near((await box()).x, now.x, `${what}: the place after a reload`);
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => document.activeElement?.dataset.optionsTab === 'hub');
+
+  await page.setViewportSize({ width: FORMS.narrow, height: 844 });
+  await page.waitForFunction(() => document.querySelector('.options [role="tablist"]').getAttribute('aria-orientation') === 'horizontal');
+  now = await box();
+  near(now.x, 0, `${what}: a sheet`);
+  near(now.width, FORMS.narrow, `${what}: as wide as the window`);
+  near(now.y + now.height, 844, `${what}: at its lower edge`);
+  await axe(page, `${what}, narrow`);
+  await shot('options-narrow');
+  await page.keyboard.press('Escape');
+
+  // The options of the view, at the right edge of a window that has little room.
+  await page.getByRole('button', { name: 'View options' }).click();
+  await page.locator('[data-pop="view-options"] .kit-pop-box.placed').waitFor();
+  const pop = await page.locator('[data-pop="view-options"] .kit-pop-box').boundingBox();
+  assert.ok(pop.x >= 0 && pop.x + pop.width <= FORMS.narrow && pop.y + pop.height <= 844, `${what}: the view options are seen whole`);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'zebra', `${what}: and reached by Tab`);
+  await axe(page, `${what}, of the view`);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: FORMS.wide, height: 844 });
+  await page.waitForFunction(() => window.shell.width === 'wide');
+}
+
+/** The page of a phone: the bar at the lower edge, and the levels with the way back of the browser. */
+async function phone(browser, base, scheme) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: scheme });
+  const page = await context.newPage();
+  const what = `${scheme}, phone`;
+  const seen = () => page.evaluate(() => [...document.querySelectorAll('.kit-level')].filter((el) => !el.hidden).map((el) => el.dataset.level).join());
+  const at = () => new URL(page.url()).hash;
+  await page.goto(`${base}?phone`);
+  assert.equal(await page.locator('.kit-bottom-bar > li').count(), 5, `${what}: five targets`);
+  for (const target of await page.locator('.kit-bottom-bar .kit-bottom-target:visible').all()) {
+    const box = await target.boundingBox();
+    assert.ok(box.height >= 48 && box.width >= 48, `${what}: a target for a thumb, ${box.width} x ${box.height}`);
+    assert.ok(box.y + box.height <= 844, `${what}: inside the window`);
+  }
+  await fits(page, what);
+  await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], `${what}: axe`));
+  const picture = async (name) => {
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `shell-${name}-${scheme}.png`) });
+  };
+  await picture('phone');
+  await page.locator('[data-pop="bottom"] button').first().tap();
+  await page.locator('[data-pop="bottom"] .kit-pop-box.placed').waitFor();
+  await picture('phone-more');
+  await page.locator('[data-rail="device"]').tap();
+  await page.locator('[data-pop="bottom"] .kit-pop-box.placed').waitFor({ state: 'detached' });
+
+  await page.locator('[data-entry="40"]').scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => document.querySelector('[data-level="0"]').scrollTop);
+  assert.ok(scrolled > 100, `${what}: the list is scrolled`);
+  await page.locator('[data-entry="40"]').tap();
+  await page.waitForFunction(() => document.activeElement?.className.includes('kit-level-title'));
+  assert.deepEqual([await seen(), at()], ['1', '#entry=40'], `${what}: one level in`);
+  const back = await page.locator('[data-level="1"] [data-level-back]').boundingBox();
+  assert.ok(back.width >= 48 && back.height >= 48, `${what}: the way back is a target`);
+  await page.locator('#note').tap();
+  await page.waitForFunction(() => location.hash === '#entry=40&note=1');
+  await new AxeBuilder({ page }).analyze().then((r) => assert.deepEqual(r.violations.map((v) => v.id), [], `${what}: axe, two levels in`));
+  await picture('phone-level');
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement?.id === 'note');
+  assert.deepEqual([await seen(), at()], ['1', '#entry=40'], `${what}: the browser goes back`);
+  await page.locator('[data-level="1"] [data-level-back]').tap();
+  await page.waitForFunction(() => document.activeElement?.dataset.entry === '40');
+  assert.deepEqual([await seen(), at()], ['0', ''], `${what}: the button does`);
+  near(await page.evaluate(() => document.querySelector('[data-level="0"]').scrollTop), scrolled, `${what}: the list is where it was`);
+  await page.goForward();
+  await page.waitForFunction(() => location.hash === '#entry=40');
+  await page.reload();
+  assert.equal(await seen(), '1', `${what}: a reload opens the same level`);
+
+  // Opened by a link, deep: the button leads up, not out of the page.
+  const linked = await context.newPage();
+  await linked.goto(`${base}?phone#entry=7&note=1`);
+  await linked.locator('[data-level="2"] [data-level-back]').tap();
+  await linked.waitForFunction(() => location.hash === '#entry=7');
+  await linked.locator('[data-level="1"] [data-level-back]').tap();
+  await linked.waitForFunction(() => location.hash === '' && !document.querySelector('[data-level="0"]').hidden);
+  await context.close();
+}
+
+let checkFrame;
 async function round(browser, base, scheme) {
   const context = await browser.newContext({ viewport: { width: FORMS.wide, height: 844 }, colorScheme: scheme });
   const page = await context.newPage();
@@ -376,6 +500,7 @@ async function round(browser, base, scheme) {
   await splitters(page, `${scheme}, width`);
   await tabs(page, `${scheme}, tabs`, shot);
   await status(page, `${scheme}, status`, shot);
+  await options(page, `${scheme}, options`, shot);
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await wide(page, `${scheme}, wide`, shot);
@@ -395,13 +520,17 @@ async function round(browser, base, scheme) {
 }
 
 (async () => {
+  ({ checkFrame } = await import(pathToFileURL(path.join(__dirname, '../src/shell-check.js')).href));
   const dir = await buildPage();
   const server = await serve(dir);
   const base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {});
   try {
-    for (const scheme of ['light', 'dark']) await round(browser, base, scheme);
-    console.log('shell: ok (wide, medium, narrow; light and dark)');
+    for (const scheme of ['light', 'dark']) {
+      await round(browser, base, scheme);
+      await phone(browser, base, scheme);
+    }
+    console.log('shell: ok (wide, medium, narrow, phone; light and dark)');
   } finally {
     await browser.close();
     server.close();

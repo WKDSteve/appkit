@@ -23,6 +23,11 @@ export type ShellSignature = Record<string, ShellStyle>;
 export declare const SHELL_PROBES: Readonly<Record<string, string>>;
 /** Runs in the page: the styles of the first element of each probe that is there now. */
 export declare function collectShell(probes: Record<string, string>): Record<string, Record<string, string>>;
+/**
+ * Runs in the page: what the frame of an app lacks for somebody who does not see it (a landmark, a name, the roles and
+ * the one stop of the tabs). One line per finding; an empty list is a pass.
+ */
+export declare function checkFrame(): string[];
 /** Per colour of a token of the kit (as the browser writes it, `rgb(r, g, b)`), the colours a palette gives that token. */
 export type Recolor = Record<string, string[]>;
 /**
