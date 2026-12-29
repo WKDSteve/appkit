@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn the_state_folder_is_the_one_of_the_reader() {
-        let root = std::env::temp_dir();
+        let root = Scratch::new("beat-state");
         let find = |pairs: &[(&str, &Path)]| {
             state_dir(&|name| {
                 pairs
