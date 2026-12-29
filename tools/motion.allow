@@ -2,5 +2,5 @@
 #   <path> <number of findings> <reason>
 # The kit has no tokens for motion yet; these go when it has them. Nothing new belongs here.
 ui-kit/src/Brand.svelte 2 from before the motion tokens
-ui-kit/src/VideoFloat.svelte 1 from before the motion tokens
+ui-kit/src/VideoBody.svelte 1 from before the motion tokens
 ui-kit/src/shell.css 2 from before the motion tokens
