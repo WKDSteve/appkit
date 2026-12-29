@@ -90,6 +90,23 @@ fn word(why: Refused) -> SealError {
 
 Not checked on a phone yet: that a token kept there is read back after the app and the phone were started anew.
 
+## A write without the hub
+
+A phone that cannot reach its hub can leave a write as a file in a repository both can reach (the mirror repository of
+the app). The kit has what both sides must agree on; fetching and pushing the repository, and carrying the write out, are
+the app's.
+
+- **The phone** makes the file with `appkit_mobile::wish::wish`: `inbox/<device>/<id>.json` (`appkit-wish/1`), with the id
+  the queue gave the write, what the page would have sent, and the time, signed with the login key of the phone. At most
+  64 KiB. The file is always a new one; "it is there already" means it was sent before.
+- **The hub** checks it with `DeviceStore::wish(path, bytes, now)`: the device it names is paired now, the signature is
+  that device's, the file lies at its own place and is at most 30 days old. The answer has the level the device has
+  now. Whether the write may be done is asked as for a request of that device (level, area, `if_match`).
+- **Once only**: the hub keeps the ids it has carried out for at least 30 days, in its own settings and not in the
+  repository, and writes what came of each to `results/<device>/<id>.json`.
+- **The page** shows it as `sent` (`appkit-ui/queue`, `SendOutcome` `sent`), not as done; `answered(id, ...)` takes the
+  result: done, a conflict with the hub's current version, or refused.
+
 ## Data classes, fail closed
 
 The hub cuts, never the phone:

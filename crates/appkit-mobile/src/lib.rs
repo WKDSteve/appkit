@@ -13,6 +13,7 @@
 //! * [`state`]: what the phone keeps about its pairing, versioned and written atomically, and wholly
 //!   removed on unpairing;
 //! * [`secret`]: a short secret the page needs (a token), sealed with a key of the platform;
+//! * [`wish`]: a write for a hub that cannot be reached, signed, to be left where the hub looks later;
 //! * [`update`]: whether a published package of the app is newer, and whether the downloaded file is that package,
 //!   signed with the key of the installed app;
 //! * [`release`]: the published packages on GitHub: looking for one and loading it.
@@ -28,6 +29,7 @@ pub mod secret;
 pub mod state;
 pub mod update;
 pub mod way;
+pub mod wish;
 
 #[cfg(feature = "net")]
 pub mod net;

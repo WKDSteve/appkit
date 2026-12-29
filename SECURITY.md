@@ -297,6 +297,20 @@ On the phone lies the sealed text only, in the private folder of the app, bound 
 - A copy of the app's files without the phone opens nothing. Forgetting removes the key too, so an older copy of
   the file does not open on the phone either.
 
+### A write left in a repository
+
+A wish (`appkit_core::wish`, [docs/MOBILE.md](docs/MOBILE.md)) comes from a place that proves nothing: whoever has a token
+of the repository can put files there, remove them and bring old ones back.
+
+- **Who it is of** says only the signature with the login key of the device, which covers the device, the id, the time
+  and the body; with the place checked against the first two, a wish cannot be changed, given to another device or
+  brought back under another id. A device that was revoked is refused from then on, also for what it signed before.
+- **What the app has to do itself**: ask its rules for the level and the area as for a request, and keep the ids it has
+  carried out where the token does not reach (`DeviceStore::wish` cannot know them). Without that a wish that was
+  carried out can be brought back for 30 days.
+- **What it does not stop:** with the token a wish can be removed before the hub saw it, or a result be forged that the
+  phone then shows. The data of the hub are not reached by either.
+
 ### A repository of GitHub
 
 `github` lets a person choose a repository as the folder of an app. The token stays where it is:

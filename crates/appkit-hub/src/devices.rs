@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use appkit_core::authn::{Clock, Secret};
+use appkit_core::wish::{self, Wish};
 use p256::ecdsa::signature::Verifier;
 use p256::ecdsa::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,36 @@ pub fn confirm_message(
     format!(
         "appkit-device-confirm/1\n{origin}\n{device}\n{challenge}\n{method} {path_and_query}\n{body_sha256}"
     )
+}
+
+/// A wish the hub knows the device of ([`DeviceStore::wish`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedWish {
+    pub device: String,
+    /// The level the device has now, not the one it had when it signed.
+    pub level: Level,
+    pub id: String,
+    /// When the phone signed it, by its own clock.
+    pub at: u64,
+    /// What the page of the phone would have sent. The person's device signed it; what is in it is still checked as
+    /// the body of a request is.
+    pub body: String,
+}
+
+/// Why a wish is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WishRefused {
+    TooLarge,
+    /// Not the file of a wish, or of a form this hub does not know.
+    Form,
+    /// It lies at another place than the one of its device and id.
+    Place,
+    /// No device with this id is paired (any more).
+    Device,
+    /// Not signed by the device it names.
+    Signature,
+    /// Signed too long ago, or in the future.
+    Time,
 }
 
 /// What a device may do, from the least to the most. The guard compares the level of the device with the
@@ -527,6 +558,56 @@ impl DeviceStore {
             .is_ok()
     }
 
+    /// Check the file of a wish (`appkit_core::wish`) that lay at `path` of the mirror repository: is it of a device
+    /// that is paired now, signed with its login key, at its own place, and not too old? `now`: seconds since 1970.
+    ///
+    /// The answer says whose it is, not that it may be done: the app asks its own rules for the level and the area, as
+    /// for a request of the device, and remembers the ids it has handled for [`MAX_AGE`](appkit_core::wish::MAX_AGE)
+    /// at least, in a place of its own (not in the repository, where whoever has its token can remove them).
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused ([`WishRefused`]).
+    pub fn wish(&self, path: &str, file: &[u8], now: u64) -> Result<CheckedWish, WishRefused> {
+        if file.len() > wish::MAX_BYTES {
+            return Err(WishRefused::TooLarge);
+        }
+        let read: Wish = serde_json::from_slice(file).map_err(|_| WishRefused::Form)?;
+        if read.schema != wish::SCHEMA {
+            return Err(WishRefused::Form);
+        }
+        if wish::inbox_path(&read.device, &read.id).as_deref() != Some(path) {
+            return Err(WishRefused::Place);
+        }
+        let (key, level) = lock(&self.devices)
+            .iter()
+            .find(|d| d.id == read.device)
+            .and_then(|d| Some((parse_key(&d.key)?, d.level)))
+            .ok_or(WishRefused::Device)?;
+        let message = wish::message(&read.device, &read.id, read.at, &read.body);
+        let signed = is_hex(&read.signature, 64)
+            .then(|| decode_hex(&read.signature))
+            .flatten()
+            .and_then(|bytes| Signature::from_slice(&bytes).ok())
+            .is_some_and(|sig| key.verify(message.as_bytes(), &sig.normalize_s()).is_ok());
+        if !signed {
+            return Err(WishRefused::Signature);
+        }
+        // After the signature: a time nobody signed says nothing.
+        if now.saturating_sub(read.at) > wish::MAX_AGE.as_secs()
+            || read.at.saturating_sub(now) > wish::MAX_AHEAD.as_secs()
+        {
+            return Err(WishRefused::Time);
+        }
+        Ok(CheckedWish {
+            device: read.device,
+            level,
+            id: read.id,
+            at: read.at,
+            body: read.body,
+        })
+    }
+
     /// The paired devices, without their keys.
     #[must_use]
     pub fn list(&self) -> Vec<DeviceInfo> {
@@ -786,5 +867,96 @@ mod tests {
             std::fs::write(&path, bad).unwrap();
             assert!(DeviceStore::open(&path, clock.clone()).is_err(), "{bad}");
         }
+    }
+
+    const WISH_NOW: u64 = 1_798_500_000;
+
+    /// The file of a wish, signed with `signing`, after `change` was made to what the signature covers.
+    fn wish_file(signing: &SigningKey, device: &str, change: impl FnOnce(&mut Wish)) -> Vec<u8> {
+        let mut file = Wish {
+            schema: wish::SCHEMA.to_owned(),
+            device: device.to_owned(),
+            id: "01JGABCD".to_owned(),
+            at: WISH_NOW,
+            body: "{}".to_owned(),
+            signature: String::new(),
+        };
+        let text = wish::message(&file.device, &file.id, file.at, &file.body);
+        let sig: Signature = signing.sign(text.as_bytes());
+        file.signature = hex(&sig.to_bytes());
+        change(&mut file);
+        serde_json::to_vec(&file).unwrap()
+    }
+
+    #[test]
+    fn a_wish_changed_after_it_was_signed_is_refused() {
+        let (s, _, _d) = store("wish");
+        let (signing, public) = key(7);
+        let (_, other) = key(9);
+        let id = s.pair("A", &public, None, Level::Create).unwrap();
+        let id2 = s.pair("B", &other, None, Level::Trigger).unwrap();
+        let at = |device: &str, id: &str| wish::inbox_path(device, id).unwrap();
+        let place = at(&id, "01JGABCD");
+        assert!(s
+            .wish(&place, &wish_file(&signing, &id, |_| {}), WISH_NOW)
+            .is_ok());
+
+        let refused = |path: &str, change: &dyn Fn(&mut Wish)| {
+            s.wish(path, &wish_file(&signing, &id, |f| change(f)), WISH_NOW)
+                .unwrap_err()
+        };
+        // Each field the signature covers.
+        assert_eq!(
+            refused(&place, &|f| f.body = "{ }".to_owned()),
+            WishRefused::Signature
+        );
+        assert_eq!(refused(&place, &|f| f.at += 1), WishRefused::Signature);
+        assert_eq!(
+            refused(&at(&id, "01JGABCE"), &|f| f.id = "01JGABCE".to_owned()),
+            WishRefused::Signature
+        );
+        assert_eq!(
+            refused(&at(&id2, "01JGABCD"), &|f| f.device.clone_from(&id2)),
+            WishRefused::Signature
+        );
+        assert_eq!(
+            refused(&place, &|f| f.signature.clear()),
+            WishRefused::Signature
+        );
+        // Copied to another place as it is.
+        for path in [
+            at(&id2, "01JGABCD"),
+            at(&id, "01JGABCE"),
+            place.replace("inbox", "results"),
+        ] {
+            assert_eq!(refused(&path, &|_| {}), WishRefused::Place, "{path}");
+        }
+        assert_eq!(
+            refused(&place, &|f| f.schema = "appkit-wish/2".to_owned()),
+            WishRefused::Form
+        );
+        assert_eq!(s.wish(&place, b"[]", WISH_NOW), Err(WishRefused::Form));
+        let large = vec![b' '; wish::MAX_BYTES + 1];
+        assert_eq!(s.wish(&place, &large, WISH_NOW), Err(WishRefused::TooLarge));
+    }
+
+    #[test]
+    fn a_wish_ends_with_its_device_and_with_its_time_and_has_the_level_of_now() {
+        let (s, _, _d) = store("wish-ends");
+        let (signing, public) = key(7);
+        let id = s.pair("A", &public, None, Level::Create).unwrap();
+        let place = wish::inbox_path(&id, "01JGABCD").unwrap();
+        let file = wish_file(&signing, &id, |_| {});
+        let (old, ahead) = (wish::MAX_AGE.as_secs(), wish::MAX_AHEAD.as_secs());
+        for now in [WISH_NOW + old, WISH_NOW - ahead] {
+            assert!(s.wish(&place, &file, now).is_ok(), "{now}");
+        }
+        for now in [WISH_NOW + old + 1, WISH_NOW - ahead - 1] {
+            assert_eq!(s.wish(&place, &file, now), Err(WishRefused::Time), "{now}");
+        }
+        s.set_level(&id, Level::Read).unwrap();
+        assert_eq!(s.wish(&place, &file, WISH_NOW).unwrap().level, Level::Read);
+        s.revoke(&id).unwrap();
+        assert_eq!(s.wish(&place, &file, WISH_NOW), Err(WishRefused::Device));
     }
 }
