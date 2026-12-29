@@ -10,8 +10,10 @@
 // - A write whose answer was lost is `unknown` and is never sent again by itself (a second "new" would make a second
 //   entry); the person looks and decides. One that was being sent when the app was ended is `unknown` after the start.
 // - Starting something (a run, a scene) is never queued: it needs the person and the PC at that moment.
+// - Where the hub cannot be reached at all, a write is left where the hub looks later (a wish in the mirror repository):
+//   it is `sent` then, not done, and stays in the list until the hub's result was read (`answered`).
 
-export type PendingState = 'waiting' | 'sending' | 'unknown' | 'conflict' | 'refused';
+export type PendingState = 'waiting' | 'sending' | 'sent' | 'unknown' | 'conflict' | 'refused';
 
 export interface Pending<O> {
   /** The id of the write, sent with it: a hub that knows it was done tells a repeat. */
@@ -30,11 +32,17 @@ export interface Pending<O> {
   current?: unknown;
 }
 
-/** What sending one write gave. */
-export type SendOutcome =
+/** What the hub said to a write. */
+export type HubAnswer =
   | { kind: 'done' }
   | { kind: 'conflict'; message: string; current?: unknown }
-  | { kind: 'refused'; code: string; message: string }
+  | { kind: 'refused'; code: string; message: string };
+
+/** What sending one write gave. */
+export type SendOutcome =
+  | HubAnswer
+  /** It lies where the hub looks later: `sent`, until `answered` says what came of it. */
+  | { kind: 'sent' }
   /** It did not reach the hub: stays waiting, the run stops. */
   | { kind: 'unreachable' }
   /** The hub does not take this phone any more: stays waiting, the run stops. */
@@ -71,7 +79,7 @@ export interface FlushReport {
 }
 
 export const MAX_ITEMS = 200;
-const STATES: readonly PendingState[] = ['waiting', 'sending', 'unknown', 'conflict', 'refused'];
+const STATES: readonly PendingState[] = ['waiting', 'sending', 'sent', 'unknown', 'conflict', 'refused'];
 
 export class WriteQueue<O> {
   items: Pending<O>[] = [];
@@ -150,6 +158,42 @@ export class WriteQueue<O> {
     return item;
   }
 
+  private settle(item: Pending<O>, answer: HubAnswer): void {
+    switch (answer.kind) {
+      case 'done': {
+        const at = this.items.indexOf(item);
+        if (at >= 0) this.items.splice(at, 1);
+        break;
+      }
+      case 'conflict':
+        item.state = 'conflict';
+        item.code = 'conflict';
+        item.message = answer.message.slice(0, 500);
+        if (answer.current !== undefined) item.current = answer.current;
+        break;
+      case 'refused':
+        item.state = 'refused';
+        item.code = answer.code.slice(0, 48);
+        item.message = answer.message.slice(0, 500);
+        break;
+    }
+  }
+
+  /**
+   * The hub's result for a write that was `sent` was read: it is done and leaves the list, or it is a conflict or
+   * refused, as if the hub had said so at once. False for a write that is not `sent` (no item, or one that was tried
+   * again): nothing changes.
+   */
+  async answered(clientOpId: string, answer: HubAnswer): Promise<boolean> {
+    const item = this.items.find((i) => i.clientOpId === clientOpId);
+    if (item?.state !== 'sent') return false;
+    this.settle(item, answer);
+    // Refused, nothing was done: tried again it is another write, or this result would be read as the answer to it.
+    if (answer.kind === 'refused') item.clientOpId = this.deps.newId();
+    await this.persist();
+    return true;
+  }
+
   /** Send what waits, one after the other, in the order it was queued. One run at a time. */
   async flush(send: (clientOpId: string, op: O) => Promise<SendOutcome>): Promise<FlushReport> {
     if (this.flushing) return { sent: 0, stopped: null };
@@ -170,22 +214,15 @@ export class WriteQueue<O> {
           outcome = { kind: 'lost' };
         }
         switch (outcome.kind) {
-          case 'done': {
-            const at = this.items.indexOf(item);
-            if (at >= 0) this.items.splice(at, 1);
-            sent += 1;
-            break;
-          }
+          case 'done':
           case 'conflict':
-            item.state = 'conflict';
-            item.code = 'conflict';
-            item.message = outcome.message.slice(0, 500);
-            if (outcome.current !== undefined) item.current = outcome.current;
-            break;
           case 'refused':
-            item.state = 'refused';
-            item.code = outcome.code.slice(0, 48);
-            item.message = outcome.message.slice(0, 500);
+            this.settle(item, outcome);
+            if (outcome.kind === 'done') sent += 1;
+            break;
+          case 'sent':
+            item.state = 'sent';
+            sent += 1;
             break;
           case 'lost':
             item.state = 'unknown';
@@ -206,7 +243,8 @@ export class WriteQueue<O> {
   }
 
   /**
-   * The person looked and wants an `unknown` or refused write sent again (same id). A conflict is not sent again: it
+   * The person looked and wants an `unknown` or refused write sent again (same id; one refused by a result that was
+   * read has a new one since). A conflict is not sent again: it
    * carries the old version and would be refused again; the person drops it and acts on the new version.
    */
   async retry(clientOpId: string): Promise<void> {

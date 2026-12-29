@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MAX_ITEMS, WriteQueue, type QueueStore, type SendOutcome } from './queue';
 
 type Op = { op: 'new'; title: string } | { op: 'set'; id: string; status: string; if_match?: string };
@@ -125,6 +125,50 @@ describe('WriteQueue', () => {
     expect(again.items.map((i) => [i.label, i.state])).toEqual([['kept', 'unknown']]);
     await again.clear();
     expect(store.saved).toBeNull();
+  });
+
+  it('a write left for the hub is sent, not done, until its result was read', async () => {
+    const store = memory();
+    const { q } = queue(store);
+    for (const title of ['one', 'two', 'three']) await q.add({ op: 'new', title }, 'a', title);
+    expect(await q.flush(async () => ({ kind: 'sent' }))).toEqual({ sent: 3, stopped: null });
+    expect(q.items.map((i) => i.state)).toEqual(['sent', 'sent', 'sent']);
+    // Not once more, neither by a run nor by the person: it lies there already.
+    const again = vi.fn(async (): Promise<SendOutcome> => ({ kind: 'done' }));
+    const [one, two, three] = q.items.map((i) => i.clientOpId) as [string, string, string];
+    await q.retry(one);
+    expect(await q.flush(again)).toEqual({ sent: 0, stopped: null });
+    expect(again).not.toHaveBeenCalled();
+
+    // After a start of the app they are still sent.
+    const { q: later } = queue(store);
+    await later.load(null);
+    expect(later.items.map((i) => i.state)).toEqual(['sent', 'sent', 'sent']);
+    expect(await later.answered(one, { kind: 'done' })).toBe(true);
+    expect(await later.answered(two, { kind: 'conflict', message: 'moved on', current: { v: 2 } })).toBe(true);
+    expect(await later.answered(three, { kind: 'refused', code: 'level', message: 'may only read' })).toBe(true);
+    expect(later.items.map((i) => [i.label, i.state, i.message])).toEqual([
+      ['two', 'conflict', 'moved on'],
+      ['three', 'refused', 'may only read'],
+    ]);
+    expect(later.items[0]!.current).toEqual({ v: 2 });
+    expect((store.saved as unknown[]).length).toBe(2);
+
+    // Tried again, the refused one is another write: the old result, read once more, is not the answer to it.
+    const refused = later.items[1]!;
+    expect(refused.clientOpId).not.toBe(three);
+    await later.retry(refused.clientOpId);
+    await later.flush(async () => ({ kind: 'sent' }));
+    expect(await later.answered(three, { kind: 'refused', code: 'level', message: 'may only read' })).toBe(false);
+    expect(refused.state).toBe('sent');
+  });
+
+  it('a result changes only a write that was sent', async () => {
+    const { q } = queue();
+    const item = await q.add({ op: 'new', title: 'waits' }, 'a', 'waits');
+    expect(await q.answered(item.clientOpId, { kind: 'done' })).toBe(false);
+    expect(await q.answered('op-of-nobody', { kind: 'done' })).toBe(false);
+    expect(q.items.map((i) => i.state)).toEqual(['waiting']);
   });
 
   it('holds at most its limit', async () => {
