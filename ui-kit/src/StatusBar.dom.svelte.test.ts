@@ -119,7 +119,8 @@ it('tells what has to be known once, and nothing of a text that counts on', () =
   props.fields = [lost];
   flushSync();
   expect(seen.takeRecords().length).toBeGreaterThan(0);
-  expect(said()!.trim()).toBe('The hub does not answer');
+  // A plain space at the end would be collapsed, and the change with it.
+  expect(said()).toBe('The hub does not answer\u00a0');
   expect(node.isConnected).toBe(true);
 });
 

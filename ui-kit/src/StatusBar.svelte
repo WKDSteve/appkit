@@ -40,8 +40,8 @@
     const fresh = news.fresh(fields);
     if (fresh.length === 0) return;
     const text = fresh.join('. ');
-    // The same words again are no change to a live region: a space more makes them one.
-    told = untrack(() => told) === text ? `${text} ` : text;
+    // The same words again are no change to a live region: a space that is not collapsed makes them one.
+    told = untrack(() => told) === text ? `${text}\u00a0` : text;
   });
 
   // One line that scrolls when it does not fit; without a control in it, the line itself has to take the focus, or

@@ -118,8 +118,8 @@
   // ── what a pinned tab can do ───────────────────────────────────────────────────────────────────────────────────
 
   function say(text: string): void {
-    // The same words again are no change to a live region: a space more makes them one.
-    told = told === text ? `${text} ` : text;
+    // The same words again are no change to a live region: a space that is not collapsed makes them one.
+    told = told === text ? `${text}\u00a0` : text;
   }
   /** Moving a node takes the focus from what is in it: it gets it back. */
   async function keepFocus(change: () => void): Promise<void> {

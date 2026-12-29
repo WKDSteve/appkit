@@ -143,10 +143,23 @@ it('moves a pinned tab by the keyboard, says where it is, and keeps the focus', 
   await press('ArrowRight', { ctrlKey: true, shiftKey: true });
   await press('ArrowRight', { ctrlKey: true, shiftKey: true });
   expect(order().slice(3)).toEqual(['y', 'z', 'x']);
+  // The second press went nowhere, and says nothing.
+  expect(said()).toBe('x: tab 6 of 6');
   await press('ArrowLeft', { ctrlKey: true, shiftKey: true });
   expect(order().slice(3)).toEqual(['y', 'x', 'z']);
   tabOf('list').focus();
   expect(await press('ArrowRight', { ctrlKey: true, shiftKey: true })).toBe(false);
+});
+
+it('says the same words again as something new', async () => {
+  start(['x']);
+  for (const words of ['Closed: x', 'Closed: x\u00a0']) {
+    pinned.pin(thing('x'));
+    await settle();
+    tabOf('x').focus();
+    await press('Delete');
+    expect(get('.kit-tabs > [role="status"]')!.textContent).toBe(words);
+  }
 });
 
 it('moves, closes and opens by single presses in "More"', async () => {
