@@ -12,6 +12,7 @@
     "./tokens.css": "./src/tokens.css",
     "./tokens-core.css": "./src/tokens-core.css",
     "./base.css": "./src/base.css",
+    "./time-colours.css": "./src/time-colours.css",
     "./backdrop": "./src/backdrop.ts",
     "./checks/formHints": "./src/checks/formHints.ts",
     "./checks/translate": "./src/checks/translate.ts",

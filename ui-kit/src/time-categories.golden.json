@@ -1,0 +1,25 @@
+{
+  "source": "WKDSteve/tasks.nvim@2184b49584cc5b4dc69a325db2a1b5277b44ff14 lua/tasks_nvim/time_entries.lua",
+  "categories": ["work_time", "break", "absence"],
+  "category_of": {
+    "work": "work_time",
+    "meeting": "work_time",
+    "customer_call": "work_time",
+    "internal_call": "work_time",
+    "online_meeting": "work_time",
+    "training": "work_time",
+    "online_training": "work_time",
+    "administrative": "work_time",
+    "break": "break",
+    "lunch_break": "break",
+    "away": null,
+    "absence": "absence",
+    "pto": "absence",
+    "vacation": "absence",
+    "paid_absence": "absence",
+    "unpaid": "absence",
+    "travel": null,
+    "note": null
+  },
+  "colour_places": 12
+}
