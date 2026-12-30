@@ -6,6 +6,7 @@ bundler (Vite with the Svelte plugin) compiles them, there is no build here.
 | What | File |
 |---|---|
 | The design tokens in ten groups: surfaces, text, lines and accent (`--line`, `--accent-soft`, `--focus`), meaning colours, the colours of areas (`--area-1` to `--area-8`: the band beside the name of an area, such as a group of lists, never without the name; at least 3:1 on both surfaces in both themes, next ones apart for red-green blindness too, checked by `tokens.test.ts`; the app picks one per area, a palette leaves them as they are), depth and marks (`--shadow`, `--shadow-sm`, `--backdrop`, `--mark`), shape, type (`--font-size`, `--line-height`), the palette of an app (`--accent-hover`, `--secondary`, `--tertiary`, `--chart-1` to `--chart-6`, `--accent-50` to `--accent-900`; see "The palette of an app"), the theme (`light-dark()` follows the system, `data-theme` on the root overrides it), the base rules, and the check `tools/check-color-literals.py` (which every app runs over its own page too): no hex colour or colour function where the CSS of a page states a colour, outside the tokens; scripts, `.ts` and `.svg` files and named colours are not looked at. `--border` is an alias of `--line` while the pages move | `tokens.css` |
+| The colours of the time entries, for a calendar or a report of working time, as a file of its own: one per category of the engine (`--time-work_time`, `--time-break`, `--time-absence`), one per type outside every category (`--time-away`, `--time-travel`, `--time-note`), the states `--time-open` and `--time-study`, the twelve places a category of the vault can name (`--time-place-1` to `-12`), and the classes that give an element its `--time-color`; see "The colours of time entries" | `time-colours.css` |
 | The base rules that come with them: box model, page, focus ring, headings, the hint popup, the info button, `.sr-only`, reduced motion | `base.css` |
 | The menu bar of an application (a row of menus with the keys of the ARIA pattern, sections with a heading and a line, submenus one level deep, shortcuts on the right, Alt+letter mnemonics, type-ahead) | `MenuBar.svelte`, `menu.ts` |
 | The tabs of views of a menu bar: the groups as data of the app (view ids, what a view needs, how a group shows: a section with a heading, a submenu or flat). A view not offered is left out, a submenu shows from two offered views on, with one the view stands plain, with none the group is missing; `usable` greys a view instead. `viewMenu` says what is offered, `viewMenuItems` makes the radios and submenus of the menu bar, `groupsOfTab` and `isViewOfGroups` answer for a tab | `viewTabMenu.ts` |
@@ -96,6 +97,28 @@ checks of a link or an image address (`safeHref`, `hostOf`, `safeAssetPath`) wit
 is only `appkit-ui/highlight` (and the components that draw a file); an app loads it with `import()` when it shows a
 file, and hands `highlight` to the reader then. A root import with `Blocks` leaves it out (the same test). The emojis
 are only `appkit-ui/emoji` and `appkit-ui/EmojiPicker.svelte`, and their data come with `import()` when the picker opens.
+
+### The colours of time entries
+
+A page that shows time entries loads one file more, after `tokens.css` and its palette:
+
+```ts
+import 'appkit-ui/tokens.css';
+import './palette.css';
+import 'appkit-ui/time-colours.css';
+import 'appkit-ui/base.css';
+```
+
+It holds variables and classes only, no part of a calendar. An element takes a class and reads `--time-color`
+(`background: var(--time-color)`): `tc-<category>` for a type with a category, `tc-<type>` for one without, `tc-study`
+for private study time, `tc-place-<n>` (1 to 12) for a category of the vault that names a `colour`, `tc-own` for one that
+names none, `tc-unknown` for a type nobody lists. Build the class of an own category from its number, never from a word
+of the vault. The colours are those of the palette, so they follow the theme and the palette of the app; put a name or a
+mark beside them.
+
+`src/time-categories.golden.json` is a copy of the categories and types of the engine (`lua/tasks_nvim/time_entries.lua`
+of tasks.nvim; `source` names the commit). `time-colours.test.ts` is red when one of them has no colour. The kit does not
+read the engine: when the engine gets a category, renew the copy.
 
 ### The palette of an app
 
