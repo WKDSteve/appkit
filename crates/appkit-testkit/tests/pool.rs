@@ -115,6 +115,38 @@ async fn pages_that_come_together_or_soon_share_one_start_with_fixed_words() {
     );
 }
 
+/// Two apps that run side by side (two hubs, no service between them): each asks the engine itself, and once what an
+/// app keeps has run out, both show what the engine says then. Neither needs the other.
+#[tokio::test]
+async fn two_apps_show_the_same_machines_once_what_each_keeps_has_run_out() {
+    const KEPT: Duration = Duration::from_millis(500);
+    let engine = Engine::new(DOC);
+    let (one, two) = (
+        engine.pool(times(KEPT, LONG)),
+        engine.pool(times(KEPT, LONG)),
+    );
+    let (first, second) = tokio::join!(one.answer(false), two.answer(false));
+    assert_eq!(first["status"], "ok", "{first}");
+    assert_eq!(first["machines"], second["machines"]);
+    assert_eq!(first["machines"][0]["free"], 0);
+    assert_eq!(engine.asked().len(), 2, "each app asks for itself");
+
+    // the run on the machine ends
+    std::fs::write(
+        engine.dir.join("doc.json"),
+        DOC.replace(r#""free": 0"#, r#""free": 1"#),
+    )
+    .unwrap();
+    tokio::time::sleep(KEPT + Duration::from_millis(100)).await;
+    let (first, second) = tokio::join!(one.answer(false), two.answer(false));
+    assert_eq!(first["machines"][0]["free"], 1, "{first}");
+    assert_eq!(first["machines"], second["machines"]);
+
+    // one app is closed: the other goes on
+    drop(one);
+    assert_eq!(two.answer(true).await["machines"], second["machines"]);
+}
+
 /// The commits that wait to land come with the machines; that they cannot be read takes no machine away.
 #[tokio::test]
 async fn what_waits_to_land_comes_with_the_machines_and_never_instead_of_them() {
