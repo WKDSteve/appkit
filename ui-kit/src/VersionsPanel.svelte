@@ -91,7 +91,7 @@
     </div>
   {/each}
   <div class="kit-versions-actions">
-    <button type="button" onclick={() => void copy()} data-versions-copy>{labels.copy}</button>
+    <button type="button" class="kit-versions-copy" onclick={() => void copy()} data-versions-copy>{labels.copy}</button>
     <!-- Outside the button and always there: a live region that appears with its text is not reliably read out. -->
     <span class="kit-versions-said" role="status" data-failed={failed ? '' : undefined}>{said}</span>
   </div>
@@ -153,6 +153,24 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
+  }
+  /* The colours of the tokens: a button left to the browser keeps its own, which fail the contrast in the dark. */
+  .kit-versions-copy {
+    min-block-size: 24px;
+    padding: 0.2rem 0.6rem;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    cursor: pointer;
+  }
+  .kit-versions-copy:hover {
+    border-color: var(--accent);
+  }
+  @media (pointer: coarse) {
+    .kit-versions-copy {
+      min-block-size: 44px;
+    }
   }
   .kit-versions-said {
     color: var(--muted);

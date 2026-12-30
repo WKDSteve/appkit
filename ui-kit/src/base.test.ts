@@ -4,6 +4,7 @@ import docsDialog from './DocsDialog.svelte?raw';
 import palette from './Palette.svelte?raw';
 import { TOKEN_CLASSES } from './highlight';
 import tokens from './tokens.css?raw';
+import versionsPanel from './VersionsPanel.svelte?raw';
 
 // A field is never smaller than 16 px: the rule for input, select and textarea comes after the one that
 // lets them inherit the size of the text, and it names the three of them.
@@ -40,6 +41,16 @@ describe('components with their own field style', () => {
       expect(body.indexOf('font-size')).toBeGreaterThan(body.indexOf('font: inherit'));
     });
   }
+});
+
+describe('VersionsPanel: the copy button', () => {
+  it('takes its colours from the tokens, never from the browser, and is high enough for a pointer and a finger', () => {
+    const body = /\n {2}\.kit-versions-copy \{([^}]*)\}/.exec(versionsPanel)?.[1] ?? '';
+    expect(body).toMatch(/(?:^|\s)color:\s*var\(--text\);/);
+    expect(body).toMatch(/background:\s*var\(--surface-2\);/);
+    expect(body).toMatch(/min-block-size:\s*24px/);
+    expect(versionsPanel).toMatch(/@media \(pointer: coarse\) \{\s*\.kit-versions-copy \{[^}]*min-block-size:\s*44px/);
+  });
 });
 
 describe('base.css: the info button', () => {
