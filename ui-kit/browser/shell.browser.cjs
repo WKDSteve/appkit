@@ -483,6 +483,30 @@ async function phone(browser, base, scheme) {
   await context.close();
 }
 
+/** An app with one area: no rail in any form, the rest takes its room, and the options are in the header. */
+async function oneArea(page, base, what, shot) {
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(`${base}?areas=one`);
+  for (const name of ['wide', 'medium', 'narrow']) {
+    await page.setViewportSize({ width: FORMS[name], height: 844 });
+    await page.waitForFunction((want) => window.shell.width === want, name);
+    const p = await places(page);
+    assert.equal(p.rail, undefined, `${what}, ${name}: no rail`);
+    near(name === 'wide' ? p.side.l : p.main.l, 0, `${what}, ${name}: its column takes no room`);
+    near(p.status.b, 844, `${what}, ${name}: the status bar is the lowest`);
+    near(p.main.b, p.status.t, `${what}, ${name}: content, then status bar`);
+    await fits(page, `${what}, ${name}`);
+    await axe(page, `${what}, ${name}`);
+    await shot(`one-area-${name}`);
+  }
+  await page.setViewportSize({ width: FORMS.wide, height: 844 });
+  await page.locator('#open-options').click();
+  await page.getByRole('tab', { name: 'Hub and engine' }).click();
+  await page.locator('[data-versions-copy]').waitFor();
+  await axe(page, `${what}, versions`);
+  await shot('one-area-versions');
+}
+
 let checkFrame;
 async function round(browser, base, scheme) {
   const context = await browser.newContext({ viewport: { width: FORMS.wide, height: 844 }, colorScheme: scheme });
@@ -515,6 +539,7 @@ async function round(browser, base, scheme) {
     await page.evaluate((n) => (document.getElementById('app').dataset.box = n), name);
     await page.waitForFunction((want) => window.shell.width === want, name);
   }
+  await oneArea(page, base, `${scheme}, one area`, shot);
   assert.deepEqual(wrong, [], `${scheme}: no error and nothing the CSP refused`);
   await context.close();
 }

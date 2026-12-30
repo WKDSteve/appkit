@@ -34,6 +34,16 @@ it('passes a whole frame, and one without the surfaces a view may leave out', ()
   expect(checkFrame()).toEqual([]);
 });
 
+it('passes a frame that says it has one area without a rail, and still misses every other surface there', () => {
+  get('nav').remove();
+  document.body.dataset['areas'] = 'one';
+  expect(checkFrame()).toEqual([]);
+  get('footer').remove();
+  expect(checkFrame()).toEqual(['status: not on the page']);
+  delete document.body.dataset['areas'];
+  expect(checkFrame()).toEqual(['rail: not on the page', 'status: not on the page']);
+});
+
 const BROKEN: [string, () => void, string][] = [
   ['a surface that is missing', () => get('nav').remove(), 'rail: not on the page'],
   ['a surface that is there twice', () => get('nav').after(Object.assign(document.createElement('div'), { innerHTML: '<main data-surface="main" aria-label="Two"></main>' })), 'main: 2 times on the page'],

@@ -25,8 +25,9 @@
     shell: ShellState;
     /** Looks up `shellTexts` in the app's dictionary. */
     t: (key: ShellKey, params?: Record<string, string>) => string;
+    /** The areas of the app. With one there is nothing to choose between, so the shell has no rail. */
     rail: readonly RailItem[];
-    /** Entries at the far end of the rail (the options). */
+    /** Entries at the far end of the rail (the options). They go with it: an app with one area has them in its header too. */
     railEnd?: readonly RailItem[];
     bar: Snippet;
     tabs?: Snippet;
@@ -42,6 +43,7 @@
   const uid = $props.id();
   const view = $derived(shell.view);
   const drawer = $derived(shell.drawer);
+  const railed = $derived(rail.length > 1);
 
   // ── the widths of the panels ───────────────────────────────────────────────────────────────────────────────────
 
@@ -269,6 +271,7 @@
   <div
     class="kit-shell-frame"
     bind:this={frame}
+    data-areas={railed ? undefined : 'one'}
     onkeydown={escape}
     onfocusin={remember}
     style:--shell-side-size={sideSize === null ? undefined : `${sideSize}px`}
@@ -288,26 +291,28 @@
       {@render bar()}
     </header>
 
-    <nav class="kit-shell-rail" class:icons={shell.icons} data-surface="rail" aria-label={t('kit.shell.rail')} tabindex="-1">
-      <ul>
-        {#each rail as item (item.id)}{@render entry(item)}{/each}
-      </ul>
-      <ul>
-        {#each railEnd as item (item.id)}{@render entry(item)}{/each}
-        <li class="kit-shell-rail-fold">
-          <button
-            type="button"
-            class="kit-shell-rail-item"
-            aria-pressed={shell.icons}
-            aria-label={t('kit.shell.rail_icons')}
-            use:tooltip={t(shell.icons ? 'kit.shell.rail_names' : 'kit.shell.rail_icons')}
-            onclick={() => shell.setIcons(!shell.icons)}
-          >
-            <span class="kit-shell-icon" aria-hidden="true">{shell.icons ? '»' : '«'}</span>
-          </button>
-        </li>
-      </ul>
-    </nav>
+    {#if railed}
+      <nav class="kit-shell-rail" class:icons={shell.icons} data-surface="rail" aria-label={t('kit.shell.rail')} tabindex="-1">
+        <ul>
+          {#each rail as item (item.id)}{@render entry(item)}{/each}
+        </ul>
+        <ul>
+          {#each railEnd as item (item.id)}{@render entry(item)}{/each}
+          <li class="kit-shell-rail-fold">
+            <button
+              type="button"
+              class="kit-shell-rail-item"
+              aria-pressed={shell.icons}
+              aria-label={t('kit.shell.rail_icons')}
+              use:tooltip={t(shell.icons ? 'kit.shell.rail_names' : 'kit.shell.rail_icons')}
+              onclick={() => shell.setIcons(!shell.icons)}
+            >
+              <span class="kit-shell-icon" aria-hidden="true">{shell.icons ? '»' : '«'}</span>
+            </button>
+          </li>
+        </ul>
+      </nav>
+    {/if}
 
     {#if view?.side}
       {@const side = view.side}

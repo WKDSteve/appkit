@@ -1,13 +1,15 @@
 <script lang="ts">
   import Shell from '../../src/Shell.svelte';
   import { floatingIn } from '../../src/floating';
-  import { fill } from '../../src/i18n';
+  import { fill, kitTexts, lookup } from '../../src/i18n';
   import OptionsFloat from '../../src/OptionsFloat.svelte';
   import { tabPanel, type PinnedTabs, type Tab } from '../../src/pinnedTabs.svelte';
   import { shellTexts, type RailItem, type ShellKey, type ShellState } from '../../src/shellState.svelte';
   import StatusBar from '../../src/StatusBar.svelte';
   import type { StatusField } from '../../src/statusField';
   import TabGone from '../../src/TabGone.svelte';
+  import { versionsLabels, type Versions } from '../../src/versions';
+  import VersionsPanel from '../../src/VersionsPanel.svelte';
   import TabStrip from '../../src/TabStrip.svelte';
   import ViewOptions from '../../src/ViewOptions.svelte';
   import DocumentView from './DocumentView.svelte';
@@ -16,12 +18,14 @@
   let { shell, pinned }: { shell: ShellState; pinned: PinnedTabs } = $props();
   const t = (key: ShellKey, params?: Record<string, string>) => fill(shellTexts.en[key], params);
   let area = $state('tasks');
-  const areas = [
+  const all = [
     ['tasks', 'Tasks'],
     ['plan', 'Plan'],
     ['documents', 'Documents'],
     ['learning', 'Learning'],
   ] as const;
+  // `?areas=one`: an app with one area, which has no rail.
+  const areas = location.search === '?areas=one' ? all.slice(0, 1) : all;
   const views: Tab[] = ['List', 'Board', 'Inbox'].map((label) => ({ id: label.toLowerCase(), label, href: `#view=${label}` }));
   let tab = $state('list');
   let offer = $state<Tab | null>(null);
@@ -30,6 +34,12 @@
   const thing = $derived(pinned.list.find((one) => one.id === tab));
 
   let options = $state(false);
+  const versions: Versions = {
+    app: { name: 'example', version: '1.0.0', commit: 'a'.repeat(40), date: '2026-12-01T12:00:00Z', channel: 'latest', tag: null, repo: 'https://github.com/example/app' },
+    parts: [],
+    engines: [],
+    env: { variant: 'desktop', os: 'windows', arch: 'x86_64' },
+  };
   let large = $state(false);
   const float = floatingIn('example.floats');
 
@@ -77,7 +87,10 @@
   <p><label><input type="checkbox" id="large" bind:checked={large} /> Large title</label></p>
 {/snippet}
 {#snippet language()}<p>The words of the page.</p>{/snippet}
-{#snippet hubPage()}<p>Where the hub runs.</p>{/snippet}
+{#snippet hubPage()}
+  <p>Where the hub runs.</p>
+  <VersionsPanel {versions} labels={versionsLabels((key) => lookup(kitTexts.en, key))} level={3} />
+{/snippet}
 {#snippet help()}
   <p>F6 goes to the next part of the window.</p>
 {/snippet}
@@ -89,7 +102,7 @@
   railEnd={[{ id: 'options', label: 'Options', icon: box, onselect: () => (options = true) }]}
 >
   {#snippet bar()}
-    <div class="bar"><strong>example</strong> <button type="button">Work</button> <button type="button">Help</button></div>
+    <div class="bar"><strong>example</strong> <button type="button">Work</button> <button type="button">Help</button> <button type="button" id="open-options" onclick={() => (options = true)}>Options</button></div>
   {/snippet}
   {#snippet tabs()}
     <TabStrip label="Views" tabs={views} {pinned} current={tab} panel="view" {t} {gone} offer={shell.isOpen('aside') ? offer : null} onselect={(one) => (tab = one.id)}>

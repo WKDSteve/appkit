@@ -5,6 +5,8 @@
      medium   rail | tabs over content; side bar and panel lie over the content as drawers
      narrow   one column; the rail is the bar at the lower edge, a drawer covers the content
 
+   An app with one area has no rail: the frame says so (`data-areas="one"`), and its row or column takes no room.
+
    `Shell.svelte` draws it and says what is open (`hidden`); a page without Svelte writes the same classes itself. The
    form is also a value to read, `--shell-form` on the frame: the two limits stand here and nowhere else.
 
@@ -341,6 +343,10 @@
   }
   .kit-shell-rail-item[aria-current] {
     box-shadow: inset 0 3px 0 var(--accent);
+  }
+  /* Without a rail the status bar is the lowest: it keeps clear of the edge of a phone. */
+  [data-areas='one'] > .kit-shell-status {
+    padding-block-end: env(safe-area-inset-bottom, 0px);
   }
   /* The bar at the lower edge has one form, with the names. */
   .kit-shell-rail-fold {

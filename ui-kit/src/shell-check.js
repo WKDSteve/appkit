@@ -131,7 +131,9 @@ export function checkFrame() {
   };
 
   const surfaces = { bar: 'banner', rail: 'navigation', side: 'complementary', tabs: 'region', main: 'main', aside: 'complementary', status: 'contentinfo' };
-  const always = ['bar', 'rail', 'main', 'status'];
+  // An app with one area has no rail, and its frame says so: a rail that is missing for any other reason is a finding.
+  const oneArea = document.querySelector('[data-areas="one"]') !== null;
+  const always = oneArea ? ['bar', 'main', 'status'] : ['bar', 'rail', 'main', 'status'];
   const names = new Map();
   for (const [surface, role] of Object.entries(surfaces)) {
     const found = [...document.querySelectorAll(`[data-surface="${surface}"]`)].filter(seen);

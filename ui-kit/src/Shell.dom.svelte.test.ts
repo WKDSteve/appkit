@@ -7,6 +7,7 @@ import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Shell from './Shell.svelte';
 import { fill } from './i18n';
+import { checkFrame } from './shell-check';
 import { shellTexts, ShellState, type RailItem, type ShellStore, type ShellView, type ShellWidth } from './shellState.svelte';
 
 const html = (text: string) => createRawSnippet(() => ({ render: () => text }));
@@ -373,6 +374,27 @@ it('F6 goes through the surfaces that are seen, to where the focus was, and Shif
   expect(focusIn()).toBe('tabs');
   press('F6', { ctrlKey: true });
   expect(focusIn()).toBe('tabs');
+});
+
+it('has no rail with one area, says so on the frame, and F6 goes on without it', async () => {
+  const one = { id: 'tasks', label: 'Tasks', icon: html('<i>T</i>'), current: true };
+  start(LIST, [one]);
+  for (const width of ['wide', 'medium', 'narrow'] as const) {
+    form(width);
+    expect(surface('rail'), width).toBeNull();
+    expect(document.querySelectorAll('.kit-shell-rail-item'), width).toHaveLength(0);
+  }
+  form('wide');
+  expect(get('.kit-shell-frame')!.dataset['areas']).toBe('one');
+  // the tab strip of this test is a bare button; the frame itself is whole
+  expect(checkFrame()).toEqual(['tabs: no tab list']);
+  get('#entry')!.focus();
+  const seen = Array.from({ length: 5 }, () => (press('F6'), focusIn()));
+  expect(seen).toEqual(['status', 'bar', 'side', 'tabs', 'main']);
+  await unmount(app!);
+  start(LIST, [one, { ...one, id: 'plan', label: 'Plan', current: false }]);
+  expect(surface('rail')).not.toBeNull();
+  expect(get('.kit-shell-frame')!.hasAttribute('data-areas')).toBe(false);
 });
 
 it('F6 enters the content itself the first time, skips what is inert, and leaves a dialog alone', async () => {
