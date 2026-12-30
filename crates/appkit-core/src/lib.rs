@@ -8,6 +8,7 @@
 //! `sse` and `pathguard` follow.
 
 pub mod authn;
+pub mod auto_update;
 pub mod beat;
 pub mod check_start;
 pub mod child;

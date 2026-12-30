@@ -206,6 +206,17 @@ export {
   type PoolText,
 } from './pool';
 export {
+  autoUpdateHintDue,
+  autoUpdateLabels,
+  autoUpdateLocked,
+  autoUpdateOf,
+  autoUpdateText,
+  type AutoUpdate,
+  type AutoUpdateChange,
+  type AutoUpdateLabels,
+  type AutoUpdateState,
+} from './autoUpdate';
+export {
   CHANNELS,
   commitUrl,
   pinMatch,

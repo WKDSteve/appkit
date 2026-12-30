@@ -46,6 +46,7 @@ use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinHandle;
 
 pub mod access;
+pub mod auto_update;
 pub mod background;
 mod blocking;
 pub mod browser;

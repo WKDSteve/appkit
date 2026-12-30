@@ -154,6 +154,30 @@ The file is `$XDG_STATE_HOME/appkit-family/busy/<id>.json` (else `~/.local/state
   anything, and hub-desktop never updates it without a click.
 - It holds no path and nothing a person wrote. `pid` and `started` are for a person who reads it; nobody compares them.
 
+## The choice: `auto-update.json` in the state folder
+
+The box "update automatically" of an app is the one hub-desktop shows for it: one file beside `busy`, read and written
+through `appkit_core::auto_update`. Everything is off until a person ticks a box.
+
+```json
+{"all":false,"apps":{"tasks":true},"hint_shown":true}
+```
+
+The hub of an app takes the route with the id hub-desktop has for it, the same as for `beat`:
+
+```rust
+router.merge(appkit_hub::auto_update::routes(&IDENTITY.route("auto-update"), "tasks", env))
+```
+
+- `GET` answers `own`, `all`, `hint_shown` and `state`: `ready`, `no_hub` (hub-desktop is not installed, so nobody acts
+  on the box), `broken` (the file cannot be used) or `no_folder`.
+- `POST` takes `{"own": true}`, `{"own": false}` or `{"hint_shown": true}`. An app changes its own box and no other.
+- **A file that cannot be used stays as it is** and means that everything is off.
+- The page shows it with `AutoUpdateBox` of the kit.
+- The box alone updates nothing: without the `beat` above, hub-desktop never touches the app without a click.
+- hub-desktop installs no program on some machines (a managed one, for example). The route does not know that yet, so
+  the box of an app does not say it.
+
 ## The API
 
 ```rust

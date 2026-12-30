@@ -47,6 +47,8 @@
     "./menu": "./src/menu.ts",
     "./mobile": "./src/mobile.ts",
     "./nav": "./src/nav.ts",
+    "./autoUpdate": "./src/autoUpdate.ts",
+    "./AutoUpdateBox.svelte": "./src/AutoUpdateBox.svelte",
     "./palette": "./src/palette.ts",
     "./route": "./src/route.ts",
     "./rovingToolbar": "./src/rovingToolbar.ts",
