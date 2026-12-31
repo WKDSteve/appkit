@@ -18,3 +18,16 @@ export function clearSelect() {
     coarse: matchMedia('(pointer: coarse)').matches,
   };
 }
+
+/** An open float: the height its horizontal scroll bar takes, and how far it reaches sideways and down. */
+export function float(selector) {
+  const el = document.querySelector(selector);
+  const style = getComputedStyle(el);
+  return {
+    overflow: `${style.overflowX} ${style.overflowY}`,
+    bar: el.offsetHeight - el.clientHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth),
+    sideways: el.scrollWidth - el.clientWidth,
+    down: el.scrollHeight - el.clientHeight,
+    left: el.scrollLeft,
+  };
+}

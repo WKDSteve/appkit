@@ -212,6 +212,13 @@ dialog.floating {
   min-width: min(240px, calc(100vw - 16px));
   min-height: min(120px, calc(100vh - 16px));
 }
+/* A float never scrolls sideways: what is in it wraps, and a rounded pixel or a narrow width that was kept would show a
+   scroll bar for nothing. The class stands twice so that this also holds for a dialog with an `overflow: auto` of its
+   own, whose rule is as strong as `dialog.floating` and comes later. Down it scrolls as the dialog says. A browser that
+   takes no `clip` beside a scrolling axis computes `hidden`: no scroll bar either. */
+dialog.floating.floating {
+  overflow-x: clip;
+}
 /* Where the browser has no grip (Safari on iOS), the handles of floating.ts size the float alone. */
 @supports (resize: both) {
   dialog.floating {
