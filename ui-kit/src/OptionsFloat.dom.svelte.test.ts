@@ -8,12 +8,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { floatingIn } from './floating';
 import { fill } from './i18n';
 import OptionsFloat, { type OptionsPage } from './OptionsFloat.svelte';
-import { shellTexts, type ShellKey } from './shell-words';
+import { optionsTexts, type OptionsKey } from './options-words';
+import optionsWords from './options-words?raw';
+import { shellTexts } from './shell-words';
 import ViewOptions from './ViewOptions.svelte';
 
 const html = (text: string) => createRawSnippet(() => ({ render: () => text }));
 const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-const t = (key: ShellKey, params?: Record<string, string>) => fill(shellTexts.en[key], params);
+const t = (key: OptionsKey, params?: Record<string, string>) => fill(optionsTexts.en[key], params);
 const PAGES: OptionsPage[] = [
   { id: 'language', label: 'Language', content: html('<label>Language <input id="lang"></label>') },
   { id: 'look', label: 'Appearance', content: html('<p id="look">Colours</p>') },
@@ -89,6 +91,14 @@ it('opens at its first tab, does not block the page, and axe finds nothing', asy
   expect(get('[role="tabpanel"]').getAttribute('aria-labelledby')).toBe(get('[data-options-tab="language"]').id);
   const { violations } = await axe.run(get('dialog'), { rules: { region: { enabled: false }, 'color-contrast': { enabled: false } } });
   expect(violations.map((v) => v.id)).toEqual([]);
+});
+
+it('has its words on their own, the same as among those of the shell, and loads nothing else with them', () => {
+  for (const language of ['en', 'de'] as const) {
+    const ofShell = Object.entries(shellTexts[language]).filter(([key]) => key.startsWith('kit.options.'));
+    expect(Object.fromEntries(ofShell)).toEqual(optionsTexts[language]);
+  }
+  expect(optionsWords).not.toMatch(/^import (?!type )/m);
 });
 
 it('the arrows open the tabs, round and round, and only one of them is a stop', async () => {
