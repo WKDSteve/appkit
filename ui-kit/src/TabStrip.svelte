@@ -139,8 +139,10 @@
   async function close(tab: Tab, refocus: boolean): Promise<void> {
     const at = all.indexOf(tab);
     const next = all[at + 1] ?? all[at - 1];
+    // Asked before it goes: an app may derive the open tab from the pinned ones, and then `current` is another by now.
+    const wasOpen = tab.id === current;
     pinned?.unpin(tab.id);
-    if (tab.id === current && next) onselect(next);
+    if (wasOpen && next) onselect(next);
     say(t('kit.tabs.closed', { name: tab.label }));
     await tick();
     if (refocus) focus(next);

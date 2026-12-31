@@ -133,6 +133,45 @@ it('closes a pinned tab by Delete and by its cross, and shows the neighbour of t
   expect(get('[data-pop="tabs"]')).toBeNull();
 });
 
+it('shows the neighbour of the open one also in an app that derives the open tab from the pinned ones', async () => {
+  pinned = new PinnedTabs('app.tabs', null);
+  for (const id of ['x', 'y', 'z']) pinned.pin(thing(id));
+  const route = $state({ id: 'y' });
+  // What the address names is open while it has a tab, else the first view.
+  const current = $derived([...FIXED, ...pinned.list].some((tab) => tab.id === route.id) ? route.id : 'list');
+  const chosen: string[] = [];
+  app = mount(TabStrip, {
+    target: document.body,
+    props: {
+      label: 'Views of Tasks',
+      tabs: FIXED,
+      pinned,
+      panel: 'views',
+      t,
+      onselect: (tab: Tab) => {
+        chosen.push(tab.id);
+        route.id = tab.id;
+      },
+      get current() {
+        return current;
+      },
+    },
+  });
+  flushSync();
+  tabOf('y').focus();
+  await press('Delete');
+  expect([chosen, current, focused()]).toEqual([['z'], 'z', 'z']);
+  get('[data-tab-close="z"]')!.click();
+  await settle();
+  expect([chosen, current]).toEqual([['z', 'x'], 'x']);
+  // One that is not open goes without a change of the view.
+  route.id = 'board';
+  flushSync();
+  get('[data-tab-close="x"]')!.click();
+  await settle();
+  expect([chosen, current]).toEqual([['z', 'x'], 'board']);
+});
+
 it('moves a pinned tab by the keyboard, says where it is, and keeps the focus', async () => {
   start();
   tabOf('x').focus();
