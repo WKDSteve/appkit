@@ -66,13 +66,15 @@
 
 <style>
   .clear-select {
+    /* A target of at least 24 px, 44 px for a finger. */
+    --clear-size: max(24px, 1.2rem);
     position: relative;
     display: inline-flex;
     align-items: center;
   }
   /* Room for the x before the arrow of the browser; worded to win over a padding the page gives its selects. */
   .clear-select > select.clearable {
-    padding-right: 2.6rem;
+    padding-right: calc(1.4rem + var(--clear-size));
   }
   .clear {
     position: absolute;
@@ -82,8 +84,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.2rem;
-    height: 1.2rem;
+    width: var(--clear-size);
+    height: var(--clear-size);
     padding: 0;
     border: none;
     border-radius: var(--radius);
@@ -96,5 +98,14 @@
   .clear:focus-visible {
     background: var(--surface-2);
     color: var(--text);
+  }
+  /* The select grows with its x, which would else reach over what stands above and below it. */
+  @media (pointer: coarse) {
+    .clear-select {
+      --clear-size: 44px;
+    }
+    .clear-select > select {
+      min-block-size: 44px;
+    }
   }
 </style>

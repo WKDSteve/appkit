@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import base from './base.css?raw';
+import clearSelect from './ClearSelect.svelte?raw';
 import docsDialog from './DocsDialog.svelte?raw';
 import palette from './Palette.svelte?raw';
 import { TOKEN_CLASSES } from './highlight';
@@ -50,6 +51,22 @@ describe('VersionsPanel: the copy button', () => {
     expect(body).toMatch(/background:\s*var\(--surface-2\);/);
     expect(body).toMatch(/min-block-size:\s*24px/);
     expect(versionsPanel).toMatch(/@media \(pointer: coarse\) \{\s*\.kit-versions-copy \{[^}]*min-block-size:\s*44px/);
+  });
+});
+
+// jsdom has no layout: this holds the rule, `browser/parts.browser.cjs` measures the x.
+describe('ClearSelect: the x', () => {
+  const rule = (selector: string) => new RegExp(String.raw`\n {2}${selector} \{([^}]*)\}`).exec(clearSelect)?.[1] ?? '';
+
+  it('is at least 24 px, and 44 px for a finger', () => {
+    expect(rule(String.raw`\.clear-select`)).toMatch(/--clear-size:\s*max\(24px,/);
+    expect(rule(String.raw`\.clear`)).toMatch(/\swidth:\s*var\(--clear-size\);\s*height:\s*var\(--clear-size\);/);
+    expect(clearSelect).toMatch(/@media \(pointer: coarse\) \{\s*\.clear-select \{\s*--clear-size:\s*44px;/);
+  });
+
+  it('has room of its own size beside the words of the select', () => {
+    expect(rule(String.raw`\.clear-select > select\.clearable`)).toContain('padding-right: calc(1.4rem + var(--clear-size));');
+    expect(rule(String.raw`\.clear`)).toMatch(/\sright:\s*1\.4rem;/);
   });
 });
 
