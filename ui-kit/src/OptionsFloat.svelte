@@ -92,6 +92,9 @@
 
   function onkeydown(e: KeyboardEvent): void {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    // The key of a dialog that a page of the options opened: it rises to here, and closes that one alone. Not taken
+    // either, for the browser closes a modal dialog with it.
+    if (e.target instanceof Element && e.target.closest('dialog') !== dialog) return;
     e.preventDefault();
     onclose();
   }

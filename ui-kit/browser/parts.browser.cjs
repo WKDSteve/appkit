@@ -89,6 +89,22 @@ async function wideFloat(page, measure) {
   assert.equal(await page.locator('#float').evaluate((el) => getComputedStyle(el).resize), 'both');
 }
 
+/** The options do not hide a message, and Escape in a dialog that they opened closes that one alone. */
+async function options(page, measure) {
+  await page.locator('#open-options').click();
+  await page.locator('.toast').waitFor();
+  const [float, toast] = [await page.locator('dialog.options').boundingBox(), await page.locator('.toast').boundingBox()];
+  assert.ok(toast.y < float.y + float.height && toast.x < float.x + float.width, 'the example lets them overlap');
+  assert.deepEqual(await page.evaluate(measure.onTop, '.toast'), [true, true, true], 'the message is seen whole');
+  await page.locator('#open-picker').click();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('picker').open);
+  assert.ok(await page.locator('dialog.options').isVisible(), 'the options stay');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'open-picker', 'the focus is back in them');
+  await page.keyboard.press('Escape');
+  await page.locator('dialog.options').waitFor({ state: 'hidden' });
+}
+
 (async () => {
   const measure = await load(path.join(__dirname, 'measure.mjs'));
   const dir = await buildPage();
@@ -108,7 +124,10 @@ async function wideFloat(page, measure) {
       page.on('console', (m) => ['error', 'warning'].includes(m.type()) && wrong.push(m.text()));
       await page.goto(base);
       await clearSelect(page, measure, finger);
-      if (!finger) await wideFloat(page, measure);
+      if (!finger) {
+        await options(page, measure);
+        await wideFloat(page, measure);
+      }
       assert.deepEqual(wrong, [], 'no error and nothing the CSP refused');
       await context.close();
     }

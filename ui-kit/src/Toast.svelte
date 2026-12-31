@@ -45,7 +45,8 @@
     position: fixed;
     left: 1rem;
     bottom: 1rem;
-    z-index: 30;
+    /* Over the floats that stay open beside the page (the options, the player: 40), under a menu at the pointer (42). */
+    z-index: 41;
     max-width: min(34rem, calc(100vw - 2rem));
   }
   .toast {

@@ -32,6 +32,21 @@ export function float(selector) {
   };
 }
 
+/** Whether an element is what a press at its middle and near its corners would meet, or what lies over it. */
+export function onTop(selector) {
+  const el = document.querySelector(selector);
+  const r = el.getBoundingClientRect();
+  const points = [
+    [r.left + r.width / 2, r.top + r.height / 2],
+    [r.left + 6, r.top + 6],
+    [r.right - 6, r.bottom - 6],
+  ];
+  return points.map(([x, y]) => {
+    const met = document.elementFromPoint(x, y);
+    return el.contains(met) ? true : (met?.closest('dialog, [class]')?.className ?? null);
+  });
+}
+
 /**
  * How much wider than the window the page is while a drawer slides in: the largest value over the pictures of its
  * animation, which is started again, stopped and set to each of them. Null when nothing moves (reduced motion).

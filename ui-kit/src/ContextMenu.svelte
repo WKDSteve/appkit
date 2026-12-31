@@ -295,7 +295,8 @@
 <style>
   .cm-popup {
     position: fixed;
-    z-index: 40;
+    /* Over the toast (41): it is open for one choice, and none of its entries may lie under a message. */
+    z-index: 42;
     min-width: 13rem;
     max-width: calc(100vw - 1rem);
     max-height: calc(100vh - 1rem);
