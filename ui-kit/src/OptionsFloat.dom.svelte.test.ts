@@ -134,6 +134,22 @@ it('Escape closes it and gives the focus back, unless something inside took the 
   expect(document.activeElement).toBe(get('#opener'));
 });
 
+it('Escape in a dialog that a page of the options opened is the key of that dialog alone', async () => {
+  await start();
+  const inner = document.createElement('dialog');
+  inner.setAttribute('open', '');
+  inner.innerHTML = '<input id="search">';
+  get('[role="tabpanel"]').append(inner);
+  get('#search').focus();
+  // Left to the browser, which closes a modal dialog with it.
+  expect((await press('Escape')).defaultPrevented).toBe(false);
+  expect(props.open).toBe(true);
+  inner.remove();
+  get('#lang').focus();
+  await press('Escape');
+  expect(props.open).toBe(false);
+});
+
 it('closed while the person works in the page, it leaves the focus there; opened again it takes it', async () => {
   await start();
   get('#other').focus();

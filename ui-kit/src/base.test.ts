@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import base from './base.css?raw';
 import clearSelect from './ClearSelect.svelte?raw';
+import contextMenu from './ContextMenu.svelte?raw';
 import docsDialog from './DocsDialog.svelte?raw';
+import optionsFloat from './OptionsFloat.svelte?raw';
 import palette from './Palette.svelte?raw';
 import { TOKEN_CLASSES } from './highlight';
+import toast from './Toast.svelte?raw';
 import shell from './shell.css?raw';
 import tokens from './tokens.css?raw';
 import versionsPanel from './VersionsPanel.svelte?raw';
+import videoFloat from './VideoFloat.svelte?raw';
 
 // A field is never smaller than 16 px: the rule for input, select and textarea comes after the one that
 // lets them inherit the size of the text, and it names the three of them.
@@ -88,6 +92,17 @@ describe('shell.css: the panel on the right slides in', () => {
     expect(frames).toMatch(/clip-path:\s*inset\(/);
     expect(frames).not.toMatch(/transform|translate|margin|right|inset-inline/);
     expect(shell).toMatch(/\.kit-shell-aside \{\s*animation: kit-shell-from-end /);
+  });
+});
+
+// Which of them is seen where they overlap is checked in `browser/parts.browser.cjs`.
+describe('what lies over what', () => {
+  it('a message lies over the floats that stay open, and a menu at the pointer over the message', () => {
+    const level = (source: string, rule: string) =>
+      Number(new RegExp(String.raw`\n {2}\.${rule} \{[^}]*\sz-index:\s*(\d+);`).exec(source)?.[1]);
+    expect(level(toast, 'toasts')).toBeGreaterThan(level(optionsFloat, 'options'));
+    expect(level(toast, 'toasts')).toBeGreaterThan(level(videoFloat, 'video-float'));
+    expect(level(contextMenu, 'cm-popup')).toBeGreaterThan(level(toast, 'toasts'));
   });
 });
 
