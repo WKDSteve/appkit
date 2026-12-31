@@ -70,6 +70,16 @@ describe('ClearSelect: the x', () => {
   });
 });
 
+// The cascade as the browser sees it, without a layout: whether a scroll bar shows is measured in
+// `browser/parts.browser.cjs`.
+describe('base.css: a float never scrolls sideways', () => {
+  it('clips across with a rule that is stronger than the one a component writes for its dialog', () => {
+    expect(base).toMatch(/\ndialog\.floating\.floating \{\s*overflow-x:\s*clip;\s*\}/);
+    // Only across: down the float goes on scrolling.
+    expect(base).not.toMatch(/dialog\.floating[^{]*\{[^}]*overflow(?:-y)?:/);
+  });
+});
+
 describe('base.css: the info button', () => {
   it('is at least 24 px, and 44 px for a finger', () => {
     const rule = /\n\.info \{([^}]*)\}/.exec(base);

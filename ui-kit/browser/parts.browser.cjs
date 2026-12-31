@@ -73,6 +73,22 @@ async function clearSelect(page, measure, finger) {
   assert.ok(x.inside, 'the x lies in its select');
 }
 
+/** A float with something too wide in it: no scroll bar across and no way there, and down it scrolls as before. */
+async function wideFloat(page, measure) {
+  await page.locator('#open-float').click();
+  const before = await page.evaluate(measure.float, '#float');
+  assert.ok(before.sideways > 50, 'the example has something too wide in it');
+  assert.equal(before.bar, 0, 'no scroll bar across');
+  const box = await page.locator('#float').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(80, 0);
+  await page.mouse.wheel(0, 120);
+  await page.waitForFunction(() => document.getElementById('float').scrollTop > 0);
+  assert.equal((await page.evaluate(measure.float, '#float')).left, 0, 'it did not go sideways');
+  // The grip of the browser is still there.
+  assert.equal(await page.locator('#float').evaluate((el) => getComputedStyle(el).resize), 'both');
+}
+
 (async () => {
   const measure = await load(path.join(__dirname, 'measure.mjs'));
   const dir = await buildPage();
@@ -92,6 +108,7 @@ async function clearSelect(page, measure, finger) {
       page.on('console', (m) => ['error', 'warning'].includes(m.type()) && wrong.push(m.text()));
       await page.goto(base);
       await clearSelect(page, measure, finger);
+      if (!finger) await wideFloat(page, measure);
       assert.deepEqual(wrong, [], 'no error and nothing the CSP refused');
       await context.close();
     }
