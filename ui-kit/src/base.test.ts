@@ -4,6 +4,7 @@ import clearSelect from './ClearSelect.svelte?raw';
 import docsDialog from './DocsDialog.svelte?raw';
 import palette from './Palette.svelte?raw';
 import { TOKEN_CLASSES } from './highlight';
+import shell from './shell.css?raw';
 import tokens from './tokens.css?raw';
 import versionsPanel from './VersionsPanel.svelte?raw';
 
@@ -77,6 +78,16 @@ describe('base.css: a float never scrolls sideways', () => {
     expect(base).toMatch(/\ndialog\.floating\.floating \{\s*overflow-x:\s*clip;\s*\}/);
     // Only across: down the float goes on scrolling.
     expect(base).not.toMatch(/dialog\.floating[^{]*\{[^}]*overflow(?:-y)?:/);
+  });
+});
+
+// The rule only; how wide the page is in every picture of the movement is measured in `browser/shell.browser.cjs`.
+describe('shell.css: the panel on the right slides in', () => {
+  it('without being moved to the end, which would make the page wider than the window', () => {
+    const frames = /@keyframes kit-shell-from-end \{([\s\S]*?)\n\}/.exec(shell)?.[1] ?? '';
+    expect(frames).toMatch(/clip-path:\s*inset\(/);
+    expect(frames).not.toMatch(/transform|translate|margin|right|inset-inline/);
+    expect(shell).toMatch(/\.kit-shell-aside \{\s*animation: kit-shell-from-end /);
   });
 });
 
