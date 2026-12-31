@@ -20,7 +20,7 @@
   // keeps its place. Put it beside the shell, not inside: it belongs to the window.
   import { tick, untrack } from 'svelte';
   import type { FloatAction, FloatingParams } from './floating';
-  import type { ShellKey } from './shell-words';
+  import type { OptionsKey } from './options-words';
   import { tooltip } from './tooltip';
 
   let {
@@ -37,7 +37,8 @@
     pages: readonly OptionsPage[];
     /** The id of the open tab; without one, or with one that is not there, the first. */
     current?: string | undefined;
-    t: (key: ShellKey, params?: Record<string, string>) => string;
+    /** Looks up `optionsTexts` in the app's dictionary (`shellTexts` holds the same words). */
+    t: (key: OptionsKey, params?: Record<string, string>) => string;
     float?: FloatAction;
     onclose: () => void;
   } = $props();

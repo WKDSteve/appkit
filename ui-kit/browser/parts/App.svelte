@@ -3,14 +3,14 @@
   import { floatingIn } from '../../src/floating';
   import { fill } from '../../src/i18n';
   import OptionsFloat from '../../src/OptionsFloat.svelte';
-  import { shellTexts, type ShellKey } from '../../src/shell-words';
+  import { optionsTexts, type OptionsKey } from '../../src/options-words';
   import Toast from '../../src/Toast.svelte';
 
   const LONG = 'Changed in the last seven days';
   let range = $state('week');
   let open = $state<HTMLDialogElement>();
   const floating = floatingIn('parts.floats');
-  const t = (key: ShellKey, params?: Record<string, string>) => fill(shellTexts.en[key], params);
+  const t = (key: OptionsKey, params?: Record<string, string>) => fill(optionsTexts.en[key], params);
   let options = $state(false);
   let picker = $state<HTMLDialogElement>();
 </script>

@@ -1,6 +1,7 @@
 // The words of the shell of an app (`Shell.svelte`, `TabStrip.svelte`, `OptionsFloat.svelte`), on their own: an app
 // without the shell does not carry them.
 import type { Dictionary } from './i18n';
+import { optionsTexts } from './options-words';
 
 /** To spread into the dictionaries of an app that has the shell (`{ ...coreTexts.en, ...shellTexts.en, ... }`). */
 export const shellTexts = {
@@ -30,9 +31,7 @@ export const shellTexts = {
     'kit.tabs.gone_close': 'Close this tab',
     'kit.bottom.more': 'More',
     'kit.levels.back': 'Back to: {name}',
-    'kit.options.close': 'Close the options',
-    'kit.options.move': 'Move the options',
-    'kit.options.move_hint': 'Drag, or use the arrow keys; with Shift they change the size, Home puts it back',
+    ...optionsTexts.en,
   },
   de: {
     'kit.shell.skip': 'Zum Inhalt springen',
@@ -60,9 +59,7 @@ export const shellTexts = {
     'kit.tabs.gone_close': 'Diesen Reiter schließen',
     'kit.bottom.more': 'Mehr',
     'kit.levels.back': 'Zurück zu: {name}',
-    'kit.options.close': 'Optionen schließen',
-    'kit.options.move': 'Optionen verschieben',
-    'kit.options.move_hint': 'Ziehen oder Pfeiltasten; mit Umschalt ändern sie die Größe, Pos1 setzt zurück',
+    ...optionsTexts.de,
   },
 } as const satisfies Record<string, Dictionary>;
 
