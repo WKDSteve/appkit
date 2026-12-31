@@ -31,3 +31,28 @@ export function float(selector) {
     left: el.scrollLeft,
   };
 }
+
+/**
+ * How much wider than the window the page is while a drawer slides in: the largest value over the pictures of its
+ * animation, which is started again, stopped and set to each of them. Null when nothing moves (reduced motion).
+ */
+export function slide(selector) {
+  const el = document.querySelector(selector);
+  el.style.animationName = 'none';
+  void el.offsetWidth;
+  el.style.animationName = '';
+  const moves = el.getAnimations();
+  if (moves.length === 0) return null;
+  const page = document.documentElement;
+  let most = -Infinity;
+  for (const move of moves) {
+    move.pause();
+    const { duration } = move.effect.getComputedTiming();
+    for (let at = 0; at < duration; at += 8) {
+      move.currentTime = at;
+      most = Math.max(most, page.scrollWidth - page.clientWidth);
+    }
+    move.finish();
+  }
+  return most;
+}

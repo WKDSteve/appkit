@@ -188,6 +188,9 @@ async function drawers(page, what, name, shot) {
   await page.locator('[data-entry="2"]').click();
   await page.waitForFunction(() => document.activeElement?.dataset.shellClose === 'aside');
   await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  const wider = await page.evaluate(measure.slide, '.kit-shell-aside');
+  assert.ok(wider !== null, `${what}: the panel slides in`);
+  assert.ok(wider <= 0, `${what}: the page is ${wider} px wider than the window while the panel slides in`);
   p = await places(page);
   near(p.aside.r, content.r, `${what}: the panel at the edge`);
   if (name === 'narrow') near(p.aside.w, content.w, `${what}: the panel is the next level`);
@@ -508,6 +511,7 @@ async function oneArea(page, base, what, shot) {
 }
 
 let checkFrame;
+let measure;
 async function round(browser, base, scheme) {
   const context = await browser.newContext({ viewport: { width: FORMS.wide, height: 844 }, colorScheme: scheme });
   const page = await context.newPage();
@@ -546,6 +550,7 @@ async function round(browser, base, scheme) {
 
 (async () => {
   ({ checkFrame } = await import(pathToFileURL(path.join(__dirname, '../src/shell-check.js')).href));
+  measure = await import(pathToFileURL(path.join(__dirname, 'measure.mjs')).href);
   const dir = await buildPage();
   const server = await serve(dir);
   const base = `http://127.0.0.1:${server.address().port}/`;

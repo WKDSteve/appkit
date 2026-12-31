@@ -382,9 +382,15 @@
     opacity: 0;
   }
 }
+/* Its edge comes in, not the whole panel: moved to the end it would reach past the window and make the page wider for as
+   long as it slides (at the start nothing scrolls, so the side bar may move). A clip takes part in no layout; the
+   negative insets leave the shadow of the panel whole. */
 @keyframes kit-shell-from-end {
   from {
-    transform: translateX(1.5rem);
+    clip-path: inset(-2rem -2rem -2rem 1.5rem);
     opacity: 0;
+  }
+  to {
+    clip-path: inset(-2rem);
   }
 }
