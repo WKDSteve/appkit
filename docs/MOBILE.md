@@ -240,7 +240,8 @@ shows a page with). The picture is the one to scan when the terminal's font leav
 runs no script and loads nothing, hides the code when it is over, and the command removes the file then (`forget_qr`);
 it is the one file the hub ever opens, by its fixed name (`browser::open_own_page`). `present_pairing` is both together for
 a `phone pair` command: it opens the window only when its output is a terminal, waits until the code is over and
-removes the page.
+removes the page. `present_pairing_until_paired` ends as soon as a phone paired with the code and names it
+(`Paired: <name>`); it asks the hub once a second (`POST /api/control/paired`, control secret).
 
 ## Pairing
 

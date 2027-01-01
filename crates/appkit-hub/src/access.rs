@@ -331,10 +331,13 @@ pub async fn device_pair<R: Runtime>(State(st): State<Arc<Core<R>>>, body: Bytes
         request.confirm_key.as_deref(),
         st.guard_rules.device_default_level(),
     ) {
-        Ok(id) => session_answer(
-            st.sessions.create_for_device(&id),
-            Some((&id, devices.hub_id())),
-        ),
+        Ok(id) => {
+            devices.note_code(&request.code, &id);
+            session_answer(
+                st.sessions.create_for_device(&id),
+                Some((&id, devices.hub_id())),
+            )
+        }
         Err(crate::devices::PairError::Full) => error_body(
             StatusCode::CONFLICT,
             "devices_full",
@@ -540,6 +543,24 @@ pub async fn control_devices<R: Runtime>(State(st): State<Arc<Core<R>>>) -> Resp
         return no_devices();
     };
     axum::Json(json!({ "devices": devices.list() })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairedRequest {
+    code: String,
+}
+
+/// Did a device pair with this code, for the PC (control secret)? `{"paired": "<its name>"}`, or `null` for a code that
+/// is still open, over, unknown or spent by something else: the command that showed it knows when it ends.
+pub async fn control_paired<R: Runtime>(State(st): State<Arc<Core<R>>>, body: Bytes) -> Response {
+    let Some(devices) = &st.devices else {
+        return no_devices();
+    };
+    let Ok(request) = serde_json::from_slice::<PairedRequest>(&body) else {
+        return error_body(StatusCode::BAD_REQUEST, "bad_body", "invalid request body");
+    };
+    axum::Json(json!({ "paired": devices.paired_with(&request.code) })).into_response()
 }
 
 /// Set the level of a device, for the PC (control secret). Its open sessions keep going at the new level: the guard

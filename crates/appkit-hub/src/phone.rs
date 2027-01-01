@@ -255,7 +255,76 @@ pub async fn present_pairing(
     hint: &str,
     window: bool,
 ) -> Result<(), String> {
-    present(dir, link, caption, hint, window, PAIR_SECONDS).await
+    present(dir, None, link, caption, hint, window, PAIR_SECONDS).await
+}
+
+/// [`present_pairing`] that ends as soon as a device paired with the code of `link`, and names it; when none did
+/// until the code is over, it says that the code is over and ends as before. `minutes` as for [`present_pairing_valid`], `None` for the
+/// usual minute. A hub of an older version cannot say who paired: the command then waits until the code is over.
+///
+/// # Errors
+///
+/// As [`present_pairing`].
+pub async fn present_pairing_until_paired(
+    dir: &Path,
+    identity: &AppIdentity,
+    link: &str,
+    caption: &str,
+    hint: &str,
+    window: bool,
+    minutes: Option<u32>,
+) -> Result<(), String> {
+    let seconds = minutes.map_or(PAIR_SECONDS, |m| {
+        u64::from(m.clamp(1, MAX_PAIR_MINUTES)) * 60
+    });
+    present(dir, Some(identity), link, caption, hint, window, seconds).await
+}
+
+/// The one-time code in the fragment of a pairing link: `code=` as [`pair_link`] writes it, or `pair=` as the page of
+/// an app takes it.
+fn code_in(link: &str) -> Option<&str> {
+    link.split_once('#')?
+        .1
+        .split('&')
+        .filter_map(|part| part.split_once('='))
+        .find(|(name, value)| {
+            matches!(*name, "code" | "pair")
+                && value.len() == 32
+                && value.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .map(|(_, code)| code)
+}
+
+/// How often a command asks the hub whether the phone came.
+const ASK_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Wait until a device paired with the code of `link` (its name), or for `time` (`None`). What the hub does not answer
+/// (it is older, or ends) counts as nobody yet.
+pub async fn wait_for_pairing(
+    dir: &Path,
+    identity: &AppIdentity,
+    link: &str,
+    time: std::time::Duration,
+) -> Option<String> {
+    let Some(code) = code_in(link) else {
+        tokio::time::sleep(time).await;
+        return None;
+    };
+    let body = serde_json::json!({ "code": code }).to_string();
+    let end = tokio::time::Instant::now() + time;
+    loop {
+        // Asked once more when the time is over: the phone may have come in the last moment.
+        let last = tokio::time::Instant::now() >= end;
+        if let Ok(doc) = ask_hub(dir, identity, crate::guard::CONTROL_PAIRED_PATH, &body).await
+            && let Some(name) = doc["paired"].as_str()
+        {
+            return Some(name.to_owned());
+        }
+        if last {
+            return None;
+        }
+        tokio::time::sleep_until(end.min(tokio::time::Instant::now() + ASK_EVERY)).await;
+    }
 }
 
 /// [`present_pairing`] for a link of [`pairing_link_valid`]: the picture hides the code after those minutes and the
@@ -273,11 +342,12 @@ pub async fn present_pairing_valid(
     minutes: u32,
 ) -> Result<(), String> {
     let seconds = u64::from(minutes.clamp(1, MAX_PAIR_MINUTES)) * 60;
-    present(dir, link, caption, hint, window, seconds).await
+    present(dir, None, link, caption, hint, window, seconds).await
 }
 
 async fn present(
     dir: &Path,
+    watched: Option<&AppIdentity>,
     link: &str,
     caption: &str,
     hint: &str,
@@ -290,8 +360,9 @@ async fn present(
         .then(|| show_qr_for(dir, link, caption, seconds));
     let note = match &shown {
         Some(Ok(_)) => format!(
-            "The code is also open as a picture in a window. This command ends when the code is over ({seconds} s).
-"
+            "The code is also open as a picture in a window. This command ends when {}the code is over ({seconds} s).
+",
+            if watched.is_some() { "a phone paired or " } else { "" }
         ),
         Some(Err(e)) => format!("No window with the code: {e}
 "),
@@ -313,10 +384,29 @@ async fn present(
             .map_err(|e| format!("cannot write the pairing code: {e}"))?;
     }
     if matches!(shown, Some(Ok(_))) {
-        tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
-        forget_qr(dir);
+        let time = std::time::Duration::from_secs(seconds);
+        match watched {
+            Some(identity) => {
+                let paired = wait_for_pairing(dir, identity, link, time).await;
+                forget_qr(dir);
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "{}", ended(paired.as_deref()));
+            }
+            None => {
+                tokio::time::sleep(time).await;
+                forget_qr(dir);
+            }
+        }
     }
     Ok(())
+}
+
+/// The last line of a command that waited for a phone.
+fn ended(paired: Option<&str>) -> String {
+    match paired {
+        Some(name) => format!("Paired: {name}"),
+        None => "The code is over. If no phone paired, ask for a new one.".to_owned(),
+    }
 }
 
 /// Remove the page of a pairing code from the settings folder `dir` ([`show_qr`]); nothing happens when there is none.
@@ -835,6 +925,27 @@ mod tests {
         let folder = dir.path().join("sub");
         std::fs::create_dir_all(folder.join(QR_FILE)).unwrap();
         assert!(crate::browser::open_own_page(&folder.join(QR_FILE)).is_err());
+    }
+
+    #[test]
+    fn the_code_of_a_link_is_found_in_its_fragment_only() {
+        let code = "0123456789abcdef".repeat(2);
+        let code = code.as_str();
+        let own = pair_link(&PhoneWay::Tunnel, 17618, "testing", code);
+        assert_eq!(code_in(&own), Some(code));
+        assert_eq!(
+            code_in(&format!("https://pc.example.ts.net/m/#pair={code}")),
+            Some(code)
+        );
+        for link in [
+            format!("https://pc.example.ts.net/?code={code}"),
+            format!("https://pc.example.ts.net/#other={code}"),
+            "https://pc.example.ts.net/#code=short".to_owned(),
+        ] {
+            assert_eq!(code_in(&link), None, "{link}");
+        }
+        assert_eq!(ended(Some("Fairphone")), "Paired: Fairphone");
+        assert!(ended(None).contains("the code is over"));
     }
 
     #[tokio::test]

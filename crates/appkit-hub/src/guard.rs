@@ -112,6 +112,8 @@ fn is_request_path(path: &str) -> bool {
 }
 /// The routes of the PC for its devices, with the control secret: the list, and revoking one.
 pub const CONTROL_DEVICES_PATH: &str = "/api/control/devices";
+/// Whether a device paired with a code (control secret).
+pub const CONTROL_PAIRED_PATH: &str = "/api/control/paired";
 /// Signs the caller out: the session of the token that sends it ends. Below `/api/`, so it needs a session,
 /// and released for every device at the lowest level: signing out is never a privilege.
 pub const LOGOUT_PATH: &str = "/api/session/logout";
@@ -164,12 +166,13 @@ fn plain_policy_name(name: &str) -> bool {
 }
 
 /// The routes of the core itself: an app cannot name one of them as its own.
-const CORE_PATHS: [&str; 15] = [
+const CORE_PATHS: [&str; 16] = [
     crate::family::FAMILY_PATH,
     crate::push::PUSH_KEY_PATH,
     crate::push::PUSH_SUBSCRIBE_PATH,
     crate::push::PUSH_UNSUBSCRIBE_PATH,
     "/api/control/pair",
+    CONTROL_PAIRED_PATH,
     CONTROL_DEVICES_PATH,
     CONTROL_REVOKE_PATH,
     CONTROL_LEVEL_PATH,
@@ -768,6 +771,7 @@ pub fn classify(path: &str, rules: &GuardRules) -> Class {
         }
         p if is_request_path(p) && rules.devices.is_some() => Class::Exchange,
         "/api/control/pair"
+        | CONTROL_PAIRED_PATH
         | CONTROL_DEVICES_PATH
         | CONTROL_REVOKE_PATH
         | CONTROL_LEVEL_PATH
@@ -1822,6 +1826,7 @@ mod tests {
             "/api/x?y=1",
             "/api/x y",
             "/api/control/pair",
+            CONTROL_PAIRED_PATH,
             "/api/vaults",
             "/api/vaults/add",
             "/api/vaults/remove",

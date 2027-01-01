@@ -208,7 +208,13 @@ pub struct DeviceStore {
     clock: Arc<dyn Clock>,
     devices: Mutex<Vec<Stored>>,
     challenges: Mutex<Vec<Challenge>>,
+    /// The codes devices paired with in this run of the hub, each with the id it gave: a command that showed one asks
+    /// whether its phone came ([`Self::paired_with`]). They are spent.
+    spent: Mutex<Vec<(String, String)>>,
 }
+
+/// How many spent codes are kept: a command asks within minutes.
+const MAX_SPENT: usize = 16;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -326,6 +332,7 @@ impl DeviceStore {
             clock,
             devices: Mutex::new(devices),
             challenges: Mutex::new(Vec::new()),
+            spent: Mutex::new(Vec::new()),
         };
         // A list of an older hub keeps its id from now on: written at once, or the hub does not start (a new id at
         // every start would make every device pair again).
@@ -430,6 +437,28 @@ impl DeviceStore {
         self.persist(&next).map_err(|_| PairError::Io)?;
         *devices = next;
         Ok(id)
+    }
+
+    /// Keep that `device` paired with `code`, which is spent.
+    pub(crate) fn note_code(&self, code: &str, device: &str) {
+        let mut spent = lock(&self.spent);
+        if spent.len() >= MAX_SPENT {
+            spent.remove(0);
+        }
+        spent.push((code.to_owned(), device.to_owned()));
+    }
+
+    /// The name of the device that paired with `code` in this run of the hub, while it is paired.
+    #[must_use]
+    pub fn paired_with(&self, code: &str) -> Option<String> {
+        let id = lock(&self.spent)
+            .iter()
+            .find(|(spent, _)| spent == code)
+            .map(|(_, id)| id.clone())?;
+        lock(&self.devices)
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.name.clone())
     }
 
     /// A challenge for a device to sign. An id that is not paired gets one too (it is never accepted): the answer

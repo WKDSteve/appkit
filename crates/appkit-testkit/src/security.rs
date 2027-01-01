@@ -1405,6 +1405,13 @@ pub async fn a_pairing_code_cannot_be_got_without_the_control_secret(s: &dyn Sub
             vec![("Authorization", wrong.as_str())],
         ),
         ("GET", "/api/control/pair", vec![]),
+        // Who paired with a code is for the same secret.
+        ("POST", appkit_hub::guard::CONTROL_PAIRED_PATH, vec![]),
+        (
+            "POST",
+            appkit_hub::guard::CONTROL_PAIRED_PATH,
+            vec![("Authorization", wrong.as_str())],
+        ),
         // The hub is asked to end with the control secret only.
         ("POST", appkit_hub::guard::CONTROL_STOP_PATH, vec![]),
         (
