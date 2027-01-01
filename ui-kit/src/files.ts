@@ -1,6 +1,10 @@
 // What a page does with a file, by its name, and the rows of a CSV or TSV text. Nothing here reads a file: the app
 // reads it (through its hub or a folder handle) and hands the text or a URL to `FileView.svelte`.
 
+import { baseName, extension, languageForPath } from './language';
+
+export { languageForPath };
+
 /** How much of a text file a page shows: the first bytes, with a note that there is more. */
 export const MAX_PREVIEW_TEXT = 512 * 1024;
 /** The biggest picture a page decodes. */
@@ -52,87 +56,8 @@ const ARCHIVE_TYPES = new Set(['zip', 'gz', '7z', 'tar', 'tgz', 'rar', 'cab']);
 /** Text without a language of its own. */
 const PLAIN_TEXT = new Set(['txt', 'text', 'out', 'conf', 'cfg', 'env', 'properties', 'gitignore', 'editorconfig']);
 
-const EXT_LANG: Readonly<Record<string, string>> = {
-  json: 'json',
-  jsonc: 'json',
-  jsonl: 'json',
-  ndjson: 'json',
-  csv: 'csv',
-  tsv: 'tsv',
-  yaml: 'yaml',
-  yml: 'yaml',
-  toml: 'toml',
-  ini: 'ini',
-  lua: 'lua',
-  log: 'log',
-  ts: 'typescript',
-  tsx: 'typescript',
-  js: 'javascript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  svelte: 'svelte',
-  py: 'python',
-  go: 'go',
-  rs: 'rust',
-  sh: 'bash',
-  bash: 'bash',
-  zsh: 'bash',
-  c: 'c',
-  h: 'c',
-  cpp: 'cpp',
-  hpp: 'cpp',
-  cc: 'cpp',
-  cxx: 'cpp',
-  java: 'java',
-  rb: 'ruby',
-  php: 'php',
-  css: 'css',
-  scss: 'scss',
-  html: 'html',
-  htm: 'html',
-  xml: 'xml',
-  sql: 'sql',
-  ps1: 'powershell',
-  bat: 'bat',
-  cmd: 'bat',
-  vim: 'vim',
-  diff: 'diff',
-  patch: 'diff',
-  md: 'markdown',
-  markdown: 'markdown',
-};
-
-const NAME_LANG: Readonly<Record<string, string>> = {
-  dockerfile: 'dockerfile',
-  makefile: 'makefile',
-};
-
 /** Files without an extension that are text. */
 const TEXT_NAMES = new Set(['readme', 'license', 'licence', 'changelog', 'authors', 'notice', 'copying']);
-
-/** The last part of a path (`/` or `\` between the parts), in small letters. */
-function baseName(path: string): string {
-  return (path.split(/[/\\]/).pop() ?? path).toLowerCase();
-}
-
-/** The extension of a path in small letters, without the dot; empty for none and for a name like `.gitignore`. */
-function extension(path: string): string {
-  const base = baseName(path);
-  const dot = base.lastIndexOf('.');
-  return dot <= 0 ? (base.startsWith('.') ? base.slice(1) : '') : base.slice(dot + 1);
-}
-
-/**
- * The language of a file for `highlight`, from its name: by extension, or a known name without one (`Makefile`).
- * `plaintext` when there is none; `highlight` colours only some of these names (`canHighlight`).
- */
-export function languageForPath(path: string): string {
-  const base = baseName(path);
-  if (Object.hasOwn(NAME_LANG, base)) return NAME_LANG[base] as string;
-  const ext = extension(path);
-  return Object.hasOwn(EXT_LANG, ext) ? (EXT_LANG[ext] as string) : 'plaintext';
-}
 
 /** What a page does with a file, by its name (see `FileKindName`). */
 export function fileKind(path: string): FileKind {

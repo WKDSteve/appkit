@@ -77,6 +77,8 @@ import {
   type HubTarget,
   type RemoveOptions,
 } from 'appkit-web/e2e-node';
+import { canHighlight, highlight, type HighlightLanguage, type Run } from 'appkit-web/highlight';
+import { languageForPath } from 'appkit-web/language';
 import {
   displayName,
   grantAccess,
@@ -473,6 +475,14 @@ export async function writeBackUse(loaded: LoadedFolder, mount: FolderMount): Pr
   if (result.status === 'written') mount.accept(changes);
   if (result.status === 'conflict') return result.conflicts.map((c) => c.path + c.reason).join();
   return refusalOfPath(select, 'a.md') ?? result.status;
+}
+
+// -- appkit-web/highlight and language: the colours of a text ------------------------------------------------------------
+
+export function colourUse(path: string, text: string): string {
+  const known: HighlightLanguage = 'json';
+  const lines: Run[][] = highlight(text, canHighlight(languageForPath(path)) ? languageForPath(path) : known);
+  return lines.flat().map((run) => `${run.cls ?? 'plain'}:${run.text}`).join();
 }
 
 // -- appkit-web/worker-source, lua-worker and lua-client: the engine in a worker -----------------------------------------

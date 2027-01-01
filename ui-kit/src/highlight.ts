@@ -6,6 +6,8 @@
 // library: each looks at one line at a time with sticky expressions (no expression here can backtrack over more than
 // the token it matches), and carries a small state from line to line where a token spans lines (a long string or
 // comment of Lua, a multi-line string of TOML, a block scalar of YAML, a quoted field of CSV).
+// No imports here: `web-kit/src/highlight.js` is made from this file (`web-kit/tools/from-ui-kit.mjs`), so run that after
+// a change.
 
 /** The classes a run can have; the colour of each is `--tok-<cls>` in `tokens.css`. */
 export type TokenClass =
@@ -43,7 +45,7 @@ export const HIGHLIGHT_LANGUAGES = ['json', 'csv', 'tsv', 'yaml', 'toml', 'ini',
 export type HighlightLanguage = (typeof HIGHLIGHT_LANGUAGES)[number];
 
 /** Above this many characters a text is not coloured (it is shown as it is). */
-export const MAX_HIGHLIGHT_CHARS = 512 * 1024;
+export const MAX_HIGHLIGHT_CHARS: number = 512 * 1024;
 /** Above this many lines a text is not coloured. */
 export const MAX_HIGHLIGHT_LINES = 20_000;
 
