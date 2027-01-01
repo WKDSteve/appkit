@@ -89,6 +89,8 @@
   let openTimer: ReturnType<typeof setTimeout> | undefined;
   let openTimerKey: string | null = null;
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The item of a submenu the pointer rests on, apart from the one that is open. */
+  let resting: string | null = null;
   // Where the pointer last was on the item of the open submenu: the tip of its corridor (`inCorridor`); and where it
   // was a move ago (a turn away from the submenu closes it at once).
   let origin = { x: 0, y: 0 };
@@ -214,6 +216,7 @@
     const before = last;
     last = point;
     const parent = item.kind === 'submenu' && submenuUsable(item);
+    resting = parent && subOpen !== key ? key : null;
     if (parent && subOpen === key) {
       clearTimeout(graceTimer);
       graceTimer = undefined;
@@ -229,24 +232,29 @@
         graceTimer = setTimeout(() => {
           graceTimer = undefined;
           closeSub(false);
+          // A pointer that lies still sends nothing more: the item under it opens without another move.
+          if (resting !== null) openSoon(resting, last);
         }, SUBMENU_GRACE_MS);
       } else {
         closeSub(false);
       }
     }
-    if (parent && openTimerKey !== key && !(subOpen !== null && graceTimer !== undefined)) {
-      clearTimeout(openTimer);
-      openTimerKey = key;
-      origin = point;
-      openTimer = setTimeout(() => {
-        openTimer = undefined;
-        openTimerKey = null;
-        void openSub(key, null);
-      }, SUBMENU_OPEN_MS);
-    }
+    if (parent && openTimerKey !== key && !(subOpen !== null && graceTimer !== undefined)) openSoon(key, point);
+  }
+
+  function openSoon(key: string, point: { x: number; y: number }): void {
+    clearTimeout(openTimer);
+    openTimerKey = key;
+    origin = point;
+    openTimer = setTimeout(() => {
+      openTimer = undefined;
+      openTimerKey = null;
+      void openSub(key, null);
+    }, SUBMENU_OPEN_MS);
   }
 
   function onParentLeave(key: string): void {
+    if (resting === key) resting = null;
     if (openTimerKey !== key) return;
     clearTimeout(openTimer);
     openTimer = undefined;

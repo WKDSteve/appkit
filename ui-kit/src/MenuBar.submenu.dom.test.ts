@@ -378,6 +378,46 @@ describe('the pointer on a submenu', () => {
   });
 });
 
+describe('a pointer that lies still on the item of another submenu', () => {
+  const two = (): Menu[] => {
+    const list = (label: string, inside: string) => ({ kind: 'submenu' as const, label, items: [radio(inside, false)] });
+    return [{ id: 'view', label: 'View', items: [list('First', 'One'), list('Second', 'Two')] }];
+  };
+  // First is open, and the pointer crosses Second on what could be the way into it, then stops there.
+  const onTheWay = async (): Promise<void> => {
+    if (app) await unmount(app);
+    document.body.innerHTML = '';
+    app = mount(MenuBar, { target: document.body, props: { menus: two(), label: 'Menu' } });
+    flushSync();
+    trigger('view').click();
+    await settle();
+    item('First').click();
+    flushSync();
+    vi.spyOn(sub()!, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ x: 300, y: 100, width: 200, height: 200 }));
+    vi.useFakeTimers();
+    pointer(item('First'), 'pointermove', { clientX: 200, clientY: 110 });
+    pointer(item('Second'), 'pointermove', { clientX: 260, clientY: 150 });
+  };
+
+  it('opens that one after the grace and a short rest, without another move', async () => {
+    await onTheWay();
+    vi.advanceTimersByTime(SUBMENU_GRACE_MS + 10);
+    flushSync();
+    expect(sub()).toBeNull();
+    vi.advanceTimersByTime(SUBMENU_OPEN_MS);
+    flushSync();
+    expect(sub()?.getAttribute('aria-label')).toBe('Second');
+  });
+
+  it('opens nothing when the pointer left the item meanwhile', async () => {
+    await onTheWay();
+    pointer(item('Second'), 'pointerleave');
+    vi.advanceTimersByTime(SUBMENU_GRACE_MS + SUBMENU_OPEN_MS * 2);
+    flushSync();
+    expect(sub()).toBeNull();
+  });
+});
+
 describe('a submenu in a narrow window', () => {
   it('folds open inside its menu, indented and marked ▾, and folds shut on a click', async () => {
     await (app && unmount(app));
