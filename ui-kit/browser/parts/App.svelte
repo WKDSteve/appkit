@@ -2,6 +2,7 @@
   import ClearSelect from '../../src/ClearSelect.svelte';
   import { floatingIn } from '../../src/floating';
   import { fill } from '../../src/i18n';
+  import MultiSelect from '../../src/MultiSelect.svelte';
   import OptionsFloat from '../../src/OptionsFloat.svelte';
   import { optionsTexts, type OptionsKey } from '../../src/options-words';
   import Toast from '../../src/Toast.svelte';
@@ -11,6 +12,7 @@
   let open = $state<HTMLDialogElement>();
   const floating = floatingIn('parts.floats');
   const t = (key: OptionsKey, params?: Record<string, string>) => fill(optionsTexts.en[key], params);
+  let chosen = $state<string[]>(['one']);
   let options = $state(false);
   let picker = $state<HTMLDialogElement>();
 </script>
@@ -26,6 +28,15 @@
   </ClearSelect></label
 >
 <span id="words">{LONG}</span>
+
+<MultiSelect
+  label="Labels"
+  options={[{ value: 'one', label: LONG }, { value: 'two', label: 'Two' }]}
+  selected={chosen}
+  onchange={(next) => (chosen = next)}
+  resetLabel="Show all"
+  searchLabel="Find"
+/>
 
 <button type="button" id="open-float" onclick={() => open?.showModal()}>Open the float</button>
 

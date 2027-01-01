@@ -19,6 +19,19 @@ export function clearSelect() {
   };
 }
 
+/** `MultiSelect`: the size of the x, and the room between the button's own content and the x (`parts/`). */
+export function multiSelect() {
+  const box = document.querySelector('.multi .trigger').getBoundingClientRect();
+  const x = document.querySelector('.multi .clear').getBoundingClientRect();
+  return {
+    width: x.width,
+    height: x.height,
+    room: x.left - document.querySelector('.multi .caret').getBoundingClientRect().right,
+    inside: x.left >= box.left && x.right <= box.right && x.top >= box.top - 2 && x.bottom <= box.bottom + 2,
+    coarse: matchMedia('(pointer: coarse)').matches,
+  };
+}
+
 /** An open float: the height its horizontal scroll bar takes, and how far it reaches sideways and down. */
 export function float(selector) {
   const el = document.querySelector(selector);

@@ -63,14 +63,14 @@ function serve(dir) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-/** The x of a choice is a target of its own, and the words of the select end before it. */
-async function clearSelect(page, measure, finger) {
-  const x = await page.evaluate(measure.clearSelect);
+/** The x of a choice (`clearSelect`, `multiSelect`) is a target of its own, and the words of the choice end before it. */
+async function clearing(page, look, finger) {
+  const x = await page.evaluate(look);
   const least = finger ? 44 : 24;
   assert.equal(x.coarse, finger, 'the pointer the page sees');
   assert.ok(x.width >= least && x.height >= least, `the x is ${x.width} x ${x.height}, not ${least}`);
   assert.ok(x.room >= 0, `the words run ${-x.room} px under the x`);
-  assert.ok(x.inside, 'the x lies in its select');
+  assert.ok(x.inside, 'the x lies in its choice');
 }
 
 /** A float with something too wide in it: no scroll bar across and no way there, and down it scrolls as before. */
@@ -123,7 +123,8 @@ async function options(page, measure) {
       page.on('pageerror', (e) => wrong.push(e.message));
       page.on('console', (m) => ['error', 'warning'].includes(m.type()) && wrong.push(m.text()));
       await page.goto(base);
-      await clearSelect(page, measure, finger);
+      await clearing(page, measure.clearSelect, finger);
+      await clearing(page, measure.multiSelect, finger);
       if (!finger) {
         await options(page, measure);
         await wideFloat(page, measure);

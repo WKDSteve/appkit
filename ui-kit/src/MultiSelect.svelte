@@ -339,6 +339,8 @@
     position: relative;
   }
   .anchor {
+    /* A target of at least 24 px, 44 px for a finger. */
+    --clear-size: max(24px, 1.3rem);
     position: relative;
     display: inline-flex;
     max-width: 100%;
@@ -359,7 +361,7 @@
   }
   /* Room for the x, which sits inside the border on the right (see .clear). */
   .trigger.clearable {
-    padding-right: 1.9rem;
+    padding-right: calc(0.6rem + var(--clear-size));
   }
   .clear {
     position: absolute;
@@ -369,8 +371,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.3rem;
-    height: 1.3rem;
+    width: var(--clear-size);
+    height: var(--clear-size);
     padding: 0;
     border: none;
     border-radius: var(--radius);
@@ -383,6 +385,15 @@
   .clear:focus-visible {
     background: var(--surface);
     color: var(--text);
+  }
+  /* The button grows with its x, which would else reach over what stands above and below it. */
+  @media (pointer: coarse) {
+    .anchor {
+      --clear-size: 44px;
+    }
+    .trigger {
+      min-block-size: 44px;
+    }
   }
   /* A held button cuts its label instead of growing with it (see openWidth). */
   .trigger.held {

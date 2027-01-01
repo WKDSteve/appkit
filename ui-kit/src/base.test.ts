@@ -3,6 +3,7 @@ import base from './base.css?raw';
 import clearSelect from './ClearSelect.svelte?raw';
 import contextMenu from './ContextMenu.svelte?raw';
 import docsDialog from './DocsDialog.svelte?raw';
+import multiSelect from './MultiSelect.svelte?raw';
 import optionsFloat from './OptionsFloat.svelte?raw';
 import palette from './Palette.svelte?raw';
 import { TOKEN_CLASSES } from './highlight';
@@ -72,6 +73,21 @@ describe('ClearSelect: the x', () => {
   it('has room of its own size beside the words of the select', () => {
     expect(rule(String.raw`\.clear-select > select\.clearable`)).toContain('padding-right: calc(1.4rem + var(--clear-size));');
     expect(rule(String.raw`\.clear`)).toMatch(/\sright:\s*1\.4rem;/);
+  });
+});
+
+describe('MultiSelect: the x', () => {
+  const rule = (selector: string) => new RegExp(String.raw`\n {2}${selector} \{([^}]*)\}`).exec(multiSelect)?.[1] ?? '';
+
+  it('is at least 24 px, and 44 px for a finger', () => {
+    expect(rule(String.raw`\.anchor`)).toMatch(/--clear-size:\s*max\(24px,/);
+    expect(rule(String.raw`\.clear`)).toMatch(/\swidth:\s*var\(--clear-size\);\s*height:\s*var\(--clear-size\);/);
+    expect(multiSelect).toMatch(/@media \(pointer: coarse\) \{\s*\.anchor \{\s*--clear-size:\s*44px;/);
+  });
+
+  it('has room of its own size beside the words of the button', () => {
+    expect(rule(String.raw`\.trigger\.clearable`)).toContain('padding-right: calc(0.6rem + var(--clear-size));');
+    expect(rule(String.raw`\.clear`)).toMatch(/\sright:\s*0\.3rem;/);
   });
 });
 
