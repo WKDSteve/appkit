@@ -484,6 +484,21 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_with_a_space_and_an_umlaut_is_encoded_in_the_link() {
+        let scratch = appkit_scratch::Scratch::new("browser-page-umlaut");
+        let dir = scratch.join("Meine Bücher");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::write(dir.join("docs/index.html"), "<html>").unwrap();
+        let link = page_link_with_node(&dir, "docs/index.html", None).unwrap();
+        assert!(link.starts_with("file:///"), "{link}");
+        assert!(
+            link.ends_with("/Meine%20B%C3%BCcher/docs/index.html"),
+            "{link}"
+        );
+        assert!(index_html_available(&dir, "docs/index.html"));
+    }
+
+    #[test]
     fn the_node_becomes_a_fixed_encoded_fragment() {
         let dir = repo();
         let link = page_link_with_node(&dir, "index.html", Some("a b&id=x#y/é")).unwrap();

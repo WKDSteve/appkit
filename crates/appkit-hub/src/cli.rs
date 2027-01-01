@@ -851,6 +851,80 @@ mod tests {
         assert!(scripts[1].contains("complete -F _tasks_desktop_complete tasks-desktop tasks-hub"));
     }
 
+    /// What the Tab key offers after `st` and after `logs `, as the shell itself answers it.
+    fn assert_offers(shell: &str, out: &std::process::Output) {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+        assert!(out.status.success(), "{shell}: {out:?}");
+        assert_eq!(
+            lines,
+            [
+                "start stop status",
+                "-f --follow -n --lines",
+                "powershell bash"
+            ],
+            "{shell}: {out:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_completes_with_the_script() {
+        let mut script = completions_script(Shell::Bash, &["hub-desktop"], &["serve"]);
+        for words in [
+            "hub-desktop st",
+            "hub-desktop logs ''",
+            "hub-desktop completions ''",
+        ] {
+            let last = words.split(' ').count() - 1;
+            script.push_str(&format!(
+                "COMP_WORDS=({words}); COMP_CWORD={last}; COMPREPLY=(); _hub_desktop_complete; echo \"${{COMPREPLY[*]}}\"\n"
+            ));
+        }
+        let out = std::process::Command::new("bash")
+            .args(["--noprofile", "--norc", "-c", &script])
+            .output()
+            .expect("bash runs");
+        assert_offers("bash", &out);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_completes_with_the_script() {
+        let scratch = appkit_scratch::Scratch::new("cli-completions");
+        let mut script = completions_script(Shell::PowerShell, &["hub-desktop"], &["serve"]);
+        for line in [
+            "hub-desktop st",
+            "hub-desktop logs ",
+            "hub-desktop completions ",
+        ] {
+            script.push_str(&format!(
+                "((TabExpansion2 -inputScript '{line}' -cursorColumn {}).CompletionMatches | ForEach-Object {{ $_.CompletionText }}) -join ' '\n",
+                line.len()
+            ));
+        }
+        let file = scratch.join("complete.ps1");
+        std::fs::write(&file, script).unwrap();
+        // Windows always has the first; the second is the one most prompts run, where it is installed.
+        for shell in ["powershell.exe", "pwsh.exe"] {
+            let out = std::process::Command::new(shell)
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&file)
+                .output();
+            match out {
+                Ok(out) => assert_offers(shell, &out),
+                Err(e) if shell == "pwsh.exe" && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => panic!("{shell}: {e}"),
+            }
+        }
+    }
+
     #[test]
     fn completions_need_a_known_shell_and_leave_out_odd_words() {
         for bad in [
