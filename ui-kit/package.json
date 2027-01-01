@@ -97,6 +97,7 @@
     "lint:css": "biome lint && node --test lint/baseline.test.mjs",
     "lint:legacy": "node lint/legacy-gate.mjs && node --test lint/legacy-gate.check.mjs",
     "test": "node tools/run-tests.mjs",
+    "test:browser": "node tools/run-browser.mjs",
     "test:tools": "node --test tools/late-workers.test.mjs"
   },
   "peerDependencies": {
@@ -106,12 +107,14 @@
     "markdown-it": "^15.0.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@biomejs/biome": "2.6.10",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "axe-core": "4.11.4",
     "emojibase-data": "18.0.0",
     "jsdom": "^30.1.2",
     "modern-web-guidance": "1.0.0",
+    "playwright-core": "1.64.1",
     "svelte": "^5.57.1",
     "svelte-check": "^4.7.6",
     "typescript": "^6.0.3",

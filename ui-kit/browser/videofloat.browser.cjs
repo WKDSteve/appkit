@@ -3,14 +3,13 @@
 // player at its second, a key typed on the focused video acts once (the browsers seek on a focused video themselves),
 // no key typed in the player reaches the page, Escape closes it and gives the focus back, the address of the blob is
 // given back, and axe finds nothing in light and dark, wide and narrow. jsdom plays nothing and has no layout, so
-// `VideoFloat.dom.test.ts` cannot show this. Not part of `pnpm test`: it needs Playwright and axe, which the kit does
-// not install.
+// `VideoFloat.dom.test.ts` cannot show this. Not part of `pnpm test`
+// but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/videofloat.browser.cjs [--shots=<folder>]     (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` (or `@playwright/test`) and `require('@axe-core/playwright')` must resolve (a global
-// install, or NODE_PATH, such as the node_modules of an app's ui: NODE_PATH=../tasks-desktop/ui/node_modules). A
-// browser that is not installed is passed over and named; `--shots` writes a picture of each round into the folder.
+// The browser is the Chrome of the system, CHANNEL names another one (`launch.cjs`). A browser that is not installed is
+// passed over and named; `--shots` writes a picture of each round into the folder.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -21,14 +20,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { AxeBuilder } = require('@axe-core/playwright');
 
-function loadPlaywright() {
-  try {
-    return require('playwright');
-  } catch {
-    return require('@playwright/test');
-  }
-}
-const playwright = loadPlaywright();
+const { launch } = require('./launch.cjs');
 
 const KIT = path.join(__dirname, '..');
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:";
@@ -297,11 +289,7 @@ async function ownWindow(browser, name, base, scheme) {
     for (const name of ['chromium', 'firefox', 'webkit']) {
       let browser;
       try {
-        // Chromium: the one Playwright brings, else the Chrome of the machine.
-        browser = await playwright[name].launch().catch((e) => {
-          if (name !== 'chromium') throw e;
-          return playwright.chromium.launch({ channel: 'chrome' });
-        });
+        browser = await launch(name);
       } catch (e) {
         console.log(`n/a ${name}: not installed (${String(e).split('\n')[0]})`);
         continue;

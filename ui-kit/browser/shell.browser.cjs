@@ -1,14 +1,13 @@
 // The shell in a real browser (Chromium): the example page `shell/` is built with Vite, served with a strict CSP, and
 // checked in light and dark in its three forms: which surface stands where, the panels beside or over the content, what
 // is remembered over a reload, F6, the focus, the splitters, the tab strip, the status bar, and axe without a finding. jsdom has no layout and no container queries,
-// so `Shell.dom.svelte.test.ts` cannot show this. Not part of `pnpm test`: it needs Playwright and axe, which the kit does not
-// install.
+// so `Shell.dom.svelte.test.ts` cannot show this. Not part of `pnpm test`
+// but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/shell.browser.cjs        (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` (or `@playwright/test`) and `require('@axe-core/playwright')` must resolve (a global
-// install, or NODE_PATH, such as the node_modules of an app's ui: NODE_PATH=../tasks-desktop/ui/node_modules).
-// CHANNEL=chrome takes the Chrome of the system; SHOTS=<folder> keeps a picture of every form.
+// The browser is the Chrome of the system, CHANNEL names another one (`launch.cjs`). SHOTS=<folder> keeps a
+// picture of every form.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -19,15 +18,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { AxeBuilder } = require('@axe-core/playwright');
 
-// `playwright`, or the `@playwright/test` that an app's ui has for its own browser tests.
-function loadChromium() {
-  try {
-    return require('playwright').chromium;
-  } catch {
-    return require('@playwright/test').chromium;
-  }
-}
-const chromium = loadChromium();
+const { launch } = require('./launch.cjs');
 
 const KIT = path.join(__dirname, '..');
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:";
@@ -554,7 +545,7 @@ async function round(browser, base, scheme) {
   const dir = await buildPage();
   const server = await serve(dir);
   const base = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {});
+  const browser = await launch('chromium');
   try {
     for (const scheme of ['light', 'dark']) {
       await round(browser, base, scheme);

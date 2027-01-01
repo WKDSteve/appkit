@@ -335,7 +335,7 @@ jobs:
   # The browser parts of the kit (ui-kit): source only, checked and tested here; the apps bundle it.
   ui-kit:
     runs-on: [self-hosted, windows]
-    timeout-minutes: 15
+    timeout-minutes: 25
     # The job's own defaults replace the shell of the head: its steps run in PowerShell, as they always did here
     # (the install steps are PowerShell).
     defaults:
@@ -366,6 +366,9 @@ jobs:
       - run: pnpm test
       # What `pnpm test` does with a worker that is not up in time (ui-kit/tools/late-workers.mjs).
       - run: pnpm test:tools
+      # What only a browser shows (layout, the top layer, light dismiss, axe with the contrast): ui-kit/browser, in the
+      # Chrome of the runner. Firefox and WebKit are not on it and are passed over by name; nothing is downloaded.
+      - run: pnpm test:browser
       # Every CSS feature of the kit (its files and each component's <style>) against the target in .mwgrc: Biome's
       # useBaseline (biome.jsonc, an exact devDependency). A gate: a feature outside Baseline widely available that no
       # @supports guards is red.

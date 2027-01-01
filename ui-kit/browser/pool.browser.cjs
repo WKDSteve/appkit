@@ -1,14 +1,13 @@
 // The panel "Machines" in real browsers (Chromium, Firefox, WebKit): the example page `pool/` is built with Vite,
 // served with a strict CSP and checked: one card below the other in a narrow window and several beside each other in a
 // wide one, nothing off to the side, the button reached and pressed with the keyboard and keeping the focus, a target
-// for a finger, and axe (with the contrast, which jsdom cannot measure) in light and dark. Not part of `pnpm test`: it
-// needs Playwright and axe, which the kit does not install.
+// for a finger, and axe (with the contrast, which jsdom cannot measure) in light and dark. Not part of `pnpm test`
+// but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/pool.browser.cjs [--shots=<folder>]     (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` (or `@playwright/test`) and `require('@axe-core/playwright')` must resolve (a global
-// install, or NODE_PATH, such as the node_modules of an app's ui). A browser that is not installed is passed over and
-// named; `--shots` writes a picture of each round into the folder.
+// The browser is the Chrome of the system, CHANNEL names another one (`launch.cjs`). A browser that is not installed is
+// passed over and named; `--shots` writes a picture of each round into the folder.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -19,14 +18,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { AxeBuilder } = require('@axe-core/playwright');
 
-function loadPlaywright() {
-  try {
-    return require('playwright');
-  } catch {
-    return require('@playwright/test');
-  }
-}
-const playwright = loadPlaywright();
+const { launch } = require('./launch.cjs');
 
 const KIT = path.join(__dirname, '..');
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:";
@@ -151,7 +143,7 @@ async function round(browser, name, base, { scheme, width, lang, say = 'ok', tou
     for (const name of ['chromium', 'firefox', 'webkit']) {
       let browser;
       try {
-        browser = await playwright[name].launch();
+        browser = await launch(name);
       } catch (error) {
         console.log(`n/a ${name}: ${String(error).split('\n')[0]}`);
         continue;

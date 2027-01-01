@@ -1,11 +1,11 @@
 // The small parts of the kit in a real browser (Chromium), where a size is a size: the example page `parts/` is built
 // with Vite, served with a strict CSP and measured with a mouse and with a finger. jsdom has no layout, so the tests of
-// `src/` can only hold the rules. Not part of `pnpm test`: it needs Playwright, which the kit does not install.
+// `src/` can only hold the rules. Not part of `pnpm test`
+// but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/parts.browser.cjs        (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` (or `@playwright/test`) must resolve (see `shell.browser.cjs`); CHANNEL=chrome takes the
-// Chrome of the system. What is measured is in `measure.mjs`.
+// The browser is the Chrome of the system, CHANNEL names another one (`launch.cjs`). What is measured is in `measure.mjs`.
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -15,15 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-// `playwright`, or the `@playwright/test` that an app's ui has for its own browser tests.
-function loadChromium() {
-  try {
-    return require('playwright').chromium;
-  } catch {
-    return require('@playwright/test').chromium;
-  }
-}
-const chromium = loadChromium();
+const { launch } = require('./launch.cjs');
 
 const KIT = path.join(__dirname, '..');
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:";
@@ -111,10 +103,7 @@ async function options(page, measure) {
   const server = await serve(dir);
   const base = `http://127.0.0.1:${server.address().port}/`;
   // Playwright hides the scroll bars of a headless browser; they are measured here.
-  const browser = await chromium.launch({
-    ignoreDefaultArgs: ['--hide-scrollbars'],
-    ...(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {}),
-  });
+  const browser = await launch('chromium', { ignoreDefaultArgs: ['--hide-scrollbars'] });
   try {
     for (const finger of [false, true]) {
       const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: finger, isMobile: finger });

@@ -1,18 +1,17 @@
 // The backdrop of a modal dialog in a real browser (Chromium), both ways of `closeOnBackdrop`: the browser's own
 // `closedby="any"` and, with `closedBy` taken off the prototype as in a browser that does not know it (Safari, the
 // Chrome 86 of tasks-desktop), the listeners. jsdom has no layout and no light dismiss, so `backdrop.dom.test.ts`
-// cannot show this. Not part of `pnpm test`: it needs a Chromium with Playwright, which the kit does not install.
+// cannot show this. Not part of `pnpm test` but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/backdrop.browser.cjs        (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` must resolve (a global install, or NODE_PATH); a Chromium older than 134 runs only the
-// listeners and says so.
+// The browser is the Chrome of the system (`launch.cjs`); one older than 134 runs only the listeners and says so.
 'use strict';
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { launch } = require('./launch.cjs');
 const ts = require(require.resolve('typescript', { paths: [path.join(__dirname, '..')] }));
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'backdrop.ts'), 'utf8');
@@ -115,7 +114,7 @@ async function run(browser, way) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await launch('chromium');
   try {
     const probe = await browser.newPage();
     const native = await probe.evaluate(() => 'closedBy' in HTMLDialogElement.prototype);

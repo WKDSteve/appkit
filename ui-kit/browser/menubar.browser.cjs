@@ -2,13 +2,12 @@
 // with a strict CSP, and checked in light and dark: beside the menu on the right, flipped to the left at the last
 // menu, the pointer's corridor, folded open in a narrow window without a sideways scroll, and axe without a finding.
 // A second round takes the Popover API away (the fallback where a browser lacks it): the submenu is then a fixed box
-// of the page. jsdom has no layout, so `MenuBar.submenu.dom.test.ts` cannot show this. Not part of `pnpm test`: it
-// needs Playwright and axe, which the kit does not install.
+// of the page. jsdom has no layout, so `MenuBar.submenu.dom.test.ts` cannot show this. Not part of `pnpm test`
+// but of `pnpm test:browser`, which the CI runs.
 //
 //   node ui-kit/browser/menubar.browser.cjs        (from the root of appkit, after `pnpm install` in ui-kit)
 //
-// `require('playwright')` (or `@playwright/test`) and `require('@axe-core/playwright')` must resolve (a global
-// install, or NODE_PATH, such as the node_modules of an app's ui: NODE_PATH=../tasks-desktop/ui/node_modules).
+// The browser is the Chrome of the system, CHANNEL names another one (`launch.cjs`).
 'use strict';
 
 const assert = require('node:assert/strict');
@@ -19,15 +18,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { AxeBuilder } = require('@axe-core/playwright');
 
-// `playwright`, or the `@playwright/test` that an app's ui has for its own browser tests.
-function loadChromium() {
-  try {
-    return require('playwright').chromium;
-  } catch {
-    return require('@playwright/test').chromium;
-  }
-}
-const chromium = loadChromium();
+const { launch } = require('./launch.cjs');
 
 const KIT = path.join(__dirname, '..');
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:";
@@ -438,7 +429,7 @@ async function hints(browser, base, popover) {
   const dir = await buildPage();
   const server = await serve(dir);
   const base = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch();
+  const browser = await launch('chromium');
   try {
     for (const popover of [true, false]) {
       await hints(browser, base, popover);
