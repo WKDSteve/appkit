@@ -11,6 +11,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { launch } = require('./launch.cjs');
 const ts = require(require.resolve('typescript', { paths: [path.join(__dirname, '..')] }));
 
@@ -35,8 +36,12 @@ async function run(browser, way) {
     page.evaluate(async ({ prevent, closeable }) => {
       const dialog = document.querySelector('dialog');
       if (window.action) window.action.destroy();
-      if (dialog.open) dialog.close();
-      await new Promise((r) => setTimeout(r, 30)); // the close event of the previous round is queued
+      if (dialog.open) {
+        // Its close event is queued: it belongs to the round before.
+        const closed = new Promise((r) => dialog.addEventListener('close', r, { once: true }));
+        dialog.close();
+        await closed;
+      }
       window.seen = [];
       dialog.oncancel = (e) => {
         window.seen.push(`cancel${e.cancelable ? '' : ' (not cancelable)'}`);
@@ -48,9 +53,14 @@ async function run(browser, way) {
       dialog.showModal();
       return dialog.getAttribute('closedby');
     }, opts);
-  const state = async () => {
-    await page.waitForTimeout(30);
-    return page.evaluate(() => ({ open: document.querySelector('dialog').open, seen: window.seen }));
+  const state = () => page.evaluate(() => ({ open: document.querySelector('dialog').open, seen: window.seen }));
+  // The close event comes in a task of its own, on a busy machine well after the click: wait for what is expected, then
+  // look once more, for what must not follow.
+  const settles = async (expected) => {
+    const end = Date.now() + 5000;
+    while (!isDeepStrictEqual(await state(), expected) && Date.now() < end) await page.waitForTimeout(10);
+    await page.waitForTimeout(50);
+    assert.deepEqual(await state(), expected);
   };
 
   const results = [];
@@ -65,7 +75,7 @@ async function run(browser, way) {
   await check('a click beside the dialog closes it, cancel first', async () => {
     await open();
     await page.mouse.click(50, 50);
-    assert.deepEqual(await state(), { open: false, seen: ['cancel', 'close'] });
+    await settles({ open: false, seen: ['cancel', 'close'] });
   });
   await check('a text selection out of the dialog onto the backdrop keeps it', async () => {
     await open();
@@ -75,7 +85,7 @@ async function run(browser, way) {
     await page.mouse.move(50, 50, { steps: 8 });
     await page.mouse.up();
     assert.notEqual(await page.evaluate(() => String(window.getSelection())), '', 'text was selected');
-    assert.deepEqual(await state(), { open: true, seen: [] });
+    await settles({ open: true, seen: [] });
   });
   await check('a press on the backdrop released in the dialog keeps it', async () => {
     await open();
@@ -83,31 +93,31 @@ async function run(browser, way) {
     await page.mouse.down();
     await page.mouse.move(300, 300, { steps: 8 });
     await page.mouse.up();
-    assert.deepEqual(await state(), { open: true, seen: [] });
+    await settles({ open: true, seen: [] });
   });
   await check('a click in the dialog keeps it', async () => {
     await open();
     await page.mouse.click(300, 300);
-    assert.deepEqual(await state(), { open: true, seen: [] });
+    await settles({ open: true, seen: [] });
   });
   await check('a dialog that prevents cancel stays open, also on the second click', async () => {
     await open({ prevent: true });
     await page.mouse.click(50, 50);
     await page.mouse.click(60, 60);
-    assert.deepEqual(await state(), { open: true, seen: ['cancel', 'cancel'] });
+    await settles({ open: true, seen: ['cancel', 'cancel'] });
   });
   await check('Escape still closes it', async () => {
     await open();
     await page.keyboard.press('Escape');
-    assert.deepEqual(await state(), { open: false, seen: ['cancel', 'close'] });
+    await settles({ open: false, seen: ['cancel', 'close'] });
   });
   await check('closeable false keeps it (listeners in every browser), true lets it go', async () => {
     assert.equal(await open({ closeable: false }), null);
     await page.mouse.click(50, 50);
-    assert.deepEqual(await state(), { open: true, seen: [] });
+    await settles({ open: true, seen: [] });
     await open({ closeable: true });
     await page.mouse.click(50, 50);
-    assert.deepEqual(await state(), { open: false, seen: ['cancel', 'close'] });
+    await settles({ open: false, seen: ['cancel', 'close'] });
   });
   await page.close();
   return results;
