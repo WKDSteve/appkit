@@ -773,7 +773,8 @@ fn directives(csp: &str) -> std::collections::HashMap<String, String> {
 /// the policy of `/` stays without them; `{prefix}` without a slash and a path below the prefix the app does not
 /// serve are not found, and a path that climbs out of the prefix reaches no data route. An app that let the page
 /// record (`GuardRules::with_installable_microphone`) has exactly two more differences there and nowhere else:
-/// `media-src 'self' blob:` and `microphone=(self)` in the permissions.
+/// `media-src 'self' blob:` and `microphone=(self)` in the permissions. An app that let it play only
+/// (`GuardRules::with_installable_playback`, `Subject::installable_may_play`) has one: `media-src blob:`.
 pub async fn the_installable_page_has_its_own_policy_and_nothing_more(
     s: &dyn Subject,
     prefix: &str,
@@ -795,9 +796,10 @@ pub async fn the_installable_page_has_its_own_policy_and_nothing_more(
             "a page that records plays back its own recording, nothing else"
         );
     } else {
-        assert!(
-            !page_csp.contains_key("media-src"),
-            "a page that does not record plays nothing: {page_csp:?}"
+        assert_eq!(
+            page_csp.get("media-src").map(String::as_str),
+            s.installable_may_play().then_some("blob:"),
+            "what an installable page that does not record plays: {page_csp:?}"
         );
     }
     assert_eq!(
@@ -821,7 +823,7 @@ pub async fn the_installable_page_has_its_own_policy_and_nothing_more(
     assert_eq!(
         without_media(&page_csp),
         without_media(&desk_csp) + 2,
-        "only manifest-src and worker-src (and media-src on a page that records) are added: {page_csp:?}"
+        "only manifest-src and worker-src (and media-src on a page that records or plays) are added: {page_csp:?}"
     );
     assert!(!desk_csp.contains_key("manifest-src") && !desk_csp.contains_key("worker-src"));
     assert_eq!(

@@ -96,6 +96,11 @@ key in the address would be written into logs and histories. So the page reads t
 and hands the bytes to the player. The matrix holds each app to what its subject says (`Subject::page_may_play`, default
 `false`; `the_page_plays_as_the_subject_says`).
 
+The installable page has a switch of its own for the same: `GuardRules::with_installable_playback()` adds
+`media-src blob:` below its prefix and nothing else, so a phone page plays a video it loaded with its session while its
+microphone stays off. Neither switch reaches the other page. The subject says it with `Subject::installable_may_play`
+(default `false`), and `the_installable_page_has_its_own_policy_and_nothing_more` holds the page to that.
+
 The installable page is opened by other apps too: a share target, a link in a mail, a launcher. The browser then sends
 `Sec-Fetch-Site: cross-site`, which step 3 refuses everywhere else. Below the installable prefix, and only for the page
 itself (`GET`, `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`), that is let through: the page is static and

@@ -132,6 +132,10 @@ pub struct DemoInstallable;
 /// The same, whose installable page may record from the microphone (`GuardRules::with_installable_microphone`).
 pub struct DemoInstallableRecording;
 
+/// The same as `DemoInstallable`, whose installable page may play its own blobs
+/// (`GuardRules::with_installable_playback`).
+pub struct DemoInstallablePlaying;
+
 /// The same as `DemoInstallableRecording`, whose desktop page may also use the camera and the microphone
 /// (`GuardRules::with_page_capture`).
 pub struct DemoCapturing;
@@ -538,6 +542,30 @@ impl Subject for DemoPlaying {
     }
 
     fn page_may_play(&self) -> bool {
+        true
+    }
+}
+
+impl Subject for DemoInstallablePlaying {
+    fn identity(&self) -> &'static AppIdentity {
+        &IDENTITY
+    }
+
+    fn start(&self, cfg: StartConfig) -> BoxFuture<'_, std::io::Result<RunningServer>> {
+        start_with_pages(
+            cfg,
+            rules()
+                .with_installable_page(INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY)
+                .with_installable_playback(),
+            Arc::new(TwoPages),
+        )
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        vec!["items", "item", "ops"]
+    }
+
+    fn installable_may_play(&self) -> bool {
         true
     }
 }

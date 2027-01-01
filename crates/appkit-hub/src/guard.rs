@@ -132,6 +132,8 @@ struct Installable {
     worker_policy: String,
     /// The page may record from the microphone (`with_installable_microphone`).
     microphone: bool,
+    /// The page may play a video or a sound from its own blobs (`with_installable_playback`).
+    playback: bool,
 }
 
 /// The first parts of a path that are the core's: an installable page cannot live there.
@@ -535,6 +537,7 @@ impl GuardRules {
             prefix,
             worker_policy,
             microphone: false,
+            playback: false,
         });
         self
     }
@@ -554,6 +557,24 @@ impl GuardRules {
             .as_mut()
             .expect("with_installable_microphone needs with_installable_page first");
         page.microphone = true;
+        self
+    }
+
+    /// Let the installable page play a video or a sound from a `blob:` it made itself: on its paths only, the policy
+    /// adds `media-src blob:`, and nothing else changes, the microphone stays off. It is `with_page_playback` for that
+    /// page; the one switch does not reach the page of the other. With `with_installable_microphone` as well the
+    /// policy is the one of that switch, which allows the blobs already.
+    ///
+    /// # Panics
+    ///
+    /// When the app has no installable page (`with_installable_page` first).
+    #[must_use]
+    pub fn with_installable_playback(mut self) -> Self {
+        let page = self
+            .installable
+            .as_mut()
+            .expect("with_installable_playback needs with_installable_page first");
+        page.playback = true;
         self
     }
 
@@ -580,10 +601,11 @@ impl GuardRules {
         self
     }
 
-    /// May the page at `path` play its own blobs: the app asked for it (`with_page_playback`) and the path is not on
-    /// the installable page?
+    /// May the page at `path` play its own blobs: the app asked for it, for the installable page with
+    /// `with_installable_playback`, for its other page with `with_page_playback`?
     fn plays(&self, path: &str) -> bool {
-        self.page_playback && !self.is_installable(path)
+        self.installable_for(path)
+            .map_or(self.page_playback, |page| page.playback)
     }
 
     /// May the answer for `path` allow the camera and the microphone: the app asked for it (`with_page_capture`)
@@ -1225,7 +1247,7 @@ pub fn too_many() -> Response {
 /// What the installable page plays when it may record (`with_installable_microphone`): its own recording.
 const RECORDED_MEDIA: &str = "'self' blob:";
 
-/// What the page of the app plays when it may (`with_page_playback`): what it read itself.
+/// What a page plays when it may (`with_page_playback`, `with_installable_playback`): what it read itself.
 const OWN_BLOBS: &str = "blob:";
 
 /// The policy of the page: this origin only, plus the one address an app named for `connect-src`.
@@ -1300,8 +1322,8 @@ pub fn set_page_headers(
 
 /// `set_page_headers`, and the page of the app (never the installable one, which has a `worker_policy`) may use the
 /// camera and the microphone with `capture` (`GuardRules::with_page_capture`: the permissions, the policy of the page
-/// is the same either way) and play its own blobs with `playback` (`GuardRules::with_page_playback`: the policy, the
-/// permissions are the same either way).
+/// is the same either way), and either page may play its own blobs with `playback` (`GuardRules::plays` says which of
+/// them: the policy, the permissions are the same either way).
 fn page_headers(
     response: &mut Response,
     class: Class,
@@ -1315,7 +1337,7 @@ fn page_headers(
     let capture = capture && worker_policy.is_none();
     let media = if microphone {
         Some(RECORDED_MEDIA)
-    } else if playback && worker_policy.is_none() {
+    } else if playback {
         Some(OWN_BLOBS)
     } else {
         None
@@ -1595,36 +1617,56 @@ mod tests {
 
     #[test]
     fn page_playback_adds_the_blobs_of_the_page_and_nothing_else() {
-        let headers = |worker_policy, playback| {
+        let headers = |worker_policy, microphone, playback| {
             let mut response = axum::response::Response::new(axum::body::Body::empty());
             super::page_headers(
                 &mut response,
                 Class::Shell,
                 None,
                 worker_policy,
-                false,
+                microphone,
                 false,
                 playback,
             );
             response.headers().clone()
         };
-        let (off, on) = (headers(None, false), headers(None, true));
         let csp =
             |h: &axum::http::HeaderMap| h["content-security-policy"].to_str().unwrap().to_owned();
-        assert!(!csp(&off).contains("media-src"));
-        assert!(csp(&on).contains(" media-src blob:;"));
-        assert_eq!(csp(&on).replace(" media-src blob:;", ""), csp(&off));
-        for (name, value) in &off {
-            if name != "content-security-policy" {
-                assert_eq!(on.get(name), Some(value), "{name}");
+        for page in [None, Some("w1")] {
+            let (off, on) = (headers(page, false, false), headers(page, false, true));
+            assert!(!csp(&off).contains("media-src"));
+            assert!(csp(&on).contains(" media-src blob:;"));
+            assert_eq!(csp(&on).replace(" media-src blob:;", ""), csp(&off));
+            for (name, value) in &off {
+                if name != "content-security-policy" {
+                    assert_eq!(on.get(name), Some(value), "{name}");
+                }
             }
+            assert_eq!(on.len(), off.len());
         }
-        assert_eq!(on.len(), off.len());
-        assert_eq!(headers(Some("w1"), true), headers(Some("w1"), false));
-        let rules = rules().with_installable_page("/m", "w1");
-        assert!(!rules.plays("/"));
-        let rules = rules.with_page_playback();
-        assert!(rules.plays("/") && !rules.plays("/m/") && !rules.captures("/"));
+        // A page that records plays its blobs by that switch already.
+        assert_eq!(
+            headers(Some("w1"), true, true),
+            headers(Some("w1"), true, false)
+        );
+    }
+
+    #[test]
+    fn each_playback_switch_reaches_its_own_page_only() {
+        let plain = || rules().with_installable_page("/m", "w1");
+        let plays = |r: &GuardRules| (r.plays("/"), r.plays("/m/"), r.plays("/m/sw.js"));
+        assert_eq!(plays(&plain()), (false, false, false));
+        assert_eq!(plays(&plain().with_page_playback()), (true, false, false));
+        let phone = plain().with_installable_playback();
+        assert_eq!(plays(&phone), (false, true, true));
+        assert!(!phone.captures("/") && !phone.captures("/m/"));
+        assert!(!phone.installable_for("/m/").unwrap().microphone);
+    }
+
+    #[test]
+    #[should_panic(expected = "with_installable_page first")]
+    fn playback_on_the_installable_page_needs_one() {
+        let _ = rules().with_installable_playback();
     }
 
     fn permissions_of(worker_policy: Option<&str>, microphone: bool) -> String {

@@ -90,7 +90,8 @@ mod my_app {
 
 Its `Subject` says what the app turned on beyond the defaults, and the matrix holds the hub to exactly that:
 `page_may_capture()` returns `true` when the hub calls `GuardRules::with_page_capture` (default `false`), `page_may_play()` when it
-calls `GuardRules::with_page_playback` (default `false`), and
+calls `GuardRules::with_page_playback` (default `false`), `installable_may_play()` the same for
+`GuardRules::with_installable_playback` (default `false`), and
 `tailnet_name()` names the name of `GuardRules::with_tailnet_name` (default `None`).
 
 ## A hub without a vault

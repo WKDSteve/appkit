@@ -54,6 +54,14 @@ pub trait Subject: Send + Sync {
         false
     }
 
+    /// Whether the app lets its installable page play a video or a sound from its own blobs
+    /// (`GuardRules::with_installable_playback`). `the_installable_page_has_its_own_policy_and_nothing_more` holds that
+    /// page to exactly this. A page that records plays back its recording by the other switch and need not say so here.
+    /// The default is `false`.
+    fn installable_may_play(&self) -> bool {
+        false
+    }
+
     /// The name of the machine in the tailnet the hub takes (`GuardRules::with_tailnet_name`), if it takes one. The
     /// matrix then asks the page through that `Host` too: it carries the same permissions there.
     fn tailnet_name(&self) -> Option<&'static str> {

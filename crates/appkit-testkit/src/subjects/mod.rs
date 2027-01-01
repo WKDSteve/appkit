@@ -4,7 +4,7 @@ mod demo;
 
 pub use self::demo::{
     example_page, Demo, DemoCapturing, DemoDevices, DemoEmbedded, DemoInstallable,
-    DemoInstallableRecording, DemoLong, DemoPlaying, DemoServer, DemoWide, SentPushes, CLASSIFIED,
-    IDENTITY as DEMO_IDENTITY, INSTALLABLE_PREFIX, INSTALLABLE_WORKER_POLICY, TAILNET_NAME,
-    WIDE_ORIGIN,
+    DemoInstallablePlaying, DemoInstallableRecording, DemoLong, DemoPlaying, DemoServer, DemoWide,
+    SentPushes, CLASSIFIED, IDENTITY as DEMO_IDENTITY, INSTALLABLE_PREFIX,
+    INSTALLABLE_WORKER_POLICY, TAILNET_NAME, WIDE_ORIGIN,
 };

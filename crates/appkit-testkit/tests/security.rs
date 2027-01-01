@@ -165,6 +165,53 @@ async fn a_page_that_was_let_play_leaves_the_installable_page_as_it_was() {
     .await;
 }
 
+mod demo_installable_playing {
+    appkit_testkit::security_matrix!(appkit_testkit::subjects::DemoInstallablePlaying);
+}
+
+#[tokio::test]
+async fn an_installable_page_that_was_let_play_differs_in_the_media_only() {
+    appkit_testkit::security::the_installable_page_has_its_own_policy_and_nothing_more(
+        &appkit_testkit::subjects::DemoInstallablePlaying,
+        appkit_testkit::subjects::INSTALLABLE_PREFIX,
+        appkit_testkit::subjects::INSTALLABLE_WORKER_POLICY,
+    )
+    .await;
+}
+
+/// An app that sets `GuardRules::with_installable_playback` (it is `DemoInstallablePlaying`) but does not say so.
+struct InstallablePlayingUnsaid;
+
+impl appkit_testkit::subject::Subject for InstallablePlayingUnsaid {
+    fn identity(&self) -> &'static appkit_core::identity::AppIdentity {
+        appkit_testkit::subject::Subject::identity(
+            &appkit_testkit::subjects::DemoInstallablePlaying,
+        )
+    }
+
+    fn start(
+        &self,
+        cfg: appkit_testkit::subject::StartConfig,
+    ) -> appkit_hub::BoxFuture<'_, std::io::Result<appkit_hub::RunningServer>> {
+        appkit_testkit::subjects::DemoInstallablePlaying.start(cfg)
+    }
+
+    fn data_routes(&self) -> Vec<&'static str> {
+        appkit_testkit::subjects::DemoInstallablePlaying.data_routes()
+    }
+}
+
+#[tokio::test]
+#[should_panic(expected = "what an installable page that does not record plays")]
+async fn an_installable_page_that_plays_without_saying_so_is_red() {
+    appkit_testkit::security::the_installable_page_has_its_own_policy_and_nothing_more(
+        &InstallablePlayingUnsaid,
+        appkit_testkit::subjects::INSTALLABLE_PREFIX,
+        appkit_testkit::subjects::INSTALLABLE_WORKER_POLICY,
+    )
+    .await;
+}
+
 /// An app that sets `GuardRules::with_page_playback` (it is `DemoPlaying`) but does not say so.
 struct PlayingUnsaid;
 
