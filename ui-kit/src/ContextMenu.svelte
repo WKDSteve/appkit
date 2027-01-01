@@ -2,8 +2,9 @@
   // The context menu of an app: one component for the whole page. A right click, the context key and Shift+F10 open it
   // on the targets around the pointer or the focus (`use:contextTarget`); what it offers is what the providers of those
   // targets say (`contextmenu.ts`). The browser's own menu stays where nobody offers anything, and in text fields.
-  // Keys: Up, Down, Home and End walk the entries, Enter and Space choose, Escape closes and gives the focus back to the
-  // element the menu was opened on. A click beside it, a scroll that moves its target and a resize close it.
+  // Keys: Up, Down, Home and End walk the entries, Enter and Space choose, Escape closes (an open hint first) and
+  // gives the focus back to the element the menu was opened on. A click beside it, a scroll that moves its target and
+  // a resize close it.
   import { tick } from 'svelte';
   import { ariaShortcut, flatItems, toBlocks, TYPE_AHEAD_MS, typeAheadIndex, type MenuItem, type PlainItem } from './menu';
   import {
@@ -14,7 +15,7 @@
     type ContextRegistry,
     type ContextTarget,
   } from './contextmenu';
-  import { tooltip } from './tooltip';
+  import { closeHint, tooltip } from './tooltip';
 
   let {
     registry,
@@ -181,7 +182,9 @@
     const at = list.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'Escape') {
       event.preventDefault();
-      close(true);
+      // The hint of an entry goes first, and with this Escape nothing else; the next one closes the menu.
+      if (closeHint()) event.stopPropagation();
+      else close(true);
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const delta = event.key === 'ArrowDown' ? 1 : -1;

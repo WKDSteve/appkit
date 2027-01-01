@@ -284,6 +284,7 @@ export { hasHidden, markHidden } from './text';
 export { folderLabel, pageTitle } from './title';
 export { everyWhileVisible, latestWins, whenVisible, type VisibleDocument } from './visible';
 export {
+  closeHint,
   HIDE_DELAY_MS,
   hintAttributes,
   hintDelay,

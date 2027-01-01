@@ -223,6 +223,17 @@ export function withoutToken(list: string | null, token: string): string {
     .join(' ');
 }
 
+// The popup of each document it is installed on, asked by `closeHint`.
+const closers = new WeakMap<Document, () => boolean>();
+
+/**
+ * For a part that takes Escape for itself before it reaches the document (a menu): closes an open popup and says
+ * whether there was one. That Escape is then the popup's alone, and the next one the part's.
+ */
+export function closeHint(doc: Document = document): boolean {
+  return closers.get(doc)?.() ?? false;
+}
+
 /** Install the popup on a document. Returns a function that takes it away again. */
 export function installTooltips(
   doc: Document,
@@ -612,12 +623,17 @@ export function installTooltips(
     if (e.key === 'Tab' && pinned) hide();
     // The popup is closed by this Escape and by nothing else: it is not also the Escape of a dialog or a menu. A
     // modal dialog closes on Escape by its own default action (`cancel`), which `stopPropagation` does not stop.
-    if (e.key === 'Escape' && !tip.hidden) {
-      hide();
+    if (e.key === 'Escape' && closeOpen()) {
       e.stopPropagation();
       e.preventDefault();
     }
   };
+  function closeOpen(): boolean {
+    if (tip.hidden) return false;
+    hide();
+    return true;
+  }
+  closers.set(doc, closeOpen);
   const onDialogClose = (e: Event): void => {
     // A dialog opened again gives its first focus again.
     if (e.target instanceof win.Element) focusedDialogs.delete(e.target);
@@ -648,6 +664,7 @@ export function installTooltips(
   doc.addEventListener('scroll', onScroll, true);
   doc.addEventListener('close', onDialogClose, true);
   return () => {
+    if (closers.get(doc) === closeOpen) closers.delete(doc);
     hide();
     undescribe();
     desc.remove();

@@ -7,8 +7,9 @@
   // (a heading and a line), an item may show its shortcut on the right. Keys: Enter, Space or Down open a menu;
   // Up and Down walk the items; a letter goes to the next item that starts with it (to the next title only while a
   // menu is open: on the closed bar a letter is the page's shortcut); Left and Right go to the next
-  // menu; Escape closes; Alt+letter opens the menu whose `mnemonic` that is. The shortcut is only shown: the app
-  // binds the key itself. An item with `onopennew` opens apart like a link: middle click, Ctrl+click, Ctrl+Enter.
+  // menu; Escape closes (an open hint first, then the submenu, then the menu); Alt+letter opens the menu whose
+  // `mnemonic` that is. The shortcut is only shown: the app binds the key itself. An item with `onopennew` opens
+  // apart like a link: middle click, Ctrl+click, Ctrl+Enter.
   // An item with `href` is a link (`<a>`): what the page does not take itself (the context menu, Shift+click, a middle
   // click or Ctrl+click without `onopennew`) the browser does with the address, a plain click stays in the page.
   // A `submenu` item opens a list of its own (the ARIA menu pattern, one level): Right, Enter or Space open it and go
@@ -17,7 +18,7 @@
 
   import { onMount, tick, untrack } from 'svelte';
   import { fill } from './i18n';
-  import { tooltip } from './tooltip';
+  import { closeHint, tooltip } from './tooltip';
   import {
     anchorName,
     ariaShortcut,
@@ -438,7 +439,16 @@
   // Ctrl on Windows and Linux, Cmd on a Mac: the modifier of "open in a new tab".
   const apartKey = (event: MouseEvent | KeyboardEvent): boolean => event.ctrlKey || event.metaKey;
 
+  /** The Escape that closes the hint over an open menu closes nothing else: the menu waits for the next one. */
+  function escapeOfHint(event: KeyboardEvent): boolean {
+    if (event.key !== 'Escape' || openId === null || !closeHint()) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
   function onTriggerKey(event: KeyboardEvent, id: string): void {
+    if (escapeOfHint(event)) return;
     const list = triggers();
     const at = list.findIndex((t) => t.dataset.for === id);
     switch (event.key) {
@@ -511,6 +521,7 @@
    * `key`: the item's own key, which names its submenu when it has one.
    */
   function onItemKey(event: KeyboardEvent, id: string, item: MenuItem, sub: string | null, key: string): void {
+    if (escapeOfHint(event)) return;
     if (event.key === 'Enter' && apartKey(event) && pickApart(item)) {
       event.preventDefault();
       return;

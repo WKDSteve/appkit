@@ -5,6 +5,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ContextMenu from './ContextMenu.svelte';
 import { contextTarget, ContextRegistry } from './contextmenu';
+import { installTooltips } from './tooltip';
 
 let app: ReturnType<typeof mount> | undefined;
 let off: Array<() => void> = [];
@@ -272,5 +273,34 @@ describe('ContextMenu keys on the right of an entry', () => {
     expect(span.getAttribute('translate')).toBe('no');
     expect(span.getAttribute('aria-hidden')).toBe('true');
     expect(entry.hasAttribute('aria-keyshortcuts')).toBe(false);
+  });
+});
+
+describe('Escape over an open hint of an entry', () => {
+  it('closes the hint alone; the next one closes the menu and gives the focus back', async () => {
+    off.push(installTooltips(document, window, { regionLabel: () => 'Hints' }));
+    off.push(registry.provide('tile', () => [{ kind: 'action', label: 'Move', hint: 'To another list', onselect: () => {} }]));
+    const card = document.getElementById('card')!;
+    card.focus();
+    key('F10', { shiftKey: true });
+    await settle();
+    const move = [...document.querySelectorAll<HTMLElement>('.cm-item')].find((b) => b.textContent?.includes('Move'))!;
+    move.focus();
+    const tip = document.getElementById('hint-tip')!;
+    expect(tip.hidden).toBe(false);
+    let seen = 0;
+    const count = (): void => void (seen += 1);
+    document.body.addEventListener('keydown', count);
+    key('Escape');
+    document.body.removeEventListener('keydown', count);
+    await settle();
+    expect(seen, 'nothing around the menu sees it').toBe(0);
+    expect(tip.hidden).toBe(true);
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(move);
+    key('Escape');
+    await settle();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(card);
   });
 });
