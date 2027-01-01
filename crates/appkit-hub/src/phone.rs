@@ -929,8 +929,7 @@ mod tests {
 
     #[test]
     fn the_code_of_a_link_is_found_in_its_fragment_only() {
-        let code = "0123456789abcdef".repeat(2);
-        let code = code.as_str();
+        let code = CODE;
         let own = pair_link(&PhoneWay::Tunnel, 17618, "testing", code);
         assert_eq!(code_in(&own), Some(code));
         assert_eq!(
@@ -945,7 +944,7 @@ mod tests {
             assert_eq!(code_in(&link), None, "{link}");
         }
         assert_eq!(ended(Some("Fairphone")), "Paired: Fairphone");
-        assert!(ended(None).contains("the code is over"));
+        assert!(ended(None).starts_with("The code is over"));
     }
 
     #[tokio::test]
