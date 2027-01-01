@@ -1,8 +1,9 @@
 //! A secret per app and account in the keyring of the system.
 //!
 //! An app keeps a password (the SMTP account of a hub, the link of a calendar) in the keyring of the system instead of
-//! a file: the Credential Manager on Windows, the login keychain on macOS. Elsewhere [`SystemStore::new`] answers
-//! [`Error::NotSupported`].
+//! a file: the Credential Manager on Windows, the login keychain on macOS, the Secret Service on Linux (GNOME Keyring,
+//! KWallet). Elsewhere [`SystemStore::new`] answers [`Error::NotSupported`], and on a Linux without a Secret Service
+//! [`Error::NoAccess`].
 //!
 //! What it does, and nothing more:
 //!
@@ -15,7 +16,7 @@
 //! An [`Error`] is a short sentence of its own words only: it never carries the secret, the account (often a user name
 //! or a mail address), the app or a host, and it has no `source` that could. The platform's own error is dropped.
 //!
-//! The calls block (the keyring is a system call, on macOS it may ask the user); an async caller runs them in
+//! The calls block (the keyring is a system call, on macOS and Linux it may ask the user); an async caller runs them in
 //! `spawn_blocking`.
 //!
 //! Tests of an app use [`MemoryStore`], the same contract without the system; [`MemoryStore::unavailable`] answers
@@ -91,14 +92,14 @@ impl SecretKey {
     }
 
     /// The service of the entry in the store: `appkit/<app>`.
-    #[cfg(any(windows, target_os = "macos", test))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
     pub(crate) fn service(&self) -> String {
         format!("appkit/{}", self.app)
     }
 
-    /// The one name of the entry on Windows: `appkit/<app>/<account>`. The app holds no `/`, so two keys never share
+    /// The one name of the entry on Windows, and the one a Linux keyring shows: `appkit/<app>/<account>`. The app holds no `/`, so two keys never share
     /// it (the store's own default, `<user>.<service>`, does for `a.b` + `c` and `a` + `b.c`).
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub(crate) fn target(&self) -> String {
         format!("appkit/{}/{}", self.app, self.account)
     }
@@ -154,7 +155,7 @@ impl fmt::Debug for Secret {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// This system has no keyring the kit can use (neither Windows nor macOS).
+    /// This system has no keyring the kit can use (neither Windows, macOS nor Linux).
     NotSupported,
     /// The keyring could not be reached or refused the call (locked, or the user said no).
     NoAccess,

@@ -236,12 +236,13 @@ fn every_error_says_something_of_its_own() {
     assert_eq!(texts.len(), all.len());
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[test]
 fn other_systems_are_not_supported() {
     assert_eq!(SystemStore::new().map(|_| ()), Err(Error::NotSupported));
 }
 
+// Linux has its own test (`tests/linux.rs`): there the store opens only where a Secret Service runs.
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn the_system_store_opens_without_touching_an_entry() {

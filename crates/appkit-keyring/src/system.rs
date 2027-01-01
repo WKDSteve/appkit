@@ -1,4 +1,5 @@
-//! The keyring of the system: the Credential Manager on Windows, the login keychain on macOS.
+//! The keyring of the system: the Credential Manager on Windows, the login keychain on macOS, the Secret Service
+//! (GNOME Keyring, KWallet) on Linux.
 
 use std::fmt;
 
@@ -6,7 +7,7 @@ use crate::{Error, Secret, SecretKey, SecretStore};
 
 /// The keyring of the system. Made once and kept; it holds no secret itself.
 pub struct SystemStore {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     store: std::sync::Arc<keyring_core::CredentialStore>,
 }
 
@@ -21,8 +22,9 @@ impl SystemStore {
     ///
     /// # Errors
     ///
-    /// [`Error::NotSupported`] on a system other than Windows and macOS; an error of the store if it cannot be
-    /// opened.
+    /// [`Error::NotSupported`] on a system other than Windows, macOS and Linux; an error of the store if it cannot be
+    /// opened. On Linux that is [`Error::NoAccess`] when no Secret Service answers (no session bus, as in a container
+    /// or over SSH, or no keyring program): the store is opened anew once there is one.
     pub fn new() -> Result<Self, Error> {
         #[cfg(windows)]
         {
@@ -35,13 +37,21 @@ impl SystemStore {
                 apple_native_keyring_store::keychain::Store::new().map_err(from_platform)?;
             Ok(Self { store })
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(target_os = "linux")]
+        {
+            // The crate has one error for everything that goes wrong here, and every cause is the same to an app:
+            // nobody keeps secrets on this session.
+            let store =
+                zbus_secret_service_keyring_store::Store::new().map_err(|_| Error::NoAccess)?;
+            Ok(Self { store })
+        }
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             Err(Error::NotSupported)
         }
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     fn entry(&self, key: &SecretKey) -> Result<keyring_core::Entry, Error> {
         #[cfg(windows)]
         {
@@ -62,10 +72,19 @@ impl SystemStore {
                 .build(&key.service(), key.account(), None)
                 .map_err(from_platform)
         }
+        #[cfg(target_os = "linux")]
+        {
+            // The name the keyring program shows, the same as on Windows (the crate's own is `keyring:<user>@<service>`).
+            let label = key.target();
+            let modifiers = std::collections::HashMap::from([("label", label.as_str())]);
+            self.store
+                .build(&key.service(), key.account(), Some(&modifiers))
+                .map_err(from_platform)
+        }
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 impl SecretStore for SystemStore {
     fn set(&self, key: &SecretKey, secret: &Secret) -> Result<(), Error> {
         self.entry(key)?
@@ -91,7 +110,7 @@ impl SecretStore for SystemStore {
 }
 
 // Without a keyring `new` never returns one; the impl keeps the type usable behind `dyn SecretStore`.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl SecretStore for SystemStore {
     fn set(&self, _key: &SecretKey, _secret: &Secret) -> Result<(), Error> {
         Err(Error::NotSupported)
@@ -108,7 +127,10 @@ impl SecretStore for SystemStore {
 
 /// The kind of a store's error, without what it carries: the platform's message (it may name the entry), the bytes
 /// of an unreadable secret (wiped here), the names of an invalid attribute or the matching entries.
-#[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos", target_os = "linux", test)),
+    allow(dead_code)
+)]
 pub(crate) fn from_platform(err: keyring_core::Error) -> Error {
     use zeroize::Zeroize;
     match err {

@@ -265,7 +265,8 @@ file, or the file of another app, never makes it send the secret anywhere or sto
 A password an app keeps for a service of its own (the SMTP account of a hub, the link of a calendar) goes into the
 keyring of the system through `appkit-keyring`, never into a settings file: the Credential Manager on Windows (a
 generic credential named `appkit/<app>/<account>`, kept on this PC only, it does not roam with a domain profile), the
-login keychain on macOS (service `appkit/<app>`). Other systems get the error "not supported"; there is no fallback to
+login keychain on macOS (service `appkit/<app>`), the Secret Service on Linux (GNOME Keyring or KWallet: the default
+keyring, an item named `appkit/<app>/<account>`). Other systems get the error "not supported"; there is no fallback to
 a file.
 
 * A secret is stored, replaced, deleted, and read **for use** only (`Secret::expose_for_use`, to log in with it). It
@@ -278,9 +279,13 @@ a file.
   installs a logger for `log` today; one that does keeps the target `keyring_core` and its stores below `debug`.
 * The tests use `MemoryStore`. One test touches the real keyring, and only with `--ignored` and
   `APPKIT_KEYRING_LIVE=1`, with an account of its own that it deletes again; CI never runs it.
-* On Windows every program of your account can read a generic credential of your account (macOS asks when a program
-  other than the one that stored it reads it). The keyring protects the secret on disk and from other accounts, not
-  from a program you run yourself.
+* On Linux the secret goes over the session bus encrypted (a key agreed anew for each connection), and the keyring
+  program may ask the user to unlock the keyring: the call waits for the answer. Without a Secret Service (a container,
+  a server, SSH without a desktop session) opening the store answers "no access" at once, and an app there has no place
+  for a secret.
+* On Windows and Linux every program of your account can read a secret of your account (on Linux while the keyring
+  is unlocked; macOS asks when a program other than the one that stored it reads it). The keyring protects the
+  secret on disk and from other accounts, not from a program you run yourself.
 
 ### A secret of the page on a phone
 
@@ -395,8 +400,8 @@ switch that turns the host off.
   only for versions it has not seen. A cached date without a time zone is asked again.
 * The keyring (`appkit-keyring`) takes `keyring-core` and one store per system (`windows-native-keyring-store`
   without `search`, `apple-native-keyring-store` with `keychain`), not the crate `keyring` itself: since 4.0 that is
-  only a wrapper and a CLI that brings every store of every system. No store for Linux (Secret Service would bring the
-  whole `zbus` tree) until an app needs it.
+  only a wrapper and a CLI that brings every store of every system. Linux takes `zbus-secret-service-keyring-store` with
+  `crypto-rust`: no C library (no libdbus, no OpenSSL), at the price of the `zbus` tree, which is built for Linux only.
 * `unsafe` is denied in the whole workspace. One module allows it: `appkit-core/src/handles.rs`
   (Windows only, `windows-sys`, the version tokio already brings) clears the inherit flag of the
   standard handles before a hub is started, so the hub does not hold a pipe of its caller. The
