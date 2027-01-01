@@ -19,8 +19,11 @@ lowers it on purpose.
 Why a script: an app pins appkit in several places that must agree (and its own check fails when they do
 not), and doing it by hand is what makes a small appkit fix cost an afternoon.
 
-  kit only (ai-desktop)                   the `uses: WKDSteve/appkit/release-kit/...@<sha> # vX.Y.Z` lines of the
-                                          workflows and tools/release-kit.pin
+  kit (ai-desktop)                        the `uses: WKDSteve/appkit/release-kit/...@<sha> # vX.Y.Z` lines of the
+                                          workflows and tools/release-kit.pin; and the tag of appkit-ui in
+                                          ui/package.json and e2e/package.json, where the app has them: `pnpm install`
+                                          rewrites their lock files, `pnpm build` (in ui) makes dashboard/, which is
+                                          checked in, anew, and it goes into the commit
   core (docmap-desktop)                   the same, and the tag of appkit-core in src-tauri/Cargo.toml and of
                                           appkit-web in web/package.json; then `cargo update -p appkit-core` (in
                                           src-tauri) and `pnpm install` (in web) rewrite the lock files; both checks
@@ -89,6 +92,7 @@ copy of a file of appkit-ui at its own tag, moved by hand with tools/check-appki
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -241,6 +245,30 @@ def lock_refresh(mode: str) -> dict:
     return {"page": page_dir is not None, **more}
 
 
+# The packages of a page that pin appkit in an app without crates of it, and the one of them whose build is checked in:
+# its folder and the folder it builds into. An app of the mode may lack one; one that is there has a pin.
+PAGES = {"kit": ("ui", "e2e")}
+BUILT = {"kit": ("ui", "dashboard")}
+
+
+def page_packages(app: Path, mode: str) -> list[str]:
+    """The folders of PAGES the app has."""
+    return [sub for sub in PAGES.get(mode, ()) if (app / sub / "package.json").is_file()]
+
+
+def page_tags(app: Path, mode: str, ref: str | None = None) -> list[str]:
+    """The tags the packages of PAGES pin, in the clone's files or at the commit `ref`."""
+    tags: list[str] = []
+    for sub in PAGES.get(mode, ()):
+        path = app / sub / "package.json"
+        try:
+            text = git(app, "show", f"{ref}:{sub}/package.json") if ref else read_exact(path) if path.is_file() else ""
+        except RuntimeError:
+            continue
+        tags += UI_TAG.findall(text)
+    return tags
+
+
 def pin_checks(app: Path, mode: str) -> list[list[str]]:
     """The commands of the app's own checks after a bump, run in the app."""
     appkit_pin = [sys.executable, str(Path("tools") / "check-appkit-pin.py")]
@@ -288,8 +316,14 @@ def higher_pins(app: Path, mode: str, tag: str) -> list[str]:
     Two sessions bump the same app: the second, with an older tag, would lower the pin the first one set, and the
     app's code may already use what only the newer tag has (hub-desktop on v0.81.0 lowered to v0.80.0)."""
     found = []
-    held = pinned_tag(app, mode)
-    if held and version(held) > version(tag):
+
+    def highest(held: str | None, pages: list[str]) -> str | None:
+        """The newest pin above the tag: the page of a kit app can be ahead of its release-kit."""
+        above = [t for t in (held, *pages) if t and version(t) > version(tag)]
+        return max(above, key=version, default=None)
+
+    held = highest(pinned_tag(app, mode), page_tags(app, mode))
+    if held:
         found.append(f"the clone pins {held}")
     refs = compared_refs(app)
     try:
@@ -304,8 +338,8 @@ def higher_pins(app: Path, mode: str, tag: str) -> list[str]:
         except RuntimeError as err:
             print(f"   note: could not fetch {remote} ({err}); comparing with what is known of it")
     for ref in refs:
-        theirs = pinned_tag_at(app, mode, ref)
-        if theirs and version(theirs) > version(tag):
+        theirs = highest(pinned_tag_at(app, mode, ref), page_tags(app, mode, ref))
+        if theirs:
             found.append(f"{ref} pins {theirs}")
     return found
 
@@ -320,6 +354,7 @@ def by_hand(app: Path, mode: str, tag: str, ref: str | None = None) -> list[str]
     return [f"{note_tag}: {text}" for note_tag, modes, text in BY_HAND
             if mode in modes and version(held) < version(note_tag) <= version(tag)]
 UI = re.compile(r"(github:WKDSteve/appkit#)v\d+\.\d+\.\d+(&path:(?:ui-kit|web-kit))(?=\")")
+UI_TAG = re.compile(r"github:WKDSteve/appkit#(v\d+\.\d+\.\d+)&path:(?:ui-kit|web-kit)(?=\")")
 
 
 def bump_workflow(text: str, tag: str, sha: str) -> tuple[str, int]:
@@ -603,7 +638,7 @@ def run_app_tests(app: Path, mode: str) -> None:
     """The unit tests of the app's page (`pnpm test` in its page folder) after the bump: a kit that takes over what
     the app did itself breaks them without any pin noticing (tasks-desktop, v0.74.0). An app without a page has none
     here. A folder without node_modules (a fresh worktree) is installed from its lock first."""
-    page_dir = LAYOUT[mode][2] if mode in LAYOUT else None
+    page_dir = LAYOUT[mode][2] if mode in LAYOUT else BUILT.get(mode, (None,))[0]
     if not page_dir or not (app / page_dir / "package.json").is_file():
         return
     page = app / page_dir
@@ -709,6 +744,8 @@ def plan(app: Path, mode: str, tag: str, sha: str) -> tuple[dict[Path, str], lis
                 apply(app / sub / "Cargo.toml", bump_cargo, required=False)
         if page_dir:
             apply(app / page_dir / "package.json", bump_package_json, required=True)
+    for sub in page_packages(app, mode):
+        apply(app / sub / "package.json", bump_package_json, required=True)
     if mode == "workflows":
         for manifest in workflow_manifests(app):
             apply(manifest, bump_cargo, required=True)
@@ -823,9 +860,15 @@ def refresh_locks(app: Path, page: bool = True, lockfile_only: bool = False, cra
             for name in names:
                 update += ["-p", name]
             run(update, app)
-    if not page:
-        return
-    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True).stdout.strip()
+    if page:
+        with pnpm_login() as (pnpm, env, token):
+            install_page(app / page_dir, lockfile_only, pnpm, env, token)
+
+
+@contextlib.contextmanager
+def pnpm_login():
+    """pnpm, the environment it runs in and the token in there, for as long as the block lasts."""
+    token = gh_token()
     if not token:
         raise RuntimeError("gh has no login (gh auth login): pnpm cannot read the private appkit")
     pnpm = shutil.which("pnpm")
@@ -834,8 +877,26 @@ def refresh_locks(app: Path, page: bool = True, lockfile_only: bool = False, cra
     with tempfile.TemporaryDirectory() as folder:
         rc = Path(folder) / "pnpm-auth.npmrc"
         rc.write_text(f"//codeload.github.com/:_authToken={token}\n", encoding="utf-8")
-        cmd = [pnpm, "install", "--lockfile-only"] if lockfile_only else [pnpm, "install"]
-        run(cmd, app / page_dir, dict(os.environ, NPM_CONFIG_USERCONFIG=str(rc)), secret=token)
+        yield pnpm, dict(os.environ, NPM_CONFIG_USERCONFIG=str(rc)), token
+
+
+def install_page(folder: Path, lockfile_only: bool, pnpm: str, env: dict[str, str], token: str) -> None:
+    """The pnpm lock of a page follows its package.json."""
+    run([pnpm, "install", "--lockfile-only"] if lockfile_only else [pnpm, "install"], folder, env, secret=token)
+
+
+def refresh_pages(app: Path, mode: str, lockfile_only: bool = False) -> None:
+    """The pages of an app without crates of appkit (PAGES): their pnpm locks follow the new tag, and the page whose
+    build is checked in (BUILT) is built anew. That one is installed also with `lockfile_only`: a build needs it."""
+    subs = page_packages(app, mode)
+    if not subs:
+        return
+    built = BUILT[mode][0]
+    with pnpm_login() as (pnpm, env, token):
+        for sub in subs:
+            install_page(app / sub, lockfile_only and sub != built, pnpm, env, token)
+        if built in subs:
+            run([pnpm, "build"], app / built, env, secret=token)
 
 
 def young_crates(output: str) -> list[tuple[str, str]]:
@@ -916,6 +977,10 @@ def lock_targets(app: Path, mode: str, changes: dict[Path, str]) -> list[Path]:
                 targets.append(app / sub / "Cargo.lock")
         if page_dir:
             targets.append(app / page_dir / "pnpm-lock.yaml")
+    for sub in page_packages(app, mode):
+        targets.append(app / sub / "pnpm-lock.yaml")
+        if sub == BUILT[mode][0]:
+            targets.append(app / BUILT[mode][1])
     targets += workflow_locks(app, mode, changes)
     return targets
 
@@ -1005,6 +1070,8 @@ def bump_in_worktree(name: str, app: Path, mode: str, tag: str, sha: str, args: 
             locks = workflow_locks(tree, mode, changes)
             if crates and not args.no_lock:
                 refresh_locks(tree, lockfile_only=True, **lock_refresh(mode))
+            if not args.no_lock:
+                refresh_pages(tree, mode, lockfile_only=True)
             for lock in locks if not args.no_lock else []:
                 refresh_workflow_lock(lock, tag)
             for check in pin_checks(tree, mode):
@@ -1103,6 +1170,8 @@ def bump_app(name: str, repos: Path, tag: str, sha: str, args: argparse.Namespac
         locks = workflow_locks(app, mode, changes)
         if crates and not args.no_lock:
             refresh_locks(app, **lock_refresh(mode))
+        if not args.no_lock:
+            refresh_pages(app, mode)
         for lock in locks if not args.no_lock else []:
             refresh_workflow_lock(lock, tag)
         for check in pin_checks(app, mode):
@@ -1135,7 +1204,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--apps", default=",".join(APPS), help="comma separated (default: all of them)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--commit", action="store_true", help="commit each app that was bumped (never pushes)")
-    parser.add_argument("--no-lock", action="store_true", help="edit the files only: no cargo update / pnpm install")
+    parser.add_argument("--no-lock", action="store_true", help="edit the files only: no cargo update / pnpm install / build")
     parser.add_argument("--min-days", type=int, default=7, help="the minimum age of a crate, as the apps' CI (default 7)")
     parser.add_argument("--hold-back", action="store_true",
                         help="put a crate the bump made too young back to the version of appkit's Cargo.lock")

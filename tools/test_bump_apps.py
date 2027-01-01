@@ -639,6 +639,106 @@ class BumpAppTest(unittest.TestCase):
             self.assertTrue(bump.bump_app("ai-desktop", self.tmp, "v0.23.2", NEW_SHA, self.args))
 
 
+class PageOfAKitAppTest(unittest.TestCase):
+    """ai-desktop: no crate of appkit, but two packages that pin appkit-ui, and the build of one of them checked in."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.args = type("Args", (), {"dry_run": False, "commit": True, "no_lock": False, "no_tests": False})()
+        self.app = make_app(self.tmp, "ai-desktop", full=False)
+        for sub in ("ui", "e2e"):
+            (self.app / sub).mkdir()
+            (self.app / sub / "package.json").write_text(PACKAGE, encoding="utf-8", newline="")
+            (self.app / sub / "pnpm-lock.yaml").write_text("v0.23.1\n", encoding="utf-8", newline="")
+        (self.app / "dashboard").mkdir()
+        (self.app / "dashboard" / "app.js").write_text("old\n", encoding="utf-8", newline="")
+        (self.app / "dashboard" / "gone.js").write_text("old\n", encoding="utf-8", newline="")
+        (self.app / ".gitignore").write_text("node_modules/\n", encoding="utf-8", newline="")
+        self.git("init", "-q")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@t")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "start")
+        self.ran: list[tuple[str, str]] = []
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-C", str(self.app), *args], check=True, capture_output=True, text=True).stdout
+
+    def run_command(self, cmd: list[str], cwd: Path, env: dict[str, str] | None = None, secret: str = "") -> None:
+        """Stands in for pnpm: a lock file with the pin of its package.json, a build with the pin it was made from."""
+        self.ran.append((cwd.name, " ".join(cmd[1:])))
+        pin = "v0.23.2" if "#v0.23.2&" in (cwd / "package.json").read_text(encoding="utf-8") else "v0.23.1"
+        if cmd[1] == "install":
+            (cwd / "pnpm-lock.yaml").write_text(pin + "\n", encoding="utf-8", newline="")
+            if "--lockfile-only" not in cmd:
+                (cwd / "node_modules").mkdir(exist_ok=True)
+        elif cmd[1] == "build":
+            self.assertTrue((cwd / "node_modules").is_dir(), "a build needs the install")
+            (cwd.parent / "dashboard" / "app.js").write_text(f"built with {pin}\n", encoding="utf-8", newline="")
+            (cwd.parent / "dashboard" / "new.js").write_text("new\n", encoding="utf-8", newline="")
+            (cwd.parent / "dashboard" / "gone.js").unlink()
+
+    def bump(self, tag: str = "v0.23.2") -> tuple[bool, str]:
+        def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None, secret: str = "") -> None:
+            if cmd[0] == "pnpm":
+                self.run_command(cmd, cwd, env, secret)
+
+        with mock.patch.object(bump, "run", run), mock.patch.object(bump, "gh_token", return_value="t0ken"), \
+                mock.patch.object(bump.shutil, "which", return_value="pnpm"), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            done = bump.bump_app("ai-desktop", self.tmp, tag, NEW_SHA, self.args)
+        return done, out.getvalue()
+
+    def assert_one_commit_with_all_of_it(self) -> None:
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
+        self.assertEqual(
+            sorted(self.git("show", "--name-status", "--no-renames", "--format=", "HEAD").split("\n")[:-1]),
+            sorted(["M\t.github/workflows/rolling.yml", "M\ttools/release-kit.pin", "M\tui/package.json",
+                    "M\tui/pnpm-lock.yaml", "M\te2e/package.json", "M\te2e/pnpm-lock.yaml", "M\tdashboard/app.js",
+                    "A\tdashboard/new.js", "D\tdashboard/gone.js"]))
+        for file in ("ui/package.json", "e2e/package.json", "tools/release-kit.pin", "ui/pnpm-lock.yaml",
+                     "e2e/pnpm-lock.yaml", "dashboard/app.js"):
+            text = self.git("show", f"HEAD:{file}")
+            self.assertIn("v0.23.2", text, file)
+            self.assertNotIn("v0.23.1", text, file)
+
+    def test_pins_locks_and_the_build_go_into_one_commit(self) -> None:
+        done, out = self.bump()
+        self.assertTrue(done, out)
+        self.assert_one_commit_with_all_of_it()
+        self.assertEqual(self.ran, [("ui", "install"), ("e2e", "install"), ("ui", "build"), ("ui", "test")])
+
+    def test_in_a_worktree_only_the_page_that_is_built_is_installed(self) -> None:
+        self.args.worktree = True
+        done, out = self.bump()
+        self.assertTrue(done, out)
+        self.assert_one_commit_with_all_of_it()
+        self.assertEqual(
+            self.ran, [("ui", "install"), ("e2e", "install --lockfile-only"), ("ui", "build"), ("ui", "test")])
+
+    def test_a_page_ahead_of_the_release_kit_is_not_lowered(self) -> None:
+        for sub in ("ui", "e2e"):
+            (self.app / sub / "package.json").write_text(PACKAGE.replace("v0.23.1", "v0.23.3"), encoding="utf-8", newline="")
+        self.git("commit", "-q", "-am", "the page is ahead")
+        done, out = self.bump()
+        self.assertFalse(done)
+        self.assertIn("the clone pins v0.23.3", out)
+        self.assertEqual(self.ran, [])
+
+    def test_a_page_without_a_pin_is_a_problem_not_a_silent_skip(self) -> None:
+        (self.app / "e2e" / "package.json").write_text("{}\n", encoding="utf-8", newline="")
+        _, problems = bump.plan(self.app, "kit", "v0.23.2", NEW_SHA)
+        self.assertEqual(problems, [f"{self.app / 'e2e' / 'package.json'}: no pin of appkit found in it"])
+
+    def test_uncommitted_work_in_the_build_skips_the_app(self) -> None:
+        (self.app / "dashboard" / "app.js").write_text("work of another session\n", encoding="utf-8", newline="")
+        done, out = self.bump()
+        self.assertFalse(done)
+        self.assertIn("dashboard/app.js", out)
+        self.assertEqual(self.ran, [])
+
+
 class DowngradeTest(unittest.TestCase):
     """A bump never lowers a pin: neither below the clone's own nor below the one its upstream already has."""
 
@@ -1476,10 +1576,10 @@ class AppTestsTest(unittest.TestCase):
         self.assertNotIn("test", [c[-1] for c in calls])
 
     def test_an_app_without_a_page_runs_no_tests(self) -> None:
-        with mock.patch.object(bump, "run") as run:
-            bump.run_app_tests(self.app, "kit")
+        # stopped at the token: a later failure would print the environment of the run, secrets included
+        with mock.patch.object(bump, "gh_token", side_effect=AssertionError("the tests were started")):
             bump.run_app_tests(self.app, "cargo")
-        run.assert_not_called()
+            bump.run_app_tests(self.app, "workflows")
 
 
 class OutputEncodingTest(unittest.TestCase):

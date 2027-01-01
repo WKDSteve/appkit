@@ -58,7 +58,8 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    `Cargo.lock`; takt and streamtap pin in their workflows and crates of appkit in `Cargo.toml`: takt's
    `apps/takt-player` (`appkit-uninstall`, `appkit-check-start`, both for its Rust 1.90, never `appkit-core`) with
    the root `Cargo.lock`, streamtap's `desktop/crates/streamtap-app` and `-sink` with `desktop/Cargo.lock`; after
-   their refresh every crate of appkit in that lock must carry the tag).
+   their refresh every crate of appkit in that lock must carry the tag); for ai-desktop `ui/package.json` and
+   `e2e/package.json` (appkit-ui) with their lock files and the page built from them, `dashboard/`, which is checked in).
    `python tools/bump-apps.py vX.Y.Z` edits all of them in `ai-desktop`, `docmap-desktop`, `tasks-desktop`,
    `rules-desktop`, `testing-desktop`, `hub-desktop`, `pult`, `takt` and `streamtap` (`--apps a,b` for some,
    `--dry-run` to look first, `--commit` to also commit each app; it never pushes), refreshes the lock
@@ -71,7 +72,7 @@ tag (`pnpm-lock.yaml` holds the commit of each kit), and its CI checks that the 
    each such edge back to the state before the refresh and checks the lock with `cargo metadata --locked`: when Cargo
    takes it, the edge is named ("put back outside appkit") and the bump goes on; when Cargo refuses (an edge is
    needed by the new tag), the lock stays as refreshed and the app is not done. After the checks a page app
-   (`ui/`, `web/`) runs its unit tests (`pnpm test`, after `pnpm install --frozen-lockfile` in a folder without
+   (`ui/`, `web/`; ai-desktop too) runs its unit tests (`pnpm test`, after `pnpm install --frozen-lockfile` in a folder without
    `node_modules`): red tests name the app as not done, `--no-tests` skips them. It refuses a tag that is not on
    origin or that step 4 lists as wrong (it reads the list there), and skips an app whose files
    to edit hold uncommitted work. It never lowers a pin: an app whose
