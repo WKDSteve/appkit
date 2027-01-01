@@ -67,6 +67,15 @@ describe('closeOnBackdrop without closedby', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it('keeps a float whose handle was dragged and let go beside its box (it stops at the edge of the window)', () => {
+    const { dialog, close, at } = page();
+    at(document.getElementById('btn') as Element, 'mousedown', 80, 80);
+    at(dialog, 'mouseup', 10, 10);
+    // The browser sends the click to what holds both ends: the dialog, at a point beside its box.
+    at(dialog, 'click', 10, 10);
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('asks closeable first, and keeps the dialog on false', () => {
     const closeable = vi.fn(() => false);
     const { dialog, close, click, action } = page({ closeable });
