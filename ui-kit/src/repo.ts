@@ -3,6 +3,8 @@
 // its working copy (appkit-web/working-copy) and the actions that drive it with appkit-web/github. The types here are
 // the shapes the panel reads, so that appkit-ui does not depend on appkit-web.
 
+import { githubPhoneLabels, type GithubPage, type GithubPickerLabels } from './github';
+
 /** What the copy is of: a branch of a repository on GitHub, or a folder that lives only on the phone. */
 export type RepoSource = { kind: 'github'; repo: string; branch: string } | { kind: 'folder'; name: string };
 
@@ -28,13 +30,6 @@ export interface RepoToken {
   expiresAt: number | null;
 }
 
-/** A repository the token sees (`repos()`). */
-export interface RepoChoice {
-  fullName: string;
-  defaultBranch: string;
-  canPush: boolean;
-}
-
 /** The two sides of a change: the version read (`base()` of the copy) and the phone's (`read()`); `null`: no file. */
 export interface RepoVersions {
   before: Uint8Array | null;
@@ -47,8 +42,8 @@ export interface RepoActions {
   pickFolder?: () => Promise<void>;
   /** Keep the token (encrypted, the app's business); resolves with who it is and when it runs out. */
   saveToken: (token: string) => Promise<RepoToken>;
-  /** The repositories the kept token sees. */
-  repos: () => Promise<readonly RepoChoice[]>;
+  /** A client of appkit-web/github for the kept token, its requests ended by the signal; `null` without a token. */
+  github: GithubPage['client'];
   /** Load a branch of a repository. */
   load: (repo: string, branch: string) => Promise<void>;
   /** Get what changed on GitHub. */
@@ -162,7 +157,6 @@ export interface RepoPanelLabels {
   repo: string;
   branch: string;
   load: string;
-  noRepos: string;
   readOnly: string;
   changes: string;
   noChanges: string;
@@ -210,6 +204,8 @@ export interface RepoPanelLabels {
   full: string;
   notFound: string;
   failed: string;
+  /** The words of the window that lists the repositories (`GithubPicker`). */
+  picker: GithubPickerLabels;
 }
 
 /** The labels of the panel from a lookup of the kit's keys (`(key) => lookup(dictionary, key)`). */
@@ -239,7 +235,6 @@ export function repoPanelLabels(t: (key: string) => string): RepoPanelLabels {
     repo: k('repo'),
     branch: k('branch'),
     load: k('load'),
-    noRepos: k('no_repos'),
     readOnly: k('read_only'),
     changes: k('changes'),
     noChanges: k('no_changes'),
@@ -287,6 +282,7 @@ export function repoPanelLabels(t: (key: string) => string): RepoPanelLabels {
     full: k('full'),
     notFound: k('not_found'),
     failed: k('failed'),
+    picker: githubPhoneLabels(t),
   };
 }
 

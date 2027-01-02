@@ -4,8 +4,11 @@
   // and push (a tap on a change shows its lines against the version read), Get from GitHub, the conflicts with a choice for each file, the token and when it runs out, and
   // Disconnect and delete behind a native dialog. Before anything is loaded it is the setup: pick a folder, or sign in
   // to GitHub (GitHub's page for a token of this app, since GitHub's sign-in sends no CORS), paste the token, choose a
-  // repository. The panel holds no data of its own: the app hands in the state of its copy and the actions, and
+  // repository in the window of `GithubPicker`, then its branch. The panel holds no data of its own: the app hands in the state of its copy and the actions, and
   // updates the state when an action resolved. What went wrong is one state with its next step (`repoProblem`).
+  import { tick } from 'svelte';
+  import { githubClientSource, type GithubClientRepo } from './github';
+  import GithubPicker from './GithubPicker.svelte';
   import { fill } from './i18n';
   import { diffLines, foldSame, type DiffRow } from './linediff';
   import {
@@ -16,7 +19,6 @@
     tokenDaysLeft,
     type RepoActions,
     type RepoChange,
-    type RepoChoice,
     type RepoInfo,
     type RepoPanelLabels,
     type RepoProblem,
@@ -71,12 +73,12 @@
   let tokenOpen = $state(false);
   let draft = $state('');
   let reveal = $state(false);
-  let repos = $state<readonly RepoChoice[] | null>(null);
-  let chosen = $state('');
+  let picking = $state(false);
+  let chosen = $state.raw<GithubClientRepo | null>(null);
+  let loadButton: HTMLButtonElement | undefined = $state();
   let branch = $state('');
   let edited = $state<string | null>(null);
   const commitText = $derived(edited ?? message);
-  const chosenRepo = $derived(repos?.find((r) => r.fullName === chosen) ?? null);
 
   /** The rows of one opened change at most. */
   const MAX_ROWS = 5000;
@@ -170,20 +172,36 @@
     } else if (kind === 'pull') void run(pull);
   }
 
-  function showRepos(list: readonly RepoChoice[]): void {
-    repos = list;
-    const first = list[0];
-    chosen = first?.fullName ?? '';
-    branch = first?.defaultBranch ?? '';
-  }
+  const source = githubClientSource({
+    client: (signal) => actions.github(signal),
+    chosen: (repo) => {
+      chosen = repo;
+      branch = repo.defaultBranch;
+    },
+  });
 
-  async function listRepos(): Promise<void> {
-    showRepos(await actions.repos());
+  function pick(): void {
+    problem = null;
+    done = '';
+    tokenOpen = false;
+    picking = true;
   }
 
   function fromGithub(): void {
-    if (token) void run(listRepos);
+    if (token) pick();
     else tokenOpen = true;
+  }
+
+  async function picked(): Promise<void> {
+    picking = false;
+    await tick();
+    // With a repository chosen the next step is Load; otherwise the browser gives the focus back to where it was.
+    if (chosen) loadButton?.focus();
+  }
+
+  function renewFromPicker(): void {
+    picking = false;
+    tokenOpen = true;
   }
 
   function saveToken(event: SubmitEvent): void {
@@ -195,18 +213,18 @@
       draft = '';
       reveal = false;
       tokenOpen = false;
-      if (!info) await listRepos();
+      if (!info) pick();
     });
   }
 
   function load(event: SubmitEvent): void {
     event.preventDefault();
-    const repo = chosen;
+    const repo = chosen?.fullName;
     const ref = branch.trim();
     if (!repo || ref === '') return;
     void run(async () => {
       await actions.load(repo, ref);
-      repos = null;
+      chosen = null;
     });
   }
 
@@ -242,7 +260,7 @@
     void run(async () => {
       await actions.forget();
       tokenOpen = false;
-      repos = null;
+      chosen = null;
       edited = null;
     });
   }
@@ -394,33 +412,24 @@
     </div>
     {#if tokenOpen}
       {@render tokenEntry()}
-    {:else if repos}
-      {#if repos.length === 0}
-        <p class="repo-note">{labels.noRepos}</p>
-      {:else}
-        <form class="repo-load" onsubmit={load}>
-          <label for="{id}-repo">{labels.repo}</label>
-          <select id="{id}-repo" bind:value={chosen} onchange={() => (branch = chosenRepo?.defaultBranch ?? '')}>
-            {#each repos as r (r.fullName)}
-              <option value={r.fullName}>{r.fullName}</option>
-            {/each}
-          </select>
-          <label for="{id}-branch">{labels.branch}</label>
-          <input
-            id="{id}-branch"
-            bind:value={branch}
-            autocomplete="off"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck="false"
-            required
-          />
-          {#if chosenRepo && !chosenRepo.canPush && canSend}
-            <p class="repo-note">{labels.readOnly}</p>
-          {/if}
-          <button type="submit" class="primary" disabled={busy || !chosen || branch.trim() === ''}>{labels.load}</button>
-        </form>
-      {/if}
+    {:else if chosen}
+      <form class="repo-load" onsubmit={load}>
+        <p>{labels.repo}: <strong class="repo-path" translate="no">{chosen.fullName}</strong></p>
+        <label for="{id}-branch">{labels.branch}</label>
+        <input
+          id="{id}-branch"
+          bind:value={branch}
+          autocomplete="off"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+          required
+        />
+        {#if !chosen.canPush && canSend}
+          <p class="repo-note">{labels.readOnly}</p>
+        {/if}
+        <button bind:this={loadButton} type="submit" class="primary" disabled={busy || branch.trim() === ''}>{labels.load}</button>
+      </form>
     {/if}
   {:else if info.source.kind === 'github'}
     {#if conflicts.length > 0}
@@ -511,6 +520,13 @@
     <button type="button" class="repo-forget" disabled={busy} onclick={askForget}>{labels.forget}</button>
   {/if}
 </section>
+
+{#snippet renewToken()}
+  <button type="button" onclick={renewFromPicker}>{labels.renew}</button>
+{/snippet}
+{#if !info}
+  <GithubPicker open={picking} labels={labels.picker} {source} {formatDate} signIn={renewToken} onclose={() => void picked()} />
+{/if}
 
 <dialog bind:this={dialog} class="repo-dialog" closedby="closerequest" aria-labelledby="{id}-forget" onclose={closed}>
   <h2 id="{id}-forget">{labels.forgetTitle}</h2>
@@ -628,7 +644,6 @@
     color: var(--bad);
   }
   button,
-  select,
   input {
     min-block-size: 24px;
   }
@@ -666,7 +681,6 @@
   }
   @media (pointer: coarse) {
     button,
-    select,
     input {
       min-block-size: 44px;
     }

@@ -56,8 +56,10 @@ describe('repoPanelLabels', () => {
   it('every label has a text of its own in English and German', () => {
     for (const dict of [kitTexts.en, kitTexts.de]) {
       const labels: RepoPanelLabels = repoPanelLabels((key) => lookup(dict, key));
-      for (const [name, text] of Object.entries(labels)) {
-        expect(text.startsWith('kit.repo.'), `${name} has no text`).toBe(false);
+      const { picker, ...own } = labels;
+      const { problems, ...window } = picker;
+      for (const [name, text] of Object.entries({ ...own, ...window, ...problems })) {
+        expect(text.startsWith('kit.'), `${name} has no text`).toBe(false);
       }
     }
   });

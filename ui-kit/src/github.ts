@@ -137,6 +137,75 @@ export function githubHubSource(hub: GithubHub): GithubSource {
   };
 }
 
+/** A repository as appkit-web/github gives it. */
+export interface GithubClientRepo {
+  fullName: string;
+  private: boolean;
+  defaultBranch: string;
+  canPush: boolean;
+  description: string | null;
+  changedAt: number | null;
+}
+
+/** The part of the client of appkit-web/github that a choice needs (its `GitHubClient` fits as it is). */
+export interface GithubReader {
+  viewer: () => Promise<{ login: string }>;
+  repoList: () => Promise<{ repos: readonly GithubClientRepo[]; more: boolean }>;
+  repo: (fullName: string) => Promise<GithubClientRepo>;
+}
+
+/** What a page without a hub hands in: a client for its token, and what it does with a repository. */
+export interface GithubPage {
+  /** A client whose requests end with the signal (`github({ token, signal })`); `null`: no token is kept. */
+  client: (signal: AbortSignal) => GithubReader | null | Promise<GithubReader | null>;
+  /**
+   * The person chose: the app loads it, or asks for more first. An error with the `kind` `refused` is said with its
+   * message (not a vault, no reports), and the list stays.
+   */
+  chosen: (repo: GithubClientRepo, signal: AbortSignal) => void | Promise<void>;
+}
+
+/**
+ * The source of a page that asks GitHub itself (a phone app, with appkit-web/github and a token the app keeps). This
+ * source sees no token. A repository that is not in the list, typed as an address, is asked for at GitHub before it
+ * counts as chosen. There are no clones here, so a choice ends with `done`.
+ */
+export function githubClientSource({ client, chosen }: GithubPage): GithubSource {
+  let listed: readonly GithubClientRepo[] = [];
+  async function reader(signal: AbortSignal): Promise<GithubReader> {
+    const got = await client(signal);
+    signal.throwIfAborted();
+    if (got === null) throw Object.assign(new Error('no token'), { kind: 'signed_out' });
+    return got;
+  }
+  return {
+    async account(signal) {
+      listed = [];
+      const github = await reader(signal);
+      try {
+        const [{ login }, { repos, more }] = await Promise.all([github.viewer(), github.repoList()]);
+        signal.throwIfAborted();
+        listed = repos.filter((r) => parseRepoAddress(r.fullName) !== null);
+        return {
+          login,
+          more,
+          repos: listed.map((r) => ({ name: r.fullName, private: r.private, description: r.description, changedAt: r.changedAt })),
+        };
+      } catch (error) {
+        // "It does not exist, or you may not see it" is the sentence for one repository, not for the list.
+        throw githubProblem(error).problem === 'not_found' ? Object.assign(new Error('the list is refused'), { kind: 'failed' }) : error;
+      }
+    },
+    async choose(name, _step, signal) {
+      const same = name.toLowerCase();
+      const repo = listed.find((r) => r.fullName.toLowerCase() === same) ?? (await (await reader(signal)).repo(name));
+      signal.throwIfAborted();
+      await chosen(repo, signal);
+      return { state: 'done' };
+    },
+  };
+}
+
 const HOST = 'https://github.com/';
 
 /**
@@ -227,5 +296,20 @@ export function githubPickerLabels(t: (key: string) => string): GithubPickerLabe
     cloneAnew: k('clone_anew'),
     back: k('back'),
     problems: Object.fromEntries(PROBLEMS.map((p) => [p, k(`problem.${p}`)])) as Record<GithubProblem, string>,
+  };
+}
+
+/**
+ * The labels of the picker for a page that asks GitHub itself: signing in is a token, not a program on a computer, and
+ * nothing is cloned into a folder (`kit.github.phone.*`).
+ */
+export function githubPhoneLabels(t: (key: string) => string): GithubPickerLabels {
+  const k = (name: string): string => t(`kit.github.phone.${name}`);
+  const labels = githubPickerLabels(t);
+  return {
+    ...labels,
+    empty: k('empty'),
+    working: k('working'),
+    problems: { ...labels.problems, signed_out: k('signed_out'), not_found: k('not_found') },
   };
 }

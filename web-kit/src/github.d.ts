@@ -42,6 +42,9 @@ export interface Repo {
   private: boolean;
   defaultBranch: string;
   canPush: boolean;
+  description: string | null;
+  /** When it was pushed to last (ms since 1970); `null`: GitHub did not say. */
+  changedAt: number | null;
 }
 
 export interface TreeFile {
@@ -65,7 +68,12 @@ export type Addition = { path: string; bytes: Uint8Array } | { path: string; tex
 
 export interface GitHubClient {
   viewer(): Promise<{ login: string; expiresAt: number | null }>;
+  /** The repositories of `repoList()`. */
   repos(): Promise<Repo[]>;
+  /** The one pushed to last first; `more`: the list ends at `MAX_REPO_PAGES`, GitHub may have others. */
+  repoList(): Promise<{ repos: Repo[]; more: boolean }>;
+  /** One repository by its name, also one that is not in the list. */
+  repo(fullName: string): Promise<Repo>;
   head(fullName: string, branch: string): Promise<{ commit: string; tree: string }>;
   tree(fullName: string, treeSha: string, keep: (path: string) => boolean): Promise<TreeFile[]>;
   blobs(fullName: string, shas: readonly string[], batch?: number): Promise<Map<string, BlobContent>>;

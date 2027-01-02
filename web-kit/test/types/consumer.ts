@@ -348,6 +348,8 @@ const keepWork = (path: string): boolean => path.startsWith('work/');
 const ghCalls: Array<Promise<unknown>> = [
   gh.viewer(),
   gh.repos(),
+  gh.repoList().then((l) => (l.more ? null : l.repos[0]?.changedAt)),
+  gh.repo('o/r').then((r: Repo) => r.description),
   gh.head('o/r', 'main'),
   gh.tree('o/r', 'b'.repeat(40), keepWork),
   gh.blobs('o/r', ['a'.repeat(40)]).then((m) => {

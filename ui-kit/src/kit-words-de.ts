@@ -146,7 +146,6 @@ export const repo = {
   'kit.repo.repo': 'Repository',
   'kit.repo.branch': 'Branch',
   'kit.repo.load': 'Laden',
-  'kit.repo.no_repos': 'Dieses Token sieht kein Repository. Gib ihm bei GitHub Zugriff auf eines.',
   'kit.repo.read_only': 'Das Token darf dieses Repository nur lesen: Änderungen können nicht gesendet werden.',
   'kit.repo.changes': 'Änderungen',
   'kit.repo.no_changes': 'Am Handy ist nichts geändert.',
@@ -238,6 +237,10 @@ export const github = {
   'kit.github.problem.name': 'Ein Ordner kann auf diesem Rechner nicht {name} heißen.',
   'kit.github.problem.refused': '{repo} wurde nicht genommen: {reason}',
   'kit.github.problem.failed': 'Das ging nicht. Versuch es nochmal.',
+  'kit.github.phone.empty': 'Dieses Token sieht kein Repository. Gib ihm bei GitHub Zugriff auf eines.',
+  'kit.github.phone.working': '{repo} wird geholt.',
+  'kit.github.phone.signed_out': 'Auf diesem Handy liegt kein gültiges Token für GitHub.',
+  'kit.github.phone.not_found': '{repo} gibt es nicht, oder das Token darf es nicht sehen. Gib dem Token bei GitHub Zugriff darauf.',
 } as const;
 
 // A call marked pure: a spread in an object literal would keep all parts in a page that takes one of them.

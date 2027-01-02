@@ -4,6 +4,7 @@
 import axe from 'axe-core';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GithubClientRepo, GithubReader } from './github';
 import RepoPanel from './RepoPanel.svelte';
 import { kitTexts, lookup } from './i18n';
 import { repoPanelLabels, type RepoActions, type RepoChange, type RepoInfo, type RepoToken } from './repo';
@@ -30,6 +31,22 @@ afterEach(async () => {
   document.documentElement.removeAttribute('data-theme');
 });
 
+const choice = (fullName: string, over: Partial<GithubClientRepo> = {}): GithubClientRepo => ({
+  fullName,
+  private: true,
+  defaultBranch: 'main',
+  canPush: true,
+  description: null,
+  changedAt: null,
+  ...over,
+});
+const reader = (over: Partial<GithubReader> = {}): GithubReader => ({
+  viewer: async () => ({ login: 'me' }),
+  repoList: async () => ({ repos: [choice('me/vault'), choice('me/notes', { defaultBranch: 'trunk', canPush: false })], more: false }),
+  repo: async (name) => choice(name, { defaultBranch: 'dev' }),
+  ...over,
+});
+
 function fakeActions(over: Partial<RepoActions> = {}): RepoActions & { calls: string[] } {
   const calls: string[] = [];
   const log =
@@ -42,10 +59,10 @@ function fakeActions(over: Partial<RepoActions> = {}): RepoActions & { calls: st
     calls,
     pickFolder: log('pickFolder', undefined),
     saveToken: log('saveToken', { login: 'me', expiresAt: null } as RepoToken),
-    repos: log('repos', [
-      { fullName: 'me/vault', defaultBranch: 'main', canPush: true },
-      { fullName: 'me/notes', defaultBranch: 'trunk', canPush: false },
-    ]),
+    github: async () => {
+      calls.push('github');
+      return reader();
+    },
     load: log('load', undefined),
     pull: log('pull', { taken: ['a.md'], conflicts: [] }),
     commit: log('commit', 'abcdef1234567890'),
@@ -77,7 +94,7 @@ function build(props: {
 }
 
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 6; i += 1) await tick();
+  for (let i = 0; i < 12; i += 1) await tick();
   flushSync();
 };
 const button = (text: string): HTMLButtonElement => {
@@ -85,6 +102,9 @@ const button = (text: string): HTMLButtonElement => {
   if (!found) throw new Error(`no button ${text}`);
   return found;
 };
+const picker = (): HTMLDialogElement => document.querySelector<HTMLDialogElement>('dialog.github')!;
+const row = (name: string): HTMLButtonElement =>
+  [...picker().querySelectorAll<HTMLButtonElement>('.repos button')].find((b) => b.querySelector('.name')?.textContent === name)!;
 const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string): void => {
   el.value = value;
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -136,21 +156,59 @@ describe('the setup', () => {
     type(field, '  github_pat_x  ');
     field.form!.requestSubmit();
     await settle();
-    expect(actions.calls).toEqual(['saveToken github_pat_x', 'repos']);
-    expect(document.querySelector('input[type="password"], input[aria-describedby]')).toBeNull();
+    expect(actions.calls).toEqual(['saveToken github_pat_x', 'github']);
+    expect(document.querySelector('input[type="password"]')).toBeNull();
 
-    const select = document.querySelector('select')!;
-    const branch = document.querySelector<HTMLInputElement>('form input')!;
-    expect(select.value).toBe('me/vault');
-    expect(branch.value).toBe('main');
-    select.value = 'me/notes';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    flushSync();
-    expect(branch.value).toBe('trunk');
-    expect(document.body.textContent).toContain(labels.readOnly);
-    select.form!.requestSubmit();
+    expect(picker().open).toBe(true);
+    row('me/notes').click();
+    await settle();
+    expect(picker().open).toBe(false);
+    const form = document.querySelector<HTMLFormElement>('.repo-load')!;
+    expect(form.textContent).toContain('me/notes');
+    expect(form.querySelector('input')!.value).toBe('trunk');
+    expect(form.textContent).toContain(labels.readOnly);
+    expect(document.activeElement).toBe(button(labels.load));
+    form.requestSubmit();
     await settle();
     expect(actions.calls.at(-1)).toBe('load me/notes trunk');
+  });
+
+  it('a repository typed as an address is asked for at GitHub and brings its own branch', async () => {
+    const actions = fakeActions();
+    build({ info: null, actions, token: { login: 'me', expiresAt: null } });
+    button(labels.fromGithub).click();
+    await settle();
+    const address = picker().querySelector<HTMLInputElement>('input[type="url"]')!;
+    type(address, 'https://github.com/other/thing');
+    address.form!.requestSubmit();
+    await settle();
+    button(labels.load).click();
+    await settle();
+    expect(actions.calls.at(-1)).toBe('load other/thing dev');
+  });
+
+  it('a token that ran out while the list is read: New token leads to the token field', async () => {
+    const actions = fakeActions({ github: () => reader({ viewer: async () => Promise.reject(err('unauthorized')) }) });
+    build({ info: null, actions, token: { login: 'me', expiresAt: null } });
+    button(labels.fromGithub).click();
+    await settle();
+    const alert = picker().querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain(labels.picker.problems.signed_out);
+    expect(alert.textContent).not.toContain('gh auth');
+    [...picker().querySelectorAll('button')].find((b) => b.textContent === labels.renew)!.click();
+    await settle();
+    expect(picker().open).toBe(false);
+    expect(document.querySelector('input[type="password"]')).not.toBeNull();
+  });
+
+  it('has no accessibility finding with the window open and with a repository chosen', async () => {
+    build({ info: null, actions: fakeActions(), token: { login: 'me', expiresAt: null } });
+    button(labels.fromGithub).click();
+    await settle();
+    expect(await violations('light')).toEqual([]);
+    row('me/vault').click();
+    await settle();
+    expect(await violations('dark')).toEqual([]);
   });
 
   it('with a token already kept, Load from GitHub lists the repositories at once', async () => {
@@ -158,8 +216,8 @@ describe('the setup', () => {
     build({ info: null, actions, token: { login: 'me', expiresAt: null } });
     button(labels.fromGithub).click();
     await settle();
-    expect(actions.calls).toEqual(['repos']);
-    expect(document.querySelector('select')).not.toBeNull();
+    expect(actions.calls).toEqual(['github']);
+    expect(row('me/vault')).toBeDefined();
   });
 });
 

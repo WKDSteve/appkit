@@ -111,6 +111,20 @@ export function base64ToBytes(text) {
   return bytes;
 }
 
+/** A repository as GitHub describes it, in the fields a page uses; `null` without a name. */
+function repoOf(json) {
+  if (typeof json?.full_name !== 'string') return null;
+  const pushed = typeof json.pushed_at === 'string' ? Date.parse(json.pushed_at) : Number.NaN;
+  return {
+    fullName: json.full_name,
+    private: json.private === true,
+    defaultBranch: typeof json.default_branch === 'string' ? json.default_branch : 'main',
+    canPush: json.permissions?.push === true,
+    description: typeof json.description === 'string' && json.description !== '' ? json.description : null,
+    changedAt: Number.isNaN(pushed) ? null : pushed,
+  };
+}
+
 /**
  * A client for one token. `fetch` is the page's (injected, so the tests need no network); `timeoutMs` bounds each
  * request; `signal` lets the page stop all of them (the person left the view).
@@ -171,7 +185,7 @@ export function github({ token, fetch: fetchFn = globalThis.fetch, timeoutMs = T
     return json.data;
   }
 
-  return {
+  const client = {
     /** Who the token is, and until when it lasts (`expiresAt`, ms since 1970; `null`: GitHub did not say). */
     async viewer() {
       const { json, headers } = await send('GET', '/user');
@@ -179,24 +193,37 @@ export function github({ token, fetch: fetchFn = globalThis.fetch, timeoutMs = T
       return { login: json.login, expiresAt: expiry(headers.get('github-authentication-token-expiration')) };
     },
 
-    /** The repositories the token opens (a fine-grained token: only the ones chosen for it). */
+    /** The repositories of `repoList()` without the word whether there are more. */
     async repos() {
-      const out = [];
+      return (await client.repoList()).repos;
+    },
+
+    /**
+     * The repositories the token opens (a fine-grained token: only the ones chosen for it), the one pushed to last
+     * first. `more`: the list ends at `MAX_REPO_PAGES`, GitHub may have others.
+     */
+    async repoList() {
+      // By name: a push between two pages moves a repository to the other one, and it would come twice.
+      const out = new Map();
       for (let page = 1; page <= MAX_REPO_PAGES; page += 1) {
-        const { json } = await send('GET', `/user/repos?per_page=100&sort=full_name&page=${page}`);
+        const { json } = await send('GET', `/user/repos?per_page=100&sort=pushed&page=${page}`);
         if (!Array.isArray(json)) throw new GitHubError('shape', 'the list of repositories is not a list');
-        for (const repo of json) {
-          if (typeof repo?.full_name !== 'string') continue;
-          out.push({
-            fullName: repo.full_name,
-            private: repo.private === true,
-            defaultBranch: typeof repo.default_branch === 'string' ? repo.default_branch : 'main',
-            canPush: repo.permissions?.push === true,
-          });
+        for (const entry of json) {
+          const repo = repoOf(entry);
+          if (repo && !out.has(repo.fullName)) out.set(repo.fullName, repo);
         }
-        if (json.length < 100) return out;
+        if (json.length < 100) return { repos: [...out.values()], more: false };
       }
-      return out;
+      return { repos: [...out.values()], more: true };
+    },
+
+    /** One repository by its name, also one that is not in the list (a public one); `not-found`: none the token may see. */
+    async repo(fullName) {
+      const { owner, name } = splitRepo(fullName);
+      const { json } = await send('GET', `/repos/${owner}/${name}`);
+      const repo = repoOf(json);
+      if (!repo) throw new GitHubError('shape', 'no repository in the answer');
+      return repo;
     },
 
     /** The commit a branch points to now, and its tree. */
@@ -340,6 +367,7 @@ export function github({ token, fetch: fetchFn = globalThis.fetch, timeoutMs = T
       return oid;
     },
   };
+  return client;
 }
 
 /** The error of a response that is not ok; reads the body only for GitHub's message, clipped. */

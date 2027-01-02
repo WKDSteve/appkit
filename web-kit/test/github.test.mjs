@@ -10,6 +10,7 @@ import {
   base64ToBytes,
   bytesToBase64,
   github,
+  MAX_REPO_PAGES,
   GitHubError,
   splitRepo,
   tokenTemplateUrl,
@@ -104,15 +105,52 @@ test('the repositories of the token, page by page until a short page', async () 
       private: true,
       default_branch: 'main',
       permissions: { push: i === 0 },
+      description: i === 0 ? 'my tasks' : '',
+      pushed_at: i === 0 ? '2027-01-01T00:00:00Z' : null,
     })),
   });
   const { gh, api } = client({
-    'GET /user/repos?per_page=100&sort=full_name&page=1': page(1, 100),
-    'GET /user/repos?per_page=100&sort=full_name&page=2': page(2, 3),
+    'GET /user/repos?per_page=100&sort=pushed&page=1': page(1, 100),
+    'GET /user/repos?per_page=100&sort=pushed&page=2': page(2, 3),
   });
   const repos = await api.repos();
   assert.equal(repos.length, 103);
-  assert.deepEqual(repos[0], { fullName: 'o/r1-0', private: true, defaultBranch: 'main', canPush: true });
+  const first = { fullName: 'o/r1-0', private: true, defaultBranch: 'main', canPush: true };
+  assert.deepEqual(repos[0], { ...first, description: 'my tasks', changedAt: Date.UTC(2027, 0, 1) });
+  assert.deepEqual([repos[1].description, repos[1].changedAt], [null, null]);
+  assert.equal(gh.calls.length, 2);
+  assert.equal((await api.repoList()).more, false);
+});
+
+test('a list that ends at the last page asked says that there may be more', async () => {
+  const { gh, api } = client({
+    'GET /user/repos': ({ path }) => ({
+      json: Array.from({ length: 100 }, (_, i) => ({ full_name: `o/r${path.split('page=').at(-1)}-${i}` })),
+    }),
+  });
+  const { repos, more } = await api.repoList();
+  assert.equal(gh.calls.length, MAX_REPO_PAGES);
+  assert.deepEqual([repos.length, more], [MAX_REPO_PAGES * 100, true]);
+});
+
+test('a repository that moved to the next page while the list was read comes once', async () => {
+  const page = (names) => ({ json: names.map((full_name) => ({ full_name })) });
+  const hundred = Array.from({ length: 100 }, (_, i) => `o/r${i}`);
+  const { api } = client({
+    'GET /user/repos?per_page=100&sort=pushed&page=1': page(hundred),
+    'GET /user/repos?per_page=100&sort=pushed&page=2': page(['o/r99', 'o/last']),
+  });
+  const names = (await api.repos()).map((r) => r.fullName);
+  assert.deepEqual(names, [...hundred, 'o/last']);
+});
+
+test('one repository by its name; a name that is none is refused before anything is sent', async () => {
+  const { gh, api } = client({ 'GET /repos/o/r': { json: { full_name: 'o/r', default_branch: 'trunk' } } });
+  const repo = await api.repo('o/r');
+  assert.deepEqual([repo.fullName, repo.defaultBranch, repo.canPush], ['o/r', 'trunk', false]);
+  await assert.rejects(api.repo('o/none'), (e) => e.kind === 'not-found');
+  assert.equal(gh.calls.length, 2);
+  await assert.rejects(api.repo('o/../user'));
   assert.equal(gh.calls.length, 2);
 });
 

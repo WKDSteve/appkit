@@ -2,8 +2,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import hubProblems from '../../schemas/github-problems.json';
 import cases from '../../schemas/repo-address.cases.json';
-import { githubHubSource, githubPickerLabels, githubProblem, parseRepoAddress, searchRepos, type GithubRepo } from './github';
-import { githubTexts, lookup } from './i18n';
+import { github } from '../../web-kit/src/github.js';
+import {
+  githubClientSource,
+  githubHubSource,
+  githubPhoneLabels,
+  githubProblem,
+  parseRepoAddress,
+  searchRepos,
+  type GithubReader,
+  type GithubRepo,
+} from './github';
+import { githubTexts, kitTexts, lookup } from './i18n';
 
 describe('parseRepoAddress', () => {
   it('takes an address of github.com or account/repository, as the hub does', () => {
@@ -135,15 +145,105 @@ describe('githubProblem', () => {
   });
 });
 
-describe('githubPickerLabels', () => {
+describe('githubPickerLabels and githubPhoneLabels', () => {
   it('reads every text of both languages', () => {
     for (const lang of ['en', 'de'] as const) {
       const read = new Set<string>();
-      githubPickerLabels((key) => {
+      // The labels of a phone are those of the picker with some of their own.
+      githubPhoneLabels((key) => {
         read.add(key);
         return lookup(githubTexts[lang], key);
       });
       expect([...read].sort()).toEqual(Object.keys(githubTexts[lang]).sort());
+    }
+  });
+});
+
+describe('githubClientSource, a page that asks GitHub itself', () => {
+  const TOKEN = 'github_pat_11MADEUPmadeupmadeup';
+  const raw = (full_name: string) => ({ full_name, default_branch: 'main', private: true, description: 'd', pushed_at: '2027-01-01T00:00:00Z' });
+  const signal = () => new AbortController().signal;
+  /** The real client of web-kit against a GitHub in memory, so that both sides of the seam are held to each other. */
+  function page(routes: Record<string, unknown>) {
+    const urls: string[] = [];
+    const fetch = (async (url: string) => {
+      urls.push(url);
+      const json = routes[new URL(url).pathname];
+      if (typeof json === 'number') return new Response(JSON.stringify({ message: `no ${TOKEN}` }), { status: json });
+      return json === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(json));
+    }) as typeof globalThis.fetch;
+    const chosen = vi.fn();
+    const source = githubClientSource({ client: (s) => github({ token: TOKEN, fetch, signal: s }), chosen });
+    return { source, chosen, urls };
+  }
+  const LIST = { '/user': { login: 'me' }, '/user/repos': [raw('me/vault'), raw('team/notes')] };
+
+  it('gives the account and its repositories in the form of the picker', async () => {
+    const { source } = page(LIST);
+    const account = await source.account(signal());
+    expect(account).toMatchObject({ login: 'me', more: false });
+    expect(account.repos[0]).toEqual({ name: 'me/vault', private: true, description: 'd', changedAt: Date.UTC(2027, 0, 1) });
+  });
+
+  it('a repository of the list is chosen without another request, one typed is asked for first', async () => {
+    const { source, chosen, urls } = page({ ...LIST, '/repos/other/thing': { ...raw('other/thing'), default_branch: 'dev' } });
+    await source.account(signal());
+    const before = urls.length;
+    expect(await source.choose('ME/Vault', 'choose', signal())).toEqual({ state: 'done' });
+    expect(chosen.mock.lastCall?.[0]).toMatchObject({ fullName: 'me/vault' });
+    expect(urls).toHaveLength(before);
+    await source.choose('other/thing', 'choose', signal());
+    expect(chosen.mock.lastCall?.[0]).toMatchObject({ fullName: 'other/thing', defaultBranch: 'dev' });
+  });
+
+  it('one that does not exist is not chosen', async () => {
+    const { source, chosen } = page(LIST);
+    const error = await source.choose('me/none', 'choose', signal()).catch((e: unknown) => e);
+    expect(githubProblem(error).problem).toBe('not_found');
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it('without a token, or with one that ran out, nobody is signed in', async () => {
+    const none = githubClientSource({ client: () => null, chosen: vi.fn() });
+    expect(githubProblem(await none.account(signal()).catch((e: unknown) => e)).problem).toBe('signed_out');
+    const { source } = page({ '/user': 401, '/user/repos': 401 });
+    expect(githubProblem(await source.account(signal()).catch((e: unknown) => e)).problem).toBe('signed_out');
+  });
+
+  it('a list GitHub refuses is no missing repository', async () => {
+    const { source } = page({ '/user': { login: 'me' }, '/user/repos': 403 });
+    expect(githubProblem(await source.account(signal()).catch((e: unknown) => e)).problem).toBe('failed');
+  });
+
+  it('a choice the person gave up does not reach the app', async () => {
+    const stop = new AbortController();
+    const reader: GithubReader = {
+      viewer: async () => ({ login: 'me' }),
+      repoList: async () => ({ repos: [], more: false }),
+      repo: async (fullName) => {
+        stop.abort();
+        return { fullName, private: false, defaultBranch: 'main', canPush: false, description: null, changedAt: null };
+      },
+    };
+    const chosen = vi.fn();
+    await expect(githubClientSource({ client: () => reader, chosen }).choose('a/b', 'choose', stop.signal)).rejects.toThrow();
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it('the token is in no address and in no error', async () => {
+    const { source, urls } = page({ '/user': 401, '/user/repos': 401 });
+    const error = await source.account(signal()).catch((e: unknown) => e);
+    expect(`${String(error)} ${JSON.stringify(error)} ${urls.join(' ')}`).not.toContain(TOKEN);
+  });
+});
+
+describe('githubPhoneLabels', () => {
+  it('names no program and no folder of a computer where a phone shows it', () => {
+    for (const dict of [kitTexts.en, kitTexts.de]) {
+      const labels = githubPhoneLabels((key) => lookup(dict, key));
+      for (const text of [labels.empty, labels.working, labels.problems.signed_out, labels.problems.not_found]) {
+        expect(text).not.toMatch(/^kit\.|gh auth|terminal|folder|Ordner/i);
+      }
     }
   });
 });
