@@ -24,6 +24,7 @@ pub mod launch;
 pub mod pair_compare;
 pub mod proc;
 pub mod registry;
+pub mod webview_args;
 pub mod wish;
 
 // A crate of its own, with the minimum Rust version of the oldest app; here under the names they always had.
