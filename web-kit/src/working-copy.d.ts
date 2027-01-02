@@ -17,6 +17,13 @@ export class WorkingCopyError extends Error {
 }
 
 export function gitBlobSha(bytes: Uint8Array, subtle?: SubtleCrypto): Promise<string>;
+/** The bytes of blobs by their id, each as Git has it (a text GitHub changed is fetched raw). */
+export function blobContents(
+  gh: Pick<GitHubClient, 'blobs' | 'blobBytes'>,
+  repo: string,
+  files: readonly { sha: string }[],
+  digest?: (bytes: Uint8Array) => Promise<string>,
+): Promise<Map<string, Uint8Array>>;
 export function askToPersist(storage?: Pick<StorageManager, 'persist' | 'persisted'>): Promise<'granted' | 'refused' | 'unknown'>;
 
 export type Source = { kind: 'github'; repo: string; branch: string } | { kind: 'folder'; name: string };

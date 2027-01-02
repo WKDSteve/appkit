@@ -27,6 +27,7 @@ import {
   type Repo,
   type TreeFile,
 } from '../../src/github.js';
+import { githubFolder, type GithubFolder } from '../../src/github-folder.js';
 import {
   META_FILE,
   META_SCHEMA,
@@ -34,6 +35,7 @@ import {
   MAX_FILES,
   WorkingCopyError,
   askToPersist,
+  blobContents,
   gitBlobSha,
   workingCopy,
   type CopyInfo,
@@ -362,6 +364,12 @@ const ghCalls: Array<Promise<unknown>> = [
 const ghKind = (e: unknown): GitHubErrorKind | null => (e instanceof GitHubError ? e.kind : null);
 const ghRepo: Repo | undefined = undefined;
 const ghFile: TreeFile = { path: 'a', sha: 'a'.repeat(40), size: 1 };
+const repoFolder: Promise<GithubFolder> = githubFolder(gh, 'me/vault', 'main', {
+  keep: (path) => path.endsWith('.md'),
+  load: (_path, size) => size < 1000,
+  limits: { maxFiles: 10 },
+});
+export const repoFolderName: Promise<string> = repoFolder.then((f) => f.folder.name);
 export const githubUse = [gh, template, ghCalls, ghKind, ghRepo, ghFile, splitRepo, validBranch, writablePath, bytesToBase64, base64ToBytes, API, TIMEOUT_MS, BLOB_BATCH, MAX_REPO_PAGES, COMPARE_LIMIT, MAX_TOKEN_NAME, TOKEN_DAYS] as const;
 
 
