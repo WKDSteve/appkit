@@ -68,6 +68,23 @@ export async function askToPersist(storage = globalThis.navigator?.storage) {
 }
 
 /**
+ * The bytes of the blobs of `files` (`{ sha }`), a map from blob id to bytes. GitHub gives text for a blob it takes for
+ * text, also one that is not UTF-8: the bytes count only when they are the blob (same id), else the raw bytes are
+ * fetched, so that reading a file never changes it.
+ */
+export async function blobContents(gh, repo, files, digest = gitBlobSha) {
+  const blobs = await gh.blobs(repo, files.map((f) => f.sha));
+  const out = new Map();
+  for (const f of files) {
+    if (out.has(f.sha)) continue;
+    const blob = blobs.get(f.sha);
+    const asText = blob && 'text' in blob ? new TextEncoder().encode(blob.text) : null;
+    out.set(f.sha, asText && (await digest(asText)) === f.sha ? asText : await gh.blobBytes(repo, f.sha));
+  }
+  return out;
+}
+
+/**
  * The working copy in `root` (a `FileSystemDirectoryHandle` of the app's own storage). `keep(path)` is the app's rule
  * of what may be on the phone.
  */
@@ -176,20 +193,6 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
     if (now !== null) await storeBase(path, now);
   }
 
-  async function fetchContents(gh, repo, files) {
-    const blobs = await gh.blobs(repo, files.map((f) => f.sha));
-    const out = new Map();
-    for (const f of files) {
-      if (out.has(f.sha)) continue;
-      const blob = blobs.get(f.sha);
-      // GitHub gives text for a blob it takes for text, also one that is not UTF-8: the bytes count only when they are
-      // the blob (same id), else the raw bytes are fetched, so that reading a file never changes it.
-      const asText = blob && 'text' in blob ? new TextEncoder().encode(blob.text) : null;
-      out.set(f.sha, asText && (await digest(asText)) === f.sha ? asText : await gh.blobBytes(repo, f.sha));
-    }
-    return out;
-  }
-
   return {
     /** What the copy is of and how it stands, or `null` before anything is loaded. */
     info: () =>
@@ -211,7 +214,7 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
         const head = await gh.head(repo, branch);
         const files = await gh.tree(repo, head.tree, kept);
         if (files.length > MAX_FILES) throw new WorkingCopyError('full', `more than ${MAX_FILES} files`);
-        const contents = await fetchContents(gh, repo, files);
+        const contents = await blobContents(gh, repo, files, digest);
         await clearAll(root);
         try {
           for (const f of files) await writeFile('files', f.path, contents.get(f.sha));
@@ -357,7 +360,7 @@ export function workingCopy({ root, keep, digest = gitBlobSha }) {
         const local = new Map((await changes(m)).map((c) => [c.path, c.sha]));
         const toFetch = [];
         for (const [path, sha] of remote) if (sha) toFetch.push({ path, sha });
-        const contents = await fetchContents(gh, repo, toFetch);
+        const contents = await blobContents(gh, repo, toFetch, digest);
         const base = dict(m.base);
         const conflicts = dict(m.conflicts);
         const taken = [];

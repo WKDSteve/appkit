@@ -9,7 +9,8 @@
 // The check (`verifyShell`) refuses a file whose shell loads anything: an element with a src or a href, a script that
 // is not inline, a URL, a refresh, a policy that allows more than the page's own inline code and data (`policyProblems`:
 // `default-src`, `connect-src`, `base-uri` and `form-action` 'none' alone, no address, no wildcard, no eval), or a part
-// that was named but is not there. `assemble` refuses such a policy before it writes the file.
+// that was named but is not there. `assemble` refuses such a policy before it writes the file. An app that shows a
+// repository of GitHub says so (`github`) and gets exactly one address in `connect-src`.
 // What the compiled script does at run time is the browser test's to check (`appkit-web/e2e`): it opens the file and
 // counts the requests.
 //
@@ -92,8 +93,25 @@ const POLICY_NAME = /^[A-Za-z0-9\-#=_/@.%]+$/;
 /** The sources a directive may name: what the page holds itself, never an address, a wildcard or eval. */
 const POLICY_SOURCES = new Set(["'unsafe-inline'", "'wasm-unsafe-eval'", 'data:', 'blob:']);
 
-/** What makes `csp` a policy that is not one of a page that loads nothing and reaches no network; empty when fine. */
-export function policyProblems(csp) {
+/** The one address a page may be built to speak to (`appkit-web/github`), and only when the app says so. */
+export const GITHUB_API = 'https://api.github.com';
+
+/**
+ * `csp` with `connect-src` opened for `GITHUB_API` and nothing else: for a page that shows a repository of GitHub. The
+ * browser then allows that address from the start; that nothing is asked before the person wants it is the page's own
+ * code to hold, and its browser test's to check.
+ */
+export function withGithub(csp) {
+  const open = csp.replace("connect-src 'none'", `connect-src ${GITHUB_API}`);
+  if (open === csp) throw new Error("pack: the policy has no connect-src 'none' to open");
+  return open;
+}
+
+/**
+ * What makes `csp` a policy that is not one of a page that loads nothing and reaches no network; empty when fine. With
+ * `github` the policy must be one of `withGithub`: `connect-src` names `GITHUB_API` alone.
+ */
+export function policyProblems(csp, { github = false } = {}) {
   if (typeof csp !== 'string' || csp.trim() === '') return ['the policy is empty'];
   const problems = [];
   const seen = new Map();
@@ -119,6 +137,10 @@ export function policyProblems(csp) {
     }
     if (!POLICY_DIRECTIVES.has(directive)) {
       problems.push(`the directive ${directive} is not allowed`);
+      continue;
+    }
+    if (github === true && directive === 'connect-src') {
+      if (sources.length !== 1 || sources[0] !== GITHUB_API) problems.push(`${directive} is not ${GITHUB_API} alone: ${sources.join(' ')}`);
       continue;
     }
     if (POLICY_NONE.includes(directive)) {
@@ -190,15 +212,16 @@ const isBytes = (value) => value instanceof Uint8Array || Buffer.isBuffer(value)
  * The single file. `partIds` names the parts in the order they are written, `parts` maps each id to its bytes; `csp` is
  * the policy of the page (`CSP_WASM_WORKER`, `CSP_STRICT` or the app's own), `title` the title of the page and
  * `comment` the comment in the head (where the file comes from, its build). `lang` is the language of the page's text
- * (`en` unless told): Intl, the translator of a browser and a screen reader go by it.
+ * (`en` unless told): Intl, the translator of a browser and a screen reader go by it. `github`: the page may speak to
+ * GitHub, and `csp` says so (`withGithub`).
  */
-export function assemble({ css, js, partIds = [], parts = {}, csp, title, comment, lang = 'en' }) {
+export function assemble({ css, js, partIds = [], parts = {}, csp, title, comment, lang = 'en', github = false }) {
   if (typeof lang !== 'string' || !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(lang)) {
     throw new Error(`pack: the language is not a language tag: ${JSON.stringify(lang)}`);
   }
   checkPartIds(partIds);
   if (typeof csp !== 'string' || csp === '' || /"/.test(csp)) throw new Error('pack: the policy is missing or holds a quote');
-  const loose = policyProblems(csp);
+  const loose = policyProblems(csp, { github });
   if (loose.length) throw new Error('pack: the policy lets the page load or reach something: ' + loose.join('; '));
   const missing = partIds.filter((id) => !isBytes(parts[id]));
   if (missing.length) throw new Error('pack: parts missing: ' + missing.join(', '));
@@ -234,23 +257,26 @@ const LOADING_ATTRIBUTE = /<[a-z][a-z0-9-]*\b[^>]*\s(src|href|data|action|formac
 
 /**
  * What keeps a page from being one that loads nothing and reaches no network; empty when it is fine. `allowUrls` are
- * the addresses the page may name as text (none by default).
+ * the addresses the page may name as text (none by default). `github`: the page is one that may speak to GitHub; its
+ * policy is then the one place that names the address.
  */
-export function verify(html, { allowUrls = [] } = {}) {
+export function verify(html, { allowUrls = [], github = false } = {}) {
   const problems = [];
   // Every policy meta is enforced, so each one is checked; without one the page may load anything.
   const policies = [...html.matchAll(/<meta\b[^>]*\bhttp-equiv=["']?Content-Security-Policy\b[^>]*>/gi)].map((m) => {
     const content = m[0].match(/\scontent="([^"]*)"/i) ?? m[0].match(/\scontent='([^']*)'/i);
     return content ? content[1] : '';
   });
-  if (policies.length === 0) problems.push("the CSP meta with connect-src 'none' is missing");
+  if (policies.length === 0) problems.push(`the CSP meta with connect-src ${github ? GITHUB_API : "'none'"} is missing`);
   for (const csp of policies) {
-    for (const problem of policyProblems(csp)) problems.push('the CSP meta is too loose: ' + problem);
+    for (const problem of policyProblems(csp, { github })) problems.push('the CSP meta is too loose: ' + problem);
   }
   const loading = html.match(LOADING_ATTRIBUTE);
   if (loading) problems.push(`an element loads a file (${loading[1]}=)`);
   if (/<meta[^>]*http-equiv=["']?refresh/i.test(html)) problems.push('a meta refresh');
-  const urls = html.match(/\b(?:https?|wss?|ftp):\/\/[^\s"'<>]+/g) ?? [];
+  // A policy is checked above, as a whole.
+  const text = github ? html.replace(/<meta\b[^>]*\bhttp-equiv=["']?Content-Security-Policy\b[^>]*>/gi, '') : html;
+  const urls = text.match(/\b(?:https?|wss?|ftp):\/\/[^\s"'<>]+/g) ?? [];
   const foreign = urls.filter((u) => !allowUrls.includes(u));
   if (foreign.length > 0) problems.push('a URL in the page: ' + foreign.join(', '));
   const placeholder = html.match(/__[A-Z][A-Z_]*__/);
@@ -261,14 +287,14 @@ export function verify(html, { allowUrls = [] } = {}) {
 /**
  * What the page without the contents of its scripts and styles may not hold; empty when it is fine. `partIds` are the
  * parts the page must carry (the same list `assemble` was given); a script that is neither one of them nor the one
- * module is refused.
+ * module is refused. `github` as in `verify`.
  */
-export function verifyShell(html, { partIds = [] } = {}) {
+export function verifyShell(html, { partIds = [], github = false } = {}) {
   checkPartIds(partIds);
   const shell = html
     .replace(/(<script\b[^>]*>)[\s\S]*?(<\/script>)/gi, '$1$2')
     .replace(/(<style\b[^>]*>)[\s\S]*?(<\/style>)/gi, '$1$2');
-  const problems = verify(shell, { allowUrls: [] });
+  const problems = verify(shell, { allowUrls: [], github });
   // Each script tag is compared as a whole with the tags `assemble` writes: a pattern that looks for an attribute in
   // the tag would also find it inside another one (`data-type="module"`).
   const partTag = (id) => `<script id="${id}" type="application/octet-stream">`;

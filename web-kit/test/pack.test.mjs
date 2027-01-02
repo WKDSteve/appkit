@@ -14,6 +14,7 @@ import {
   checkPartIds,
   CSP_STRICT,
   CSP_WASM_WORKER,
+  GITHUB_API,
   inlineScript,
   inlineStyle,
   packPart,
@@ -21,6 +22,7 @@ import {
   readDist,
   verify,
   verifyShell,
+  withGithub,
   writePage,
 } from '../src/pack.js';
 
@@ -82,6 +84,42 @@ test('the policy of the tasks page is the one it has shipped with', () => {
     CSP_WASM_WORKER,
     "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'",
   );
+});
+
+test('a page that shows a repository of GitHub may reach that one address, and only when it is told', () => {
+  const csp = withGithub(CSP_STRICT);
+  assert.equal(GITHUB_API, 'https://api.github.com');
+  assert.equal(csp, CSP_STRICT.replace("connect-src 'none'", 'connect-src https://api.github.com'));
+  const html = plain({ csp, github: true });
+  assert.deepEqual(verifyShell(html, { github: true }), []);
+  // Not told: the same policy and the same page are refused, as before.
+  assert.throws(() => plain({ csp }), /connect-src is not 'none' alone/);
+  assert.match(verifyShell(html).join('\n'), /connect-src is not 'none' alone/);
+  // Told: a page that is closed is not the one that was meant, and no other address passes.
+  assert.throws(() => plain({ github: true }), /connect-src is not https:\/\/api\.github\.com alone/);
+  for (const sources of [
+    'https://api.github.com https://example.com',
+    "https://api.github.com 'self'",
+    'https://*.github.com',
+    'https://api.github.com:8443',
+    'https://api.github.com/graphql',
+    'http://api.github.com',
+    'https://api.github.com.example.com',
+    'https:',
+    '*',
+    '',
+  ]) {
+    assert.match(policyProblems(CSP_STRICT.replace("connect-src 'none'", `connect-src ${sources}`), { github: true }).join('\n'), /connect-src is not/, sources);
+  }
+  // The other directives stay as strict.
+  for (const directive of ["default-src 'none'", "form-action 'none'", "base-uri 'none'"]) {
+    assert.match(policyProblems(csp.replace(directive, directive.replace("'none'", GITHUB_API)), { github: true }).join('\n'), /is not 'none' alone/);
+  }
+  assert.match(policyProblems(csp.replace('img-src data:', `img-src ${GITHUB_API}`), { github: true }).join('\n'), /not the page's own/);
+  // The address may stand in the policy only.
+  assert.match(verifyShell(html.replace('<div id="app">', `<p>${GITHUB_API}</p><div id="app">`), { github: true }).join('\n'), /URL in the page/);
+  assert.match(verifyShell(html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''), { github: true }).join('\n'), /CSP meta/);
+  assert.throws(() => withGithub("default-src 'none'"), /no connect-src/);
 });
 
 test('a script cannot end its own element, a style cannot either', () => {

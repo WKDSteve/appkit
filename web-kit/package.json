@@ -16,6 +16,7 @@
     "./e2e-node": "./src/e2e-node.js",
     "./code-ref": "./src/code-ref.js",
     "./github": "./src/github.js",
+    "./github-folder": "./src/github-folder.js",
     "./highlight": "./src/highlight.js",
     "./language": "./src/language.js",
     "./working-copy": "./src/working-copy.js",
