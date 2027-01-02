@@ -34,7 +34,15 @@ export interface GithubSource {
   account: (signal: AbortSignal) => Promise<GithubAccount>;
   /** `signal` ends it: the person closed the picker. */
   choose: (repo: string, step: GithubStep, signal: AbortSignal) => Promise<GithubOutcome>;
+  /**
+   * Let the person sign in where nobody is: `code` is what they type on github.com/login/device, `done` resolves once
+   * GitHub took it. Without it the picker only says that nobody is signed in.
+   */
+  signIn?: (signal: AbortSignal) => Promise<{ code: string; done: Promise<void> }>;
 }
+
+/** The page of GitHub that takes a one-time code. Fixed here: an address is never taken from an answer. */
+export const DEVICE_URL = 'https://github.com/login/device';
 
 const PROBLEMS = [
   'no_gh',
@@ -70,10 +78,15 @@ export function githubProblem(error: unknown): { problem: GithubProblem; reason:
   return { problem, reason: problem === 'refused' && typeof message === 'string' ? message : '' };
 }
 
+/** The routes of an app over `appkit_hub::github`. */
+export type GithubRoute = 'github_account' | 'github_choose' | 'github_job' | 'github_stop' | 'github_sign_in';
+
 /** How the page of an app reaches its hub, and what the app does with the end of a choice. */
 export interface GithubHub {
   /** `POST` the body to the route of the app of that name and give back the JSON of its answer. */
-  post: (route: 'github_account' | 'github_choose' | 'github_job' | 'github_stop', body: object, signal?: AbortSignal) => Promise<unknown>;
+  post: (route: GithubRoute, body: object, signal?: AbortSignal) => Promise<unknown>;
+  /** The app has the route `github_sign_in` (`appkit_hub::github::SignIns`): the picker offers to sign in. */
+  signIn?: boolean;
   /** The hub has the folder: the answer of the hub with what the app put into it. */
   chosen: (answer: Record<string, unknown>) => void | Promise<void>;
   /** The sentence for the app's own word of a refusal (`no_vault`). */
@@ -106,6 +119,7 @@ function repoOf(value: unknown): GithubRepo[] {
  */
 export function githubHubSource(hub: GithubHub): GithubSource {
   return {
+    ...(hub.signIn ? { signIn: (signal: AbortSignal) => hubSignIn(hub, signal) } : {}),
     async account(signal) {
       const answer = answerOf(await hub.post('github_account', {}, signal));
       return {
@@ -135,6 +149,37 @@ export function githubHubSource(hub: GithubHub): GithubSource {
       }
     },
   };
+}
+
+/** The sign-in of `gh` on the computer of the hub. Given up, it is stopped there. */
+async function hubSignIn(hub: GithubHub, signal: AbortSignal): Promise<{ code: string; done: Promise<void> }> {
+  // Not with the signal, as with a choice: the name is needed to stop it.
+  const started = answerOf(await hub.post('github_sign_in', { step: 'start' }));
+  const job = text(started['job']);
+  const code = text(started['code']);
+  const stop = (): void => void hub.post('github_sign_in', { step: 'stop', job }).catch(() => undefined);
+  if (signal.aborted || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) {
+    stop();
+    signal.throwIfAborted();
+    throw new Error('the hub gave no code');
+  }
+  const waiting = async (): Promise<void> => {
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const answer = answerOf(await hub.post('github_sign_in', { step: 'wait', job }, signal));
+        if (answer['state'] === 'done') return;
+        if (answer['state'] !== 'working') throw new Error('the hub gave no answer that is known');
+      }
+    } catch (error) {
+      if (signal.aborted) stop();
+      throw error;
+    }
+  };
+  const done = waiting();
+  // Whoever gave up does not wait for the end any more.
+  done.catch(() => undefined);
+  return { code, done };
 }
 
 /** A repository as appkit-web/github gives it. */
@@ -264,6 +309,15 @@ export interface GithubPickerLabels {
   useExisting: string;
   cloneAnew: string;
   back: string;
+  /** Signing in through the hub (`GithubSource.signIn`): that nobody is signed in, the button, and the code. */
+  signedOut: string;
+  signIn: string;
+  code: string;
+  copy: string;
+  copied: string;
+  devicePage: string;
+  codeHint: string;
+  codeWaiting: string;
   problems: Record<GithubProblem, string>;
 }
 
@@ -295,6 +349,14 @@ export function githubPickerLabels(t: (key: string) => string): GithubPickerLabe
     useExisting: k('use_existing'),
     cloneAnew: k('clone_anew'),
     back: k('back'),
+    signedOut: k('signed_out'),
+    signIn: k('sign_in'),
+    code: k('code'),
+    copy: k('copy'),
+    copied: k('copied'),
+    devicePage: k('device_page'),
+    codeHint: k('code_hint'),
+    codeWaiting: k('code_waiting'),
     problems: Object.fromEntries(PROBLEMS.map((p) => [p, k(`problem.${p}`)])) as Record<GithubProblem, string>,
   };
 }
@@ -311,5 +373,38 @@ export function githubPhoneLabels(t: (key: string) => string): GithubPickerLabel
     empty: k('empty'),
     working: k('working'),
     problems: { ...labels.problems, signed_out: k('signed_out'), not_found: k('not_found') },
+  };
+}
+
+/**
+ * The labels of the picker for a page without a hub that holds its token only while it is open (`kit.github.web.*`
+ * instead of the words of a phone, which keeps one).
+ */
+export function githubWebLabels(t: (key: string) => string): GithubPickerLabels {
+  const labels = githubPhoneLabels(t);
+  return { ...labels, problems: { ...labels.problems, signed_out: t('kit.github.web.signed_out') } };
+}
+
+/** The words of the field for a token (`GithubToken.svelte`). */
+export interface GithubTokenLabels {
+  signIn: string;
+  signInHint: string;
+  token: string;
+  tokenWhere: string;
+  revoke: string;
+  showToken: string;
+  saveToken: string;
+}
+
+/** The words of the field on a page that holds the token only while it is open. */
+export function githubWebTokenLabels(t: (key: string) => string): GithubTokenLabels {
+  return {
+    signIn: t('kit.repo.sign_in'),
+    signInHint: t('kit.repo.hint.sign_in'),
+    token: t('kit.repo.token'),
+    tokenWhere: t('kit.github.web.token_where'),
+    revoke: t('kit.repo.revoke'),
+    showToken: t('kit.repo.show_token'),
+    saveToken: t('kit.repo.save_token'),
   };
 }

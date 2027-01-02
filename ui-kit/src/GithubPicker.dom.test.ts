@@ -199,6 +199,107 @@ describe('a problem', () => {
   });
 });
 
+describe('signing in through the hub', () => {
+  const signedOut = () => Promise.reject(err('signed_out'));
+  /** A sign-in whose end the test decides. */
+  function signing() {
+    let end: { resolve: () => void; reject: (e: unknown) => void } | undefined;
+    let signal: AbortSignal | undefined;
+    const signIn = vi.fn<NonNullable<GithubSource['signIn']>>(async (s) => {
+      signal = s;
+      const done = new Promise<void>((resolve, reject) => (end = { resolve, reject }));
+      return { code: '1A2B-3C4D', done };
+    });
+    return { signIn, end: () => end!, signal: () => signal! };
+  }
+
+  it('is offered while nobody is signed in, and shows the code beside the page of GitHub', async () => {
+    const run = signing();
+    const ask = vi.fn<GithubSource['account']>().mockImplementationOnce(signedOut).mockResolvedValue(account());
+    await show({ account: ask, signIn: run.signIn });
+    expect(alertText()).toBe(labels.signedOut);
+    expect(run.signIn).not.toHaveBeenCalled();
+    button(labels.signIn).click();
+    await settle();
+    expect(document.querySelector('.code')?.textContent).toBe('1A2B-3C4D');
+    expect(document.activeElement).toBe(button(labels.copy));
+    const link = [...document.querySelectorAll('a')].find((a) => a.textContent === labels.devicePage)!;
+    expect(link.getAttribute('href')).toBe('https://github.com/login/device');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener noreferrer');
+    expect(text()).toContain(labels.codeWaiting);
+    run.end().resolve();
+    await settle();
+    expect(rows()).toHaveLength(3);
+    expect(document.querySelector('.code')).toBeNull();
+  });
+
+  it('copies the code', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      await show({ account: signedOut, signIn: signing().signIn });
+      button(labels.signIn).click();
+      await settle();
+      button(labels.copy).click();
+      await settle();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith('1A2B-3C4D');
+      expect(button(labels.copied)).toBeDefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('says what went wrong and can be started again', async () => {
+    const run = signing();
+    await show({ account: signedOut, signIn: run.signIn });
+    button(labels.signIn).click();
+    await settle();
+    run.end().reject(err('offline'));
+    await settle();
+    expect(document.querySelector('[data-problem="offline"][role="alert"]')?.textContent).toBe(labels.problems.offline);
+    expect(document.activeElement).toBe(button(labels.signIn));
+    button(labels.signIn).click();
+    await settle();
+    expect(run.signIn).toHaveBeenCalledTimes(2);
+  });
+
+  it('ends with Stop and with the picker', async () => {
+    const run = signing();
+    await show({ account: signedOut, signIn: run.signIn });
+    button(labels.signIn).click();
+    await settle();
+    button(labels.stop).click();
+    await settle();
+    expect(run.signal().aborted).toBe(true);
+    expect(document.querySelector('.code')).toBeNull();
+    button(labels.signIn).click();
+    await settle();
+    expect(run.signal().aborted).toBe(false);
+    document.querySelector('dialog')!.close();
+    await settle();
+    expect(run.signal().aborted).toBe(true);
+  });
+
+  it('is not offered for another problem, nor by a source without it', async () => {
+    await show({ account: () => Promise.reject(err('offline')), signIn: signing().signIn });
+    expect(() => button(labels.signIn)).toThrow();
+    unmount(app!);
+    await show({ account: signedOut });
+    expect(() => button(labels.signIn)).toThrow();
+    expect(alertText()).toContain(labels.problems.signed_out);
+  });
+
+  it.each(['light', 'dark'])('axe finds nothing in the code (%s)', async (theme) => {
+    document.documentElement.setAttribute('data-theme', theme);
+    await show({ account: signedOut, signIn: signing().signIn });
+    button(labels.signIn).click();
+    await settle();
+    const result = await axe.run(document.body, { rules: { 'color-contrast': { enabled: false }, region: { enabled: false } } });
+    expect(result.violations.map((v) => v.id)).toEqual([]);
+  });
+});
+
 describe('a clone that is there', () => {
   const choose = () =>
     vi.fn<GithubSource['choose']>(async (_repo, step): Promise<GithubOutcome> => (step === 'choose' ? { state: 'existing', where: 'repos/vault' } : { state: 'done' }));

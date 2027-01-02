@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use appkit_hub::github::{Choice, CloneError, Github, Problem, RepoAddress, Step};
+use appkit_hub::github::{
+    Choice, CloneError, Github, Problem, RepoAddress, SignInStep, SignIns, Step,
+};
 use appkit_scratch::Scratch;
 use serde_json::{json, Value};
 
@@ -16,6 +18,8 @@ const SECRET: &str = "gho_madeUpForThisTest0123456789";
 /// The answers of the fake, beside it; and what it was called with.
 const ANSWERS: &str = "answers.json";
 const CALLS: &str = "calls.txt";
+/// The line in the calls of a fake that was not ended while it waited.
+const SLEPT: &str = "slept";
 
 fn main() {
     let me = std::env::current_exe().unwrap();
@@ -27,7 +31,7 @@ fn main() {
         return;
     }
     let filter = std::env::args().skip(1).find(|a| !a.starts_with('-'));
-    let tests: [(&str, fn()); 8] = [
+    let tests: [(&str, fn()); 11] = [
         (
             "the_account_and_its_repositories",
             the_account_and_its_repositories,
@@ -60,6 +64,18 @@ fn main() {
             "a_clone_given_up_while_it_is_checked_leaves_nothing",
             a_clone_given_up_while_it_is_checked_leaves_nothing,
         ),
+        (
+            "a_sign_in_shows_the_code_and_nothing_else",
+            a_sign_in_shows_the_code_and_nothing_else,
+        ),
+        (
+            "a_sign_in_that_does_not_work_is_a_word",
+            a_sign_in_that_does_not_work_is_a_word,
+        ),
+        (
+            "a_sign_in_that_is_stopped_ends_gh",
+            a_sign_in_that_is_stopped_ends_gh,
+        ),
     ];
     for (name, test) in tests {
         if filter.as_deref().is_some_and(|f| !name.contains(f)) {
@@ -90,8 +106,14 @@ fn fake(calls: &Path, answers: &Value) {
         // As a clone that is under way: the folder already holds a part.
         std::fs::write(Path::new(args.last().unwrap()).join("part"), "x").unwrap();
     }
+    if let Some(text) = answer["before"].as_str() {
+        eprintln!("{text}");
+    }
     if let Some(ms) = answer["sleep_ms"].as_u64() {
         std::thread::sleep(Duration::from_millis(ms));
+    }
+    if answer["sleep_ms"].is_u64() {
+        writeln!(log, "{SLEPT}").unwrap();
     }
     if let Some(out) = answer.get("stdout") {
         println!("{out}");
@@ -465,4 +487,95 @@ fn a_clone_given_up_while_it_is_checked_leaves_nothing() {
         assert!(Instant::now() < end, "left behind: {:?}", names(&into));
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// As `gh` says it without a terminal (version 2.108).
+const ASKS_FOR_THE_CODE: &str = "! First copy your one-time code: 1A2B-3C4D\nOpen this URL to continue in your web browser: https://github.com/login/device";
+
+fn a_sign_in_shows_the_code_and_nothing_else() {
+    let dir = Scratch::new("gh-sign-in");
+    let answers = json!({ "login": {
+        "before": ASKS_FOR_THE_CODE,
+        "sleep_ms": 300,
+        "stdout": { "token": SECRET },
+        "stderr": format!("\u{2713} Logged in as me ({SECRET})"),
+    } });
+    let github = Github::with_programs(Some(program(dir.path(), &answers)), None, dir.path());
+    let signing = SignIns::default();
+    wait(async {
+        let started = signing.answer(&github, SignInStep::Start {}).await;
+        let job = started["job"].as_str().expect("a name to ask by");
+        assert_eq!(started, json!({ "job": job, "code": "1A2B-3C4D" }));
+        let job = job.to_owned();
+        let end = signing.answer(&github, SignInStep::Wait { job }).await;
+        assert_eq!(end, json!({ "state": "done" }));
+    });
+    let calls = std::fs::read_to_string(dir.path().join(CALLS)).unwrap();
+    assert_eq!(
+        calls.lines().next(),
+        Some("auth login --web --hostname github.com --git-protocol https --skip-ssh-key")
+    );
+}
+
+fn a_sign_in_that_does_not_work_is_a_word() {
+    let problem = |answer: Value| {
+        let dir = Scratch::new("gh-sign-in-not");
+        let gh = program(dir.path(), &json!({ "login": answer }));
+        let github = Github::with_programs(Some(gh), None, dir.path());
+        wait(SignIns::default().answer(&github, SignInStep::Start {}))
+    };
+    assert_eq!(
+        problem(json!({ "code": 1, "stderr": "error connecting to github.com" })),
+        json!({ "problem": "offline" })
+    );
+    // No code in the form of GitHub: the line is not shown, whatever it holds.
+    let odd = format!("! First copy your one-time code: {SECRET}");
+    assert_eq!(
+        problem(json!({ "code": 1, "stderr": odd })),
+        json!({ "problem": "failed" })
+    );
+
+    // The code ran out, or the person refused it on github.com.
+    let dir = Scratch::new("gh-sign-in-late");
+    let answer = json!({ "before": ASKS_FOR_THE_CODE, "sleep_ms": 200, "code": 1, "stderr": "failed to authenticate via web browser" });
+    let gh = program(dir.path(), &json!({ "login": answer }));
+    let github = Github::with_programs(Some(gh), None, dir.path());
+    let signing = SignIns::default();
+    wait(async {
+        let started = signing.answer(&github, SignInStep::Start {}).await;
+        let job = started["job"].as_str().unwrap().to_owned();
+        let end = signing.answer(&github, SignInStep::Wait { job }).await;
+        assert_eq!(end, json!({ "problem": "failed" }));
+        let gone = SignInStep::Wait {
+            job: "another".to_owned(),
+        };
+        assert_eq!(
+            signing.answer(&github, gone).await,
+            json!({ "problem": "failed" })
+        );
+    });
+
+    let none = Github::with_programs(None, None, dir.path());
+    assert_eq!(
+        wait(signing.answer(&none, SignInStep::Start {})),
+        json!({ "problem": "no_gh" })
+    );
+}
+
+fn a_sign_in_that_is_stopped_ends_gh() {
+    let dir = Scratch::new("gh-sign-in-stopped");
+    let answers = json!({ "login": { "before": ASKS_FOR_THE_CODE, "sleep_ms": 2_000 } });
+    let github = Github::with_programs(Some(program(dir.path(), &answers)), None, dir.path());
+    let signing = SignIns::default();
+    wait(async {
+        let started = signing.answer(&github, SignInStep::Start {}).await;
+        let job = started["job"].as_str().unwrap().to_owned();
+        let stop = SignInStep::Stop { job: job.clone() };
+        assert_eq!(signing.answer(&github, stop).await, json!({ "ok": true }));
+        let end = signing.answer(&github, SignInStep::Wait { job }).await;
+        assert_eq!(end, json!({ "problem": "failed" }));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    });
+    let calls = std::fs::read_to_string(dir.path().join(CALLS)).unwrap();
+    assert!(!calls.contains(SLEPT), "gh went on: {calls}");
 }

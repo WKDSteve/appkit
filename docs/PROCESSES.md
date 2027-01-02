@@ -316,7 +316,9 @@ installation of the page is `<program> install --open` as a program of its own
 copies the program, starts the hub again from the copy and opens its page with a new pairing link.
 
 **A repository of GitHub** (`github`) starts `gh api` for the list and `git clone` for the choice, both as children of the
-hub (way (a)); `git` starts `gh auth git-credential` itself when GitHub asks for a login.
+hub (way (a)); `git` starts `gh auth git-credential` itself when GitHub asks for a login. `gh auth login` is the third,
+started by a click where nobody is signed in; it waits up to 15 minutes for the person and ends with the hub, with Stop
+in the page and when the page stops asking.
 
 **Questions on stdin are the second way.** In the terminal the shell reads the same keys as a
 window program, and without a terminal there is nobody to ask. A console program at a terminal
