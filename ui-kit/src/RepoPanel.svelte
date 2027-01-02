@@ -9,6 +9,7 @@
   import { tick } from 'svelte';
   import { githubClientSource, type GithubClientRepo } from './github';
   import GithubPicker from './GithubPicker.svelte';
+  import GithubToken from './GithubToken.svelte';
   import { fill } from './i18n';
   import { diffLines, foldSame, type DiffRow } from './linediff';
   import {
@@ -25,7 +26,6 @@
     type RepoToken,
   } from './repo';
   import { markHidden } from './text';
-  import { tooltip } from './tooltip';
 
   let {
     labels,
@@ -71,8 +71,6 @@
   let last: (() => Promise<string | void>) | null = null;
 
   let tokenOpen = $state(false);
-  let draft = $state('');
-  let reveal = $state(false);
   let picking = $state(false);
   let chosen = $state.raw<GithubClientRepo | null>(null);
   let loadButton: HTMLButtonElement | undefined = $state();
@@ -204,14 +202,9 @@
     tokenOpen = true;
   }
 
-  function saveToken(event: SubmitEvent): void {
-    event.preventDefault();
-    const value = draft.trim();
-    if (value === '') return;
+  function saveToken(value: string): void {
     void run(async () => {
       await actions.saveToken(value);
-      draft = '';
-      reveal = false;
       tokenOpen = false;
       if (!info) pick();
     });
@@ -311,32 +304,7 @@
 </script>
 
 {#snippet tokenEntry()}
-  <form class="repo-token" onsubmit={saveToken}>
-    <p>
-      <a href={templateUrl} target="_blank" rel="noopener noreferrer" use:tooltip={labels.signInHint}>{labels.signIn}</a>
-    </p>
-    <label for="{id}-token">{labels.token}</label>
-    <div class="repo-row">
-      <input
-        id="{id}-token"
-        type={reveal ? 'text' : 'password'}
-        bind:value={draft}
-        autocomplete="off"
-        autocapitalize="none"
-        autocorrect="off"
-        spellcheck="false"
-        enterkeyhint="done"
-        aria-describedby="{id}-where"
-        required
-      />
-      <button type="button" aria-pressed={reveal} onclick={() => (reveal = !reveal)}>{labels.showToken}</button>
-    </div>
-    <p id="{id}-where" class="repo-note">
-      {labels.tokenWhere}
-      <a href={revokeUrl} target="_blank" rel="noopener noreferrer">{labels.revoke}</a>
-    </p>
-    <button type="submit" class="primary" disabled={busy || draft.trim() === ''}>{labels.saveToken}</button>
-  </form>
+  <GithubToken {labels} {templateUrl} {revokeUrl} {busy} onsave={saveToken} />
 {/snippet}
 
 {#snippet difference(d: Shown)}
@@ -627,14 +595,9 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .repo-token,
   .repo-load {
     display: grid;
     gap: 0.4rem;
-  }
-  .repo-token input {
-    flex: 1 1 12rem;
-    min-inline-size: 0;
   }
   .repo-soon {
     color: var(--warn);

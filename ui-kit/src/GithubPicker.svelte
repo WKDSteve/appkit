@@ -6,6 +6,7 @@
   // list, Enter chooses, Escape closes.
   import { tick, type Snippet } from 'svelte';
   import FieldError from './FieldError.svelte';
+  import GithubSignIn from './GithubSignIn.svelte';
   import {
     githubProblem,
     parseRepoAddress,
@@ -32,7 +33,10 @@
     source: GithubSource;
     /** A date the way the app writes it (ms since 1970). */
     formatDate: (at: number) => string;
-    /** How to sign in here, under the sentence that nobody is (a phone app: its field for a token). */
+    /**
+     * How to sign in here, under the sentence that nobody is (a phone app: its field for a token). Without it the picker
+     * offers the sign-in of the source, where it has one.
+     */
     signIn?: Snippet<[retry: () => void]>;
     onclose: () => void;
   } = $props();
@@ -65,6 +69,8 @@
 
   const hits = $derived(account ? searchRepos(account.repos, query) : []);
   const shown = $derived(hits.slice(0, MAX_ROWS));
+  /** The sign-in of the source, while it is the way out. */
+  const offered = $derived(listProblem === 'signed_out' && !signIn ? source.signIn : undefined);
 
   $effect(() => {
     if (!dialog) return;
@@ -276,12 +282,13 @@
         {/if}
       {:else if listProblem}
         <div class="problem" role="alert" data-problem={listProblem}>
-          <p>{fill(labels.problems[listProblem], { repo: '', name: '', reason: '' })}</p>
-          {#if !(signIn && listProblem === 'signed_out')}
+          <p>{offered ? labels.signedOut : fill(labels.problems[listProblem], { repo: '', name: '', reason: '' })}</p>
+          {#if !offered && !(signIn && listProblem === 'signed_out')}
             <button type="button" onclick={() => void load()}>{labels.retry}</button>
           {/if}
         </div>
         {#if signIn && listProblem === 'signed_out'}{@render signIn(() => void load())}{/if}
+        {#if offered}<GithubSignIn {labels} signIn={offered} ondone={() => void load()} />{/if}
       {:else}
         <p class="note" role="status">{labels.loading}</p>
       {/if}

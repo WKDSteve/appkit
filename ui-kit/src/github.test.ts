@@ -8,6 +8,8 @@ import {
   githubHubSource,
   githubPhoneLabels,
   githubProblem,
+  githubWebLabels,
+  githubWebTokenLabels,
   parseRepoAddress,
   searchRepos,
   type GithubReader,
@@ -120,6 +122,66 @@ describe('githubHubSource', () => {
   });
 });
 
+describe('githubHubSource, the sign-in', () => {
+  /** A hub with these answers, one after the other; then it hangs until the request is given up. */
+  function hub(...answers: unknown[]) {
+    const calls: object[] = [];
+    const post = (route: string, body: object, ending?: AbortSignal): Promise<unknown> => {
+      calls.push({ route, ...body });
+      if ((body as { step: string }).step === 'stop') return Promise.resolve({ ok: true });
+      if (answers.length > 0) return Promise.resolve(answers.shift());
+      return new Promise((_, reject) => ending?.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    return { calls, source: githubHubSource({ post, chosen: () => undefined, refusal: String, signIn: true }) };
+  }
+  const started = { job: 'j1', code: '1A2B-3C4D' };
+
+  it('is there only for an app that has the route', () => {
+    expect(hub().source.signIn).toBeDefined();
+    expect(githubHubSource({ post: async () => ({}), chosen: () => undefined, refusal: String }).signIn).toBeUndefined();
+  });
+
+  it('gives the code and asks for the end until it comes', async () => {
+    const { calls, source } = hub(started, { state: 'working' }, { state: 'done' });
+    const { code, done } = await source.signIn!(new AbortController().signal);
+    expect(code).toBe('1A2B-3C4D');
+    await done;
+    expect(calls).toEqual([
+      { route: 'github_sign_in', step: 'start' },
+      { route: 'github_sign_in', step: 'wait', job: 'j1' },
+      { route: 'github_sign_in', step: 'wait', job: 'j1' },
+    ]);
+  });
+
+  it('hands on the problem of the hub, at the start and at the end', async () => {
+    await expect(hub({ problem: 'offline' }).source.signIn!(new AbortController().signal)).rejects.toMatchObject({ kind: 'offline' });
+    const { done } = await hub(started, { problem: 'failed' }).source.signIn!(new AbortController().signal);
+    await expect(done).rejects.toMatchObject({ kind: 'failed' });
+  });
+
+  it('shows nothing that is no code', async () => {
+    const { calls, source } = hub({ job: 'j1', code: 'https://example.com' });
+    await expect(source.signIn!(new AbortController().signal)).rejects.toThrow();
+    expect(calls.at(-1)).toEqual({ route: 'github_sign_in', step: 'stop', job: 'j1' });
+  });
+
+  it('given up, is stopped at the hub, also while it starts', async () => {
+    const late = hub(started);
+    const giveUp = new AbortController();
+    const { done } = await late.source.signIn!(giveUp.signal);
+    giveUp.abort();
+    await expect(done).rejects.toThrow();
+    expect(late.calls.at(-1)).toEqual({ route: 'github_sign_in', step: 'stop', job: 'j1' });
+
+    const early = hub(started);
+    const at = new AbortController();
+    const begun = early.source.signIn!(at.signal);
+    at.abort();
+    await expect(begun).rejects.toThrow();
+    expect(early.calls.map((c) => (c as { step: string }).step)).toEqual(['start', 'stop']);
+  });
+});
+
 describe('githubProblem', () => {
   it('knows the words of the hub and of the client of a phone', () => {
     const of = (kind: string) => githubProblem(Object.assign(new Error('x'), { kind }));
@@ -154,6 +216,15 @@ describe('githubPickerLabels and githubPhoneLabels', () => {
         read.add(key);
         return lookup(githubTexts[lang], key);
       });
+      // Those of a page without a hub too.
+      const web = (key: string) => {
+        read.add(key);
+        return lookup(kitTexts[lang], key);
+      };
+      const labels = githubWebLabels(web);
+      expect(labels.problems.signed_out).toBe(githubTexts[lang]['kit.github.web.signed_out']);
+      for (const text of Object.values(githubWebTokenLabels(web))) expect(text).not.toMatch(/^kit\./);
+      for (const key of read) if (key.startsWith('kit.repo.')) read.delete(key);
       expect([...read].sort()).toEqual(Object.keys(githubTexts[lang]).sort());
     }
   });

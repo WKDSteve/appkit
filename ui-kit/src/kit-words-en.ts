@@ -223,6 +223,15 @@ export const github = {
   'kit.github.use_existing': 'Use it',
   'kit.github.clone_anew': 'Clone again into another folder',
   'kit.github.back': 'Back',
+  'kit.github.signed_out': 'Nobody is signed in to GitHub on this computer. A public repository opens by its address.',
+  'kit.github.sign_in': 'Sign in to GitHub',
+  'kit.github.code': 'Your one-time code',
+  'kit.github.copy': 'Copy',
+  'kit.github.copied': 'Copied',
+  'kit.github.device_page': 'Open github.com/login/device',
+  'kit.github.code_hint':
+    'Open that page, type the code there and allow the access of GitHub CLI. The login stays with the program gh on this computer; this app never sees it.',
+  'kit.github.code_waiting': 'Waiting until you are done on GitHub ...',
   'kit.github.problem.no_gh':
     'The program gh (GitHub CLI) is not on this computer, so your repositories cannot be listed. An address works without it.',
   'kit.github.problem.signed_out':
@@ -240,6 +249,9 @@ export const github = {
   'kit.github.phone.working': '{repo} is being fetched.',
   'kit.github.phone.signed_out': 'There is no valid token for GitHub on this phone.',
   'kit.github.phone.not_found': '{repo} does not exist, or the token may not see it. Give the token access to it on GitHub.',
+  'kit.github.web.signed_out': 'This page has no valid token for GitHub.',
+  'kit.github.web.token_where':
+    'The token stays in the memory of this page, is never stored and goes only to api.github.com. Loading the page again forgets it.',
 } as const;
 
 // A call marked pure: a spread in an object literal would keep all parts in a page that takes one of them.

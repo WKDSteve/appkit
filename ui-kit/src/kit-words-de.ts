@@ -223,6 +223,16 @@ export const github = {
   'kit.github.use_existing': 'Dieses nehmen',
   'kit.github.clone_anew': 'Neu in einen anderen Ordner klonen',
   'kit.github.back': 'Zurück',
+  'kit.github.signed_out':
+    'Auf diesem Rechner ist niemand bei GitHub angemeldet. Ein öffentliches Repository öffnest du über seine Adresse.',
+  'kit.github.sign_in': 'Bei GitHub anmelden',
+  'kit.github.code': 'Dein Einmal-Code',
+  'kit.github.copy': 'Kopieren',
+  'kit.github.copied': 'Kopiert',
+  'kit.github.device_page': 'github.com/login/device öffnen',
+  'kit.github.code_hint':
+    'Öffne diese Seite, gib dort den Code ein und erlaube den Zugriff für GitHub CLI. Die Anmeldung bleibt beim Programm gh auf diesem Rechner; diese App sieht sie nie.',
+  'kit.github.code_waiting': 'Wartet, bis du auf GitHub fertig bist ...',
   'kit.github.problem.no_gh':
     'Das Programm gh (GitHub CLI) ist nicht auf diesem Rechner, darum lassen sich deine Repositorys nicht auflisten. Eine Adresse geht auch ohne.',
   'kit.github.problem.signed_out':
@@ -241,6 +251,9 @@ export const github = {
   'kit.github.phone.working': '{repo} wird geholt.',
   'kit.github.phone.signed_out': 'Auf diesem Handy liegt kein gültiges Token für GitHub.',
   'kit.github.phone.not_found': '{repo} gibt es nicht, oder das Token darf es nicht sehen. Gib dem Token bei GitHub Zugriff darauf.',
+  'kit.github.web.signed_out': 'Diese Seite hat kein gültiges Token für GitHub.',
+  'kit.github.web.token_where':
+    'Das Token bleibt im Speicher dieser Seite, wird nie gespeichert und geht nur an api.github.com. Lädst du die Seite neu, ist es vergessen.',
 } as const;
 
 // A call marked pure: a spread in an object literal would keep all parts in a page that takes one of them.

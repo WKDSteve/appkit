@@ -336,12 +336,24 @@ of the repository can put files there, remove them and bring old ones back.
 - **Nothing of the repository runs**: no hooks, no template, no submodules, no file watcher. Filters of the person's own
   settings (Git LFS) do run, as in a clone by hand. What the files are worth is the app's to check.
 - `git` and `gh` ask nobody anything: no prompt, no window to sign in.
+- **A sign-in starts with a click, and the hub reads only its code** (`SignIns`, route `github_sign_in`). It runs
+  `gh auth login --web --hostname github.com --git-protocol https --skip-ssh-key` with an empty stdin; nothing of a
+  request reaches the command. Of what `gh` says the hub reads the one-time code, in the form `XXXX-XXXX` of capital
+  letters and digits; a line of another form is not shown. The page puts it beside the address of GitHub that is fixed
+  in the page, so no program can send the person elsewhere. The token goes from GitHub to `gh`, which keeps it where a
+  sign-in in a terminal does, with the rights `gh` asks for; the hub and the page never see it. What `gh` keeps serves
+  every program of the person, not only the app.
 - **A choice is no long request.** A clone and an open folder dialog take longer than the guard lets a request run, and
   its limit stays. `Choices` runs the choice in the hub under a random name the page asks for (`github_job`, at most
   15 seconds each). There is one at a time; it ends, and its clone goes, when it is stopped, when another one starts
   and when nobody has asked for it for a minute.
 
 An app keeps its routes for this from paired devices: they start programs and write on the computer of the hub.
+
+A web variant without a hub can show a repository too (`appkit-web/github-folder`), read only. Then the page itself holds
+the token the person typed, in its memory, and asks GitHub. Its policy opens `connect-src` for `https://api.github.com`
+and nothing else (`withGithub`, refused by the packer unless the app says `github`). That the page asks nothing before
+the person wants it is held by its code and its browser test, not by the policy, and the app says so to the person.
 
 ## What an engine process gets
 

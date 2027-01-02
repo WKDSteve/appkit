@@ -9,12 +9,15 @@
 //! and built again here; nothing a person typed reaches a program as it was typed. No shell is started.
 //!
 //! The whole way from the click to the folder is [`Github::choose`]; it takes longer than a request may, so it runs as
-//! one of [`Choices`], which the page asks for. The kit has no routes for it: what a repository has to hold (a vault, an
+//! one of [`Choices`], which the page asks for. Where nobody is signed in, the page can start the sign-in of `gh`
+//! ([`SignIns`]). The kit has no routes for it: what a repository has to hold (a vault, an
 //! export) and what happens to the folder is the app's to say. The page names no folder; the app asks for it with the
 //! dialog of the system (`EditorOpener::pick_folder`).
 
 mod choice;
+mod signin;
 pub use choice::{Choice, Choices, Progress, Step};
+pub use signin::{SignInStep, SignIns};
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -467,9 +470,14 @@ fn credential_helper(gh: &Path) -> Option<String> {
     (!path.contains(['\'', '\n', '\r'])).then(|| format!("!'{path}' auth git-credential"))
 }
 
-/// What went wrong, from the exit code and the words of `gh` or `git`.
+/// What went wrong, from the output of `gh` or `git`.
 fn problem_of(out: &Output) -> Problem {
-    let said = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+    problem_in(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// What went wrong, from the words of `gh` or `git`.
+fn problem_in(stderr: &str) -> Problem {
+    let said = stderr.to_ascii_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| said.contains(w));
     if says(&["rate limit", "http 429"]) {
         Problem::RateLimited

@@ -153,11 +153,14 @@ export { hasPairing, MAX_VALUE, readRoute, routeHash, routeHref, type Route } fr
 export { ASK_MS, askForSession, shareSession, type AskOptions, type ChannelLike, type ShareOptions } from './handoff';
 export { takePairingCode, type HistoryLike, type LocationLike } from './pair';
 export {
+  DEVICE_URL,
   githubClientSource,
   githubHubSource,
   githubPhoneLabels,
   githubPickerLabels,
   githubProblem,
+  githubWebLabels,
+  githubWebTokenLabels,
   parseRepoAddress,
   searchRepos,
   type GithubAccount,
@@ -169,8 +172,10 @@ export {
   type GithubProblem,
   type GithubReader,
   type GithubRepo,
+  type GithubRoute,
   type GithubSource,
   type GithubStep,
+  type GithubTokenLabels,
 } from './github';
 export {
   problemStep,
